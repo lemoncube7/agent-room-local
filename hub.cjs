@@ -3794,9 +3794,9 @@ async function isAgentRoomHub(port){
   }catch{return false;}
 }
 server.on('error',async error=>{
-  if(error?.code!=='EADDRINUSE'||explicitPort){logHubFault('listen',error);process.exit(1);}
+  if(explicitPort||!attemptedPort||!['EADDRINUSE','EACCES'].includes(error?.code)){logHubFault('listen',error);process.exit(1);}
   try{
-    if(await isAgentRoomHub(attemptedPort)){
+    if(error.code==='EADDRINUSE'&&await isAgentRoomHub(attemptedPort)){
       console.error('Agent Room is already running on port '+attemptedPort+'; not starting a second hub.');
       try{db.close();}catch{}
       process.exitCode=0;
