@@ -1,3 +1,4 @@
+export const siteVersion='1.0.14';
 const json=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'private, no-store'}});
 async function sameSecret(a,b){
   if(typeof a!=='string'||typeof b!=='string'||b.length<32)return false;
@@ -290,7 +291,7 @@ export async function handleRoom(request,env){
     });
     if(newestReply)env.onNewReply(newestReply);
     const pending=await env.DB.prepare("SELECT id,text,room FROM remote_commands WHERE delivered=0 AND (room IN (SELECT id FROM remote_rooms) OR text LIKE '{\"__control\":true,\"control\":\"create\"%') ORDER BY created,id LIMIT 20").all();
-    return json({commands:pending.results,siteVersion:'1.0.13'});
+    return json({commands:pending.results,siteVersion});
   }
   if(route==='/api/room/whoami'&&request.method==='GET')return owner?json({id:owner}):json({error:'Sign-in required'},403);
   if(!owner||(env.REMOTE_OWNER_ID&&owner!==env.REMOTE_OWNER_ID))return json({error:'Owner sign-in required'},403);
@@ -327,19 +328,20 @@ export async function handleRoom(request,env){
   if(!isId(payload.id))return json({error:'Invalid message'},400);
   let storedText=payload.text, targetRoom=payload.room;
   if(payload.control){
-    if(!['approval_decide','retry_agent','pause_agent','room_ranking','create','rename_room','edit_agent','set_work_mode'].includes(payload.control))return json({error:'Unsupported control'},400);
+    if(!['approval_decide','retry_agent','pause_agent','room_ranking','create','rename_room','edit_agent','set_work_mode','answer_question','dismiss_question'].includes(payload.control))return json({error:'Unsupported control'},400);
     if(payload.control==='create'){
       if(!isText(payload.name,70))return json({error:'Invalid room name'},400);
       targetRoom=null;
       storedText=JSON.stringify({__control:true,control:'create',name:payload.name.trim()});
     }else{
       if(!isId(targetRoom)||!await env.DB.prepare('SELECT id FROM remote_rooms WHERE id=?').bind(targetRoom).first())return json({error:'Room is not shared'},404);
+      if(['answer_question','dismiss_question'].includes(payload.control)&&(!isId(payload.id_target)||(payload.control==='answer_question'&&!isText(payload.answer,8000))))return json({error:'Invalid question response'},400);
       if(payload.control==='approval_decide'&&(!isId(payload.id_target)||typeof payload.allow!=='boolean'))return json({error:'Invalid approval decision'},400);
       if(['pause_agent','retry_agent'].includes(payload.control)&&(!isId(payload.participant)||(payload.control==='pause_agent'&&typeof payload.paused!=='boolean')))return json({error:'Invalid agent control'},400);
       if(payload.control==='set_work_mode'&&!['dev','chat'].includes(payload.workMode))return json({error:'Invalid work mode'},400);
       if(payload.control==='rename_room'&&!isText(payload.name,70))return json({error:'Invalid room name'},400);
       if(payload.control==='edit_agent'&&(!isId(payload.participant)||!isText(payload.name,120)||!['model','effort','role'].every(key=>typeof payload[key]==='string'&&payload[key].length<=120)))return json({error:'Invalid agent settings'},400);
-      storedText=JSON.stringify({__control:true,name:payload.name,model:payload.model,effort:payload.effort,role:payload.role,control:payload.control,id:payload.id_target,allow:payload.allow,participant:payload.participant,paused:payload.paused,enabled:payload.enabled,mode:payload.mode,mainMember:payload.mainMember,workMode:payload.workMode});
+      storedText=JSON.stringify({__control:true,name:payload.name,model:payload.model,effort:payload.effort,role:payload.role,control:payload.control,id:payload.id_target,answer:payload.answer,allow:payload.allow,participant:payload.participant,paused:payload.paused,enabled:payload.enabled,mode:payload.mode,mainMember:payload.mainMember,workMode:payload.workMode});
     }
   }else{
     const rawAttachments=Array.isArray(payload.attachments)?payload.attachments:[];

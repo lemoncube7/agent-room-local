@@ -186,8 +186,17 @@ mark.chat-mark{background:#665218;color:#fff2b2;border-radius:3px;padding:0 1px}
 #update-banner-detail{font-size:12px;color:var(--muted)}
 #update-banner button{flex:none;padding:5px 8px;font-size:12px}
 #update-dialog-progress{margin:8px 0;color:var(--text);font-size:13px;font-weight:600;overflow-wrap:anywhere}
-.swatches{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;max-width:190px}.swatch{width:22px;height:22px;min-width:0!important;padding:0!important;border-radius:50%!important;border:2px solid transparent!important}.swatch[aria-pressed=true]{border-color:var(--text)!important;box-shadow:0 0 0 2px var(--raised) inset}.set-adv>summary{cursor:pointer;font-size:12.5px;font-weight:600;color:var(--muted);padding:6px 2px;margin-bottom:6px}.set-adv>summary small{font-weight:400;margin-left:6px;font-size:11.5px}.set-adv[open]>summary{margin-bottom:8px}:root{--msg-gap:12px;--bubble-radius:13px}.history{gap:var(--msg-gap)!important}article{border-radius:var(--bubble-radius)}body.font-small .history,body.font-small #draft{font-size:12.5px}body.font-large .history,body.font-large #draft{font-size:16px}body.own-left .msg-row.own,body.own-left article.own{align-self:flex-start}body.own-left .msg-row.own{align-items:flex-start}body.own-left .msg-row.own .msg-foot,body.own-left .msg-row.own .request-flow{justify-content:flex-start}</style>
-<button id="panel-scrim" type="button" hidden aria-label="패널 닫기"></button><aside><button id="close-rooms-mob" type="button">방 목록 닫기</button><h1>Agent Room <small id="current-version" aria-label="현재 버전" title="현재 설치된 Agent Room 버전">버전 확인 중</small></h1><button id="project-btn" type="button" title="작업 프로젝트 폴더 변경">프로젝트: 확인 중…</button><button id="new-room-btn" type="button" aria-label="새 채팅방 만들기" title="새 채팅방 만들기">+</button><div id="error" role="status"></div><nav id="rooms"></nav><div id="side-foot"><button id="app-settings-btn" type="button" title="앱 전체 설정 (테마 · 실행 창 · 원격 연결 · 알림 · 권한 로그 · 업데이트)">⚙ 설정</button></div></aside><dialog id="help-dialog"><div class="dlg-head"><h2>1분 사용법 가이드</h2><button id="help-close" class="dlg-close" type="button" aria-label="닫기">✕</button></div><div class="help-list"><div class="help-item"><strong>1. 첫 대화 시작하기</strong><p>입력창에 첫 질문을 보내면 방과 설치된 에이전트가 자동으로 준비됩니다. 다른 에이전트는 오른쪽 <b>+ 추가</b>에서 연결하세요.</p></div><div class="help-item"><strong>2. 여러 AI 함께 쓰기</strong><p>메시지에 AI 이름을 부르면 그 AI가 먼저 답합니다. 방 설정(<b>⋯</b>)에서 <b>모두 동시 답변</b> · <b>자동 순위 판정</b> · <b>대표 1명에게 맡기기</b>를 고를 수 있습니다.</p></div><div class="help-item"><strong>3. 개발 모드 vs 대화 모드</strong><p>상단 배지를 눌러 전환합니다. <b>개발 모드</b>는 파일 수정·명령 실행을 허용하고, <b>대화 모드</b>는 읽기 전용으로 아이디어·질문에 안전하게 씁니다.</p></div><div class="help-item"><strong>4. 알아두면 편한 기능</strong><p><b>Ctrl+F</b>로 방 전체 검색, 파일·이미지 드래그 첨부, 위험한 명령은 채팅 위 <b>허용 요청 카드</b>에서 직접 허용/거부할 수 있습니다.</p></div><div class="help-item"><strong>막히는 곳이 있나요?</strong><p>사용 길잡이에서 연결, 설정, 화면 사용법을 물어보세요.</p><button id="help-open-guide" type="button">사용 길잡이 열기</button></div></div></dialog><dialog id="app-settings-dialog"><div class="dlg-head"><h2>앱 설정</h2><button id="app-settings-close" class="dlg-close" type="button" aria-label="닫기">✕</button></div><div class="set-section"><h3>화면 · 알림</h3><div class="set-card"><div class="set-row"><div class="set-txt"><b>화면 테마</b><small>앱 전체 배경과 대비를 선택합니다</small></div><div id="theme-seg" class="seg" role="group" aria-label="화면 테마"><button type="button" data-theme="dark">다크</button><button type="button" data-theme="midnight">블랙</button><button type="button" data-theme="light">라이트</button></div></div><div class="set-row"><div class="set-txt"><b>강조 색</b><small>버튼과 선택 표시에 쓰는 색입니다</small></div><div id="accent-seg" class="swatches" role="group" aria-label="강조 색"><button type="button" class="swatch" data-v="blue" data-c="#7c9cff" style="background:#7c9cff" title="파랑" aria-label="파랑"></button><button type="button" class="swatch" data-v="violet" data-c="#a78bfa" style="background:#a78bfa" title="보라" aria-label="보라"></button><button type="button" class="swatch" data-v="pink" data-c="#f472b6" style="background:#f472b6" title="분홍" aria-label="분홍"></button><button type="button" class="swatch" data-v="red" data-c="#f87171" style="background:#f87171" title="빨강" aria-label="빨강"></button><button type="button" class="swatch" data-v="orange" data-c="#fb923c" style="background:#fb923c" title="주황" aria-label="주황"></button><button type="button" class="swatch" data-v="yellow" data-c="#facc15" style="background:#facc15" title="노랑" aria-label="노랑"></button><button type="button" class="swatch" data-v="green" data-c="#4ade80" style="background:#4ade80" title="초록" aria-label="초록"></button><button type="button" class="swatch" data-v="teal" data-c="#2dd4bf" style="background:#2dd4bf" title="청록" aria-label="청록"></button></div></div><div class="set-row"><div class="set-txt"><b>글자 크기</b><small>대화 글자 크기를 바꿉니다</small></div><div id="font-seg" class="seg" role="group" aria-label="글자 크기"><button type="button" data-v="small">작게</button><button type="button" data-v="normal">보통</button><button type="button" data-v="large">크게</button></div></div><div class="set-row"><div class="set-txt"><b>완료 알림</b><small>작업이 끝나거나 승인이 필요하면 알려 줍니다</small></div><button id="notify-toggle" type="button">꺼짐</button></div><div class="set-row"><div class="set-txt"><b>1분 사용법 가이드</b><small>핵심 기능과 단축키를 확인합니다</small></div><button id="app-help-btn" type="button">보기</button></div></div></div><div class="set-section"><h3>대화 꾸미기</h3><div class="set-card"><div class="set-row"><div class="set-txt"><b>메시지 간격</b><small>메시지 사이 여백</small></div><div id="gap-seg" class="seg" role="group" aria-label="메시지 간격"><button type="button" data-v="compact">촘촘</button><button type="button" data-v="normal">보통</button><button type="button" data-v="roomy">넉넉</button></div></div><div class="set-row"><div class="set-txt"><b>말풍선 모서리</b><small>둥근 정도</small></div><div id="radius-seg" class="seg" role="group" aria-label="말풍선 모서리"><button type="button" data-v="square">각지게</button><button type="button" data-v="normal">보통</button><button type="button" data-v="round">둥글게</button></div></div><div class="set-row"><div class="set-txt"><b>내 메시지 위치</b><small>내가 보낸 메시지가 놓일 쪽</small></div><div id="align-seg" class="seg" role="group" aria-label="내 메시지 위치"><button type="button" data-v="right">오른쪽</button><button type="button" data-v="left">왼쪽</button></div></div><div class="set-row"><div class="set-txt"><b>꾸미기 초기화</b><small>색·크기·간격을 기본값으로 되돌립니다</small></div><button id="cosmetic-reset" type="button">초기화</button></div></div></div><details id="app-advanced" class="set-section set-adv"><summary>고급 설정 <small>개발에 익숙한 분용 · 보통은 건드리지 않아도 됩니다</small></summary><div class="set-card"><div class="set-row"><div class="set-txt"><b>아키텍처 문서 자동 관리</b><small>개발 모드에서 프로젝트에 ARCHITECTURE.md(목차)와 docs/architecture/ 영역 문서를 만들고, 에이전트가 구조·의도를 기록·갱신하게 합니다</small></div><button id="arch-docs-toggle" type="button">켜짐</button></div><div class="set-row"><div class="set-txt"><b>실행 창 방식</b><small>다음 실행부터 적용됩니다</small></div><div id="open-mode-seg" class="seg" role="group" aria-label="실행 창 방식"><button type="button" data-mode="window">앱 창</button><button type="button" data-mode="browser">브라우저</button></div></div><div class="set-row"><div class="set-txt"><b>원격 연결</b><small>직접 서버(PWA) 또는 Cloudflare Workers로 원격 접속합니다</small></div><button id="remote-btn" type="button" title="원격 연결 설정">꺼짐</button></div><div class="set-row"><div class="set-txt"><b>권한 승인 로그</b><small>허용·거부 기록을 확인합니다</small></div><button id="open-approval-log" type="button">열기</button></div><div class="set-row"><div class="set-txt"><b>화면 새로고침</b><small>캐시를 비우고 최신 화면을 불러옵니다</small></div><button id="hard-reload" type="button" title="캐시를 비우고 최신 화면을 다시 불러옵니다">새로고침</button></div><div class="set-row"><div class="set-txt"><b>서버 재시작</b><small>로컬 허브 서버를 껐다 켭니다</small></div><button id="restart-hub" type="button" title="로컬 허브 서버를 재시작합니다">재시작</button></div><div class="set-row"><div class="set-txt"><b>문제 해결</b><small>허브·폴더·CLI·원격 상태를 한 번에 점검합니다</small></div><button id="diagnose-btn" type="button">자가 진단</button></div></div><div id="diag-result" role="status"></div></details></dialog>
+.swatches{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;max-width:190px}.swatch{width:22px;height:22px;min-width:0!important;padding:0!important;border-radius:50%!important;border:2px solid transparent!important}.swatch[aria-pressed=true]{border-color:var(--text)!important;box-shadow:0 0 0 2px var(--raised) inset}.set-adv>summary{cursor:pointer;font-size:12.5px;font-weight:600;color:var(--muted);padding:6px 2px;margin-bottom:6px}.set-adv>summary small{font-weight:400;margin-left:6px;font-size:11.5px}.set-adv[open]>summary{margin-bottom:8px}:root{--msg-gap:12px;--bubble-radius:13px}.history{gap:var(--msg-gap)!important}article{border-radius:var(--bubble-radius)}body.font-small .history,body.font-small #draft{font-size:12.5px}body.font-large .history,body.font-large #draft{font-size:16px}body.own-left .msg-row.own,body.own-left article.own{align-self:flex-start}body.own-left .msg-row.own{align-items:flex-start}body.own-left .msg-row.own .msg-foot,body.own-left .msg-row.own .request-flow{justify-content:flex-start}#side-foot #update{font-size:19px;line-height:1.1}
+#ranking-dialog{max-height:calc(100dvh - 24px);overflow:auto}
+#ranking-form select,#ranking-form textarea,#ranking-form input{min-width:0;width:100%}
+#ranking-form .dlg-sec summary{margin-bottom:10px}#ranking-form #project-btn{margin-bottom:10px;max-width:100%}
+.question-heading,.question-choices{display:flex;gap:6px}.question-heading{align-items:start;justify-content:space-between}.question-heading strong{overflow-wrap:anywhere}.question-heading button{flex:none}
+.question-choices{flex-wrap:wrap}.question-choices:empty{display:none}.question-choices button{max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:left}
+.limit-strip{gap:0;padding:0 0 8px}.limit-strip .pool{grid-template-columns:minmax(0,1fr);gap:4px;padding:8px 4px}
+.limit-strip .pool+.pool{border-top:1px solid var(--line)}.limit-strip .pool-name{white-space:normal;overflow-wrap:anywhere;padding-top:0}
+.act-limit-row strong{color:var(--text);white-space:normal}.act-limit-row strong.low{color:#d99c24}.act-limit-row strong.critical{color:#e86c64}
+</style>
+<button id="panel-scrim" type="button" hidden aria-label="패널 닫기"></button><aside><button id="close-rooms-mob" type="button">방 목록 닫기</button><h1>Agent Room <small id="current-version" aria-label="현재 버전" title="현재 설치된 Agent Room 버전">버전 확인 중</small></h1><button id="project-btn" type="button" title="작업 프로젝트 폴더 변경">프로젝트: 확인 중…</button><button id="new-room-btn" type="button" aria-label="새 채팅방 만들기" title="새 채팅방 만들기">새 룸 생성</button><div id="error" role="status"></div><nav id="rooms"></nav><div id="side-foot"><button id="app-settings-btn" type="button" title="앱 전체 설정 (테마 · 실행 창 · 원격 연결 · 알림 · 권한 로그 · 업데이트)">⚙ 설정</button></div></aside><dialog id="help-dialog"><div class="dlg-head"><h2>1분 사용법 가이드</h2><button id="help-close" class="dlg-close" type="button" aria-label="닫기">✕</button></div><div class="help-list"><div class="help-item"><strong>1. 첫 대화 시작하기</strong><p>입력창에 첫 질문을 보내면 방과 설치된 에이전트가 자동으로 준비됩니다. 다른 에이전트는 오른쪽 <b>+ 추가</b>에서 연결하세요.</p></div><div class="help-item"><strong>2. 여러 AI 함께 쓰기</strong><p>메시지에 AI 이름을 부르면 그 AI가 먼저 답합니다. 방 설정(<b>⋯</b>)에서 <b>모두 동시 답변</b> · <b>자동 순위 판정</b> · <b>대표 1명에게 맡기기</b>를 고를 수 있습니다.</p></div><div class="help-item"><strong>3. 개발 모드 vs 대화 모드</strong><p>상단 배지를 눌러 전환합니다. <b>개발 모드</b>는 파일 수정·명령 실행을 허용하고, <b>대화 모드</b>는 읽기 전용으로 아이디어·질문에 안전하게 씁니다.</p></div><div class="help-item"><strong>4. 알아두면 편한 기능</strong><p><b>Ctrl+F</b>로 방 전체 검색, 파일·이미지 드래그 첨부, 위험한 명령은 채팅 위 <b>허용 요청 카드</b>에서 직접 허용/거부할 수 있습니다.</p></div><div class="help-item"><strong>막히는 곳이 있나요?</strong><p>사용 길잡이에서 연결, 설정, 화면 사용법을 물어보세요.</p><button id="help-open-guide" type="button">사용 길잡이 열기</button></div></div></dialog><dialog id="app-settings-dialog"><div class="dlg-head"><h2>앱 설정</h2><button id="app-settings-close" class="dlg-close" type="button" aria-label="닫기">✕</button></div><div class="set-section"><h3>화면 · 알림</h3><div class="set-card"><div class="set-row"><div class="set-txt"><b>화면 테마</b><small>앱 전체 배경과 대비를 선택합니다</small></div><div id="theme-seg" class="seg" role="group" aria-label="화면 테마"><button type="button" data-theme="dark">다크</button><button type="button" data-theme="midnight">블랙</button><button type="button" data-theme="light">라이트</button></div></div><div class="set-row"><div class="set-txt"><b>강조 색</b><small>버튼과 선택 표시에 쓰는 색입니다</small></div><div id="accent-seg" class="swatches" role="group" aria-label="강조 색"><button type="button" class="swatch" data-v="blue" data-c="#7c9cff" style="background:#7c9cff" title="파랑" aria-label="파랑"></button><button type="button" class="swatch" data-v="violet" data-c="#a78bfa" style="background:#a78bfa" title="보라" aria-label="보라"></button><button type="button" class="swatch" data-v="pink" data-c="#f472b6" style="background:#f472b6" title="분홍" aria-label="분홍"></button><button type="button" class="swatch" data-v="red" data-c="#f87171" style="background:#f87171" title="빨강" aria-label="빨강"></button><button type="button" class="swatch" data-v="orange" data-c="#fb923c" style="background:#fb923c" title="주황" aria-label="주황"></button><button type="button" class="swatch" data-v="yellow" data-c="#facc15" style="background:#facc15" title="노랑" aria-label="노랑"></button><button type="button" class="swatch" data-v="green" data-c="#4ade80" style="background:#4ade80" title="초록" aria-label="초록"></button><button type="button" class="swatch" data-v="teal" data-c="#2dd4bf" style="background:#2dd4bf" title="청록" aria-label="청록"></button></div></div><div class="set-row"><div class="set-txt"><b>글자 크기</b><small>대화 글자 크기를 바꿉니다</small></div><div id="font-seg" class="seg" role="group" aria-label="글자 크기"><button type="button" data-v="small">작게</button><button type="button" data-v="normal">보통</button><button type="button" data-v="large">크게</button></div></div><div class="set-row"><div class="set-txt"><b>완료 알림</b><small>작업이 끝나거나 승인이 필요하면 알려 줍니다</small></div><button id="notify-toggle" type="button">꺼짐</button></div><div class="set-row"><div class="set-txt"><b>1분 사용법 가이드</b><small>핵심 기능과 단축키를 확인합니다</small></div><button id="app-help-btn" type="button">보기</button></div></div></div><div class="set-section"><h3>대화 꾸미기</h3><div class="set-card"><div class="set-row"><div class="set-txt"><b>메시지 간격</b><small>메시지 사이 여백</small></div><div id="gap-seg" class="seg" role="group" aria-label="메시지 간격"><button type="button" data-v="compact">촘촘</button><button type="button" data-v="normal">보통</button><button type="button" data-v="roomy">넉넉</button></div></div><div class="set-row"><div class="set-txt"><b>말풍선 모서리</b><small>둥근 정도</small></div><div id="radius-seg" class="seg" role="group" aria-label="말풍선 모서리"><button type="button" data-v="square">각지게</button><button type="button" data-v="normal">보통</button><button type="button" data-v="round">둥글게</button></div></div><div class="set-row"><div class="set-txt"><b>내 메시지 위치</b><small>내가 보낸 메시지가 놓일 쪽</small></div><div id="align-seg" class="seg" role="group" aria-label="내 메시지 위치"><button type="button" data-v="right">오른쪽</button><button type="button" data-v="left">왼쪽</button></div></div><div class="set-row"><div class="set-txt"><b>꾸미기 초기화</b><small>색·크기·간격을 기본값으로 되돌립니다</small></div><button id="cosmetic-reset" type="button">초기화</button></div></div></div><details id="app-advanced" class="set-section set-adv"><summary>고급 설정 <small>개발에 익숙한 분용 · 보통은 건드리지 않아도 됩니다</small></summary><div class="set-card"><div class="set-row"><div class="set-txt"><b>아키텍처 문서 자동 관리</b><small>개발 모드에서 프로젝트에 ARCHITECTURE.md(목차)와 docs/architecture/ 영역 문서를 만들고, 에이전트가 구조·의도를 기록·갱신하게 합니다</small></div><button id="arch-docs-toggle" type="button">켜짐</button></div><div class="set-row"><div class="set-txt"><b>실행 창 방식</b><small>다음 실행부터 적용됩니다</small></div><div id="open-mode-seg" class="seg" role="group" aria-label="실행 창 방식"><button type="button" data-mode="window">앱 창</button><button type="button" data-mode="browser">브라우저</button></div></div><div class="set-row"><div class="set-txt"><b>원격 연결</b><small>직접 서버(PWA) 또는 Cloudflare Workers로 원격 접속합니다</small></div><button id="remote-btn" type="button" title="원격 연결 설정">꺼짐</button></div><div class="set-row"><div class="set-txt"><b>권한 승인 로그</b><small>허용·거부 기록을 확인합니다</small></div><button id="open-approval-log" type="button">열기</button></div><div class="set-row"><div class="set-txt"><b>화면 새로고침</b><small>캐시를 비우고 최신 화면을 불러옵니다</small></div><button id="hard-reload" type="button" title="캐시를 비우고 최신 화면을 다시 불러옵니다">새로고침</button></div><div class="set-row"><div class="set-txt"><b>서버 재시작</b><small>로컬 허브 서버를 껐다 켭니다</small></div><button id="restart-hub" type="button" title="로컬 허브 서버를 재시작합니다">재시작</button></div><div class="set-row"><div class="set-txt"><b>문제 해결</b><small>허브·폴더·CLI·원격 상태를 한 번에 점검합니다</small></div><button id="diagnose-btn" type="button">자가 진단</button></div></div><div id="diag-result" role="status"></div></details></dialog>
 <main><header><div class="head-row"><button id="rooms-toggle" class="icon-btn" type="button" title="방 목록 접기/펴기" aria-label="방 목록 접기/펴기">☰</button><h2 id="title">채팅방을 선택하세요</h2><button id="room-mode" type="button" hidden title="클릭해 응답 구조 변경 (자유 동시 응답 · 자동 순위 판정 · 계층형)"></button><button id="room-work-mode" type="button" hidden title="클릭해 개발 모드(파일 수정·명령 실행 허용) ↔ 대화 모드(읽기 전용) 전환"></button><span class="head-space"></span><button id="update" class="icon-btn" type="button" title="업데이트 확인" aria-label="업데이트 확인">⬆</button><button id="help-toggle" class="icon-btn" type="button" title="1분 사용법 가이드" aria-label="1분 사용법 가이드">?</button><button id="search-toggle" class="icon-btn" type="button" hidden title="방 전체 대화 검색 (Ctrl+F)" aria-label="대화 검색">🔍</button><button id="mob-agents-pill" type="button" hidden aria-label="에이전트 현황 열기"><i class="mob-dot"></i><span>에이전트</span></button><button id="agents-toggle" class="icon-btn" type="button" hidden title="오른쪽 에이전트 패널 접기/펴기" aria-label="에이전트 패널 접기/펴기">◧</button><button id="room-menu-btn" class="icon-btn" type="button" hidden title="방 설정 (이름 · 폴더 · 구조 모드 · 공통 지침 · 원격 공유 · 삭제)" aria-label="방 설정" aria-haspopup="menu" aria-expanded="false">⋯</button></div><div id="room-actions" role="menu" hidden><button id="room-settings-btn" type="button" hidden role="menuitem">방 이름 · 설정</button><button id="reply-priority" hidden aria-pressed="false" title="방 구조 모드(자유/순위/계층형)와 메인 에이전트를 설정합니다.">구조 모드</button><button id="open-handoff" hidden>작업 인계</button><button id="pair" type="button" hidden>기존 대화 연결 코드 만들기</button><button id="external-say" type="button" hidden>외부 메시지 코드 만들기</button></div><p id="pair-guide" hidden></p></header>
 <div id="update-banner" hidden><div role="status" aria-atomic="true"><strong id="update-banner-title"></strong><span id="update-banner-detail"></span></div><button id="update-banner-close" type="button" aria-label="업데이트 알림 닫기" hidden>닫기</button></div>
 <div id="chat-search" hidden><input id="chat-search-input" type="search" placeholder="대화 내용 검색 (Enter 다음, Shift+Enter 이전, Esc 닫기)" autocomplete="off"><span id="chat-search-count" class="search-count"></span><button id="chat-search-prev" type="button" title="이전 결과 (Shift+Enter)">▲</button><button id="chat-search-next" type="button" title="다음 결과 (Enter)">▼</button><button id="chat-search-close" type="button" title="닫기 (Esc)">✕</button></div><section class="history" id="messages" aria-label="공용 대화"></section><section id="approvals" aria-label="허용 요청" aria-live="polite"></section><div id="attach-list" aria-label="첨부 파일 목록"></div><button type="button" id="first-agent" hidden title="이 방에 첫 번째 AI 에이전트를 추가합니다">첫 에이전트 추가</button><div id="slash-menu" hidden aria-label="빠른 명령어"></div><div id="reply-suggestions" role="group" aria-label="답변 추천" hidden></div><form id="compose" autocomplete="off" style="padding: 12px 25px"><input id="attach" type="file" multiple hidden><button id="attach-btn" type="button" title="파일·이미지 첨부 (드래그 앤 드롭·붙여넣기 가능)" aria-label="파일 첨부" style="flex:none;display:grid;place-items:center;padding:8px"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5l-8.4 8.4a5 5 0 0 1-7.1-7.1l9-9a3.5 3.5 0 0 1 5 5l-9 9a2 2 0 0 1-2.8-2.8l8.4-8.4"/></svg></button><textarea id="draft" rows="1" autocomplete="off" aria-label="메시지" placeholder="방 전체에 메시지 보내기 (Shift+Enter 줄바꿈, 파일 드래그/붙여넣기)" maxlength="8000"></textarea><button type="submit" title="메시지 보내기 (Enter 전송, Shift+Enter 줄바꿈)" aria-label="보내기" style="flex:none;display:grid;place-items:center;padding:8px"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button></form></main><section id="agent-panel" aria-label="에이전트"><div class="panel-head"><strong>에이전트</strong><span class="panel-tools"><button id="limits-refresh" type="button" class="icon-btn" title="한도 정보 새로고침 (Codex·Antigravity 즉시, Claude는 다음 응답 때 갱신)" aria-label="한도 정보 새로고침">↻</button><button id="limits-split" type="button" class="icon-btn" aria-pressed="false" title="한도 따로 모아 보기 (같은 한도를 쓰는 에이전트가 많을 때 중복 없이 표시)" aria-label="한도 따로 모아 보기">▥</button><button id="agents-compact" type="button" class="icon-btn" aria-pressed="false" title="간결히 보기 (상태 점 · 이름 · 한도 막대만 표시)" aria-label="간결히 보기">▤</button><button id="add-agent" hidden title="이 방에 새 AI 에이전트(Codex · Claude · Antigravity) 추가">+ 추가</button><button id="close-agents-mob" type="button">닫기</button></span></div><details id="desktop-status" hidden></details><section id="activity" aria-label="에이전트 작업 현황"></section></section><dialog id="ranking-dialog"><form id="ranking-form"><h2>방 설정</h2><section class="dlg-sec"><h3>기본 정보</h3><label>방 이름<input name="name" required maxlength="70" autocomplete="off" placeholder="채팅방 이름"></label><label>이 방의 작업 폴더<input name="project" maxlength="500" placeholder="기본 폴더"></label></section><section class="dlg-sec"><h3>대화 방식</h3><label>방 성격<select name="workMode"><option value="dev">개발 모드 (코딩 · 파일 수정 · 자동 재호출 켜짐)</option><option value="chat">대화 모드 (아이디어 · 일반 대화 · 실행/재호출 꺼짐)</option></select></label><p id="mode-desc">사용자 메시지가 에이전트들에게 전달되는 방식을 선택합니다.</p><label>구조 모드<select name="mode"><option value="broadcast">자유 · 동시 응답 (모든 에이전트에게 전달)</option><option value="ranking">자동 · 순위 판정 (판단 모델이 담당자 선택)</option><option value="hierarchy">계층형 · 메인 → 하위 → 서브에이전트</option></select></label><label id="main-member-label" hidden>메인 에이전트<select name="mainMember"></select></label><div id="judge-fields" hidden><details id="judge-advanced"><summary>판단 모델 · 지침 설정</summary><div class="dialog-options"><label>판단 CLI<select name="provider"><option value="codex">Codex</option><option value="claude">Claude Code</option><option value="agy">Antigravity</option></select></label><label>모델<select name="model"><option value="">CLI 기본 모델</option></select></label><label>추론 강도<select name="effort"><option value="low">낮음</option><option value="medium">보통</option><option value="high">높음</option></select></label><label>판단 CLI 추가 지침<textarea name="judgePrompt" rows="3" maxlength="2000" placeholder="예: 코드 수정은 수소 우선, UI/문서는 오퍼스 우선, 단순 인사에는 아무도 답하지 마"></textarea></label></div></details></div></section><details class="dlg-sec"><summary>고급 설정</summary><h3>방 공통 지침</h3><label>방 공통 지침 (관리형 에이전트 턴에 전달)<textarea name="memo" rows="3" maxlength="4000" placeholder="예: 배포는 release.ps1 사용, 공통 규칙·결정 사항 기록"></textarea></label></details><small id="ranking-status" role="status"></small><p id="ranking-error" role="status"></p><footer><button id="ranking-cancel" type="button">취소</button><button type="submit">저장</button></footer></form></dialog><dialog id="agent-dialog"><form id="agent-form" autocomplete="off"><h2 id="agent-title">에이전트 추가</h2><input type="hidden" name="provider" value="codex"><div id="provider-buttons" role="group" aria-label="CLI 종류"><button type="button" data-provider="codex">Codex</button><button type="button" data-provider="claude">Claude Code</button><button type="button" data-provider="agy">Antigravity</button></div><label>모델<select name="model"><option value="">CLI 기본 모델</option></select></label><label id="session-label">대화 시작 방식<select name="thread"><option value="">새 대화 시작</option></select></label><details id="agent-advanced"><summary>이름 · 역할 · 권한 설정</summary><div class="dialog-options"><label>추론 강도<select name="effort"><option value="">CLI 기본값</option><option value="low">낮음</option><option value="medium">보통</option><option value="high">높음</option></select></label><label>권한 (Claude · Antigravity)<select name="permission"><option value="edit">편집: 파일 수정만 자동 허용</option><option value="dev" selected>개발: 편집, 조회, 테스트·빌드, git 커밋</option><option value="full">전체: 모든 명령 자동 허용 (주의)</option></select></label><label id="clear-rules-label" class="check" hidden><input type="checkbox" name="clearRules"> <span id="clear-rules-text">항상 허용 목록 지우기</span></label><div id="saved-rules-list" hidden></div><label>이름<input name="name" autocomplete="off" placeholder="비워 두면 모델명 사용" maxlength="120"></label><label>역할 · 담당 영역<input name="role" autocomplete="off" placeholder="예: 프론트엔드/UI, 허브 백엔드, 리뷰·테스트" maxlength="120"></label><label id="agent-parent-label" hidden>상위 에이전트 (상주 서브에이전트)<select name="parent"><option value="">없음 (독립 에이전트)</option></select></label></div></details><small id="model-status" role="status"></small><small id="agent-error" role="status"></small><footer><button type="button" id="agent-cancel">취소</button><button id="agent-submit" type="submit">에이전트 추가</button></footer></form></dialog>
@@ -357,6 +366,11 @@ function renderRoomList(){
    roomItemMenu.style.top=Math.min(window.innerHeight-90,rect.bottom+2)+'px';
    roomItemMenu.style.left=Math.min(window.innerWidth-160,Math.max(8,rect.left-100))+'px';
    roomItemMenu.hidden=false;
+  };
+  row.oncontextmenu=event=>{
+   event.preventDefault();
+   closeAgentItemMenu();closeFolderMenu();closeRoomItemMenu();
+   more.click();
   };
   row.append(button,more);
   return row;
@@ -844,7 +858,8 @@ for(const input of document.querySelectorAll('input[name="project"]')){
 }
 const quickRoomButton=byId('new-room-btn');
 byId('side-foot').prepend(byId('update'));
-byId('update').textContent='⬆ 업데이트';
+byId('update').textContent='⤓';
+byId('ranking-form').querySelector('input[name=project]').closest('label').after(byId('project-btn'));
 const roomToolsBox=el('div');roomToolsBox.className='room-extra-tools';
 const remoteShareButton=el('button','원격 공유 켜기');
 remoteShareButton.type='button';remoteShareButton.title='이 방의 대화를 원격 서버와 동기화할지 켜거나 끕니다';
@@ -858,9 +873,10 @@ byId('pair').title='이미 열려 있는 외부 CLI 대화를 MCP로 이 방에 
 byId('external-say').title='외부 터미널이나 스크립트에서 이 방으로 메시지를 보낼 10분짜리 코드를 발급합니다';
 const handoffRoomBtn=el('button','작업 인계');
 handoffRoomBtn.type='button';handoffRoomBtn.onclick=()=>{byId('ranking-dialog').close();byId('open-handoff').click();};
-const advancedRoomTools=el('details');advancedRoomTools.append(el('summary','고급 설정'),byId('pair'),byId('external-say'),deleteRoomButton);
-roomToolsBox.append(publicShareButton,advancedRoomTools);
-byId('ranking-error').after(roomToolsBox,byId('pair-guide'));
+roomToolsBox.append(byId('pair'),byId('external-say'),deleteRoomButton);
+const roomAdvanced=byId('ranking-form').querySelector('details.dlg-sec');
+roomAdvanced.append(roomToolsBox,byId('pair-guide'));
+roomAdvanced.before(publicShareButton);
 byId('help-toggle').onclick=()=>byId('help-dialog').showModal();
 byId('app-help-btn').onclick=()=>{byId('app-settings-dialog').close();byId('help-dialog').showModal();};
 byId('help-close').onclick=()=>byId('help-dialog').close();
@@ -1088,7 +1104,8 @@ function agentActions(m){
  if(m.busy){const output=el('button','작업');output.title='진행 중인 작업 보기';output.onclick=()=>showWork(m.id);box.append(output);}
  if(m.provider&&(m.state==='approved'||m.state==='start_failed')){
   const pauseBtn=el('button');pauseBtn.classList.add('act-pause');
-  pauseBtn.append(Object.assign(el('span',m.paused?'▶':'⏸'),{className:'ico'}),Object.assign(el('span',m.paused?'재개':'일시정지'),{className:'lbl'}));
+  pauseBtn.textContent=m.paused?'▶':'⏸';
+  pauseBtn.setAttribute('aria-label',m.paused?'재개':'일시정지');
   pauseBtn.title=m.paused?'일시정지를 해제해 다시 호출·응답하게 합니다':'일시정지하면 이 에이전트는 호출과 응답을 멈춥니다';
   if(m.paused)pauseBtn.classList.add('resume-btn');
   pauseBtn.onclick=()=>control({action:'pause_agent',room:selected,participant:m.id,paused:!m.paused});
@@ -1277,6 +1294,13 @@ function renderActivity(members,messages,mainMember){
    if(mainMember?.id===m.id){const tag=el('span','메인');tag.className='act-main';name.append(tag);}
    if(m.paused){const ptag=el('span','일시정지');ptag.className='act-paused';name.append(ptag);}
    const head=document.createElement('div');head.className='act-head';head.append(name,agentActions(m));
+   row.oncontextmenu=event=>{
+    const menu=head.querySelector('.act-more-btn');
+    if(!menu)return;
+    event.preventDefault();
+    closeRoomItemMenu();closeFolderMenu();closeAgentItemMenu();
+    menu.click();
+   };
    const elapsed=m.busy&&m.progress?.updatedAt?Math.max(0,Math.floor((Date.now()-m.progress.updatedAt)/1000)):0;
    const stepText=pendingApproval?'허용 요청 대기: '+pendingApproval.tool
     :m.conflict?'⚠ 동시 수정 주의: '+m.conflict
@@ -1366,12 +1390,15 @@ function renderActivity(members,messages,mainMember){
     }
     const row=document.createElement('div');row.className='act-limit';
     const top=document.createElement('div');top.className='act-limit-row';
-    const label=(windowLabels[key]||key)+' '+rem+'%'+rateTxt+paceTxt;
-    top.append(el('span',label),el('span',reset));
+    const label=(windowLabels[key]||key)+' '+rem+'%';
+    const amount=el('strong',label);amount.className=rem<=10?'critical':rem<=25?'low':'';
+    top.append(amount,el('span',reset));
     const bar=document.createElement('div');bar.className='act-bar';bar.title=label+' · '+reset+' 초기화';
     const fill=document.createElement('i');fill.style.width=rem+'%';
     if(rem<=10)fill.className='critical';else if(rem<=25)fill.className='low';
-    bar.append(fill);row.append(top,bar);limitsBox.append(row);
+    bar.append(fill);row.append(top,bar);
+    const detail=(rateTxt+paceTxt).replace(/^ · /,'');if(detail)row.append(el('small',detail));
+    limitsBox.append(row);
    }
    wrap.append(limitsBox);
    const ageTxt=formatLimitAge(lim?.updatedAt);
@@ -1405,7 +1432,7 @@ const questionDrafts=new Map(),questionSending=new Set();
 let questionSignature='';
 function renderQuestionInbox(){
  const pending=snapshot.questions||[];
- const signature=JSON.stringify(pending.map(item=>[item.id,item.name,item.question,item.room,snapshot.rooms.find(room=>room.id===item.room)?.name]));
+ const signature=JSON.stringify(pending.map(item=>[item.id,item.name,item.question,item.options,item.room,snapshot.rooms.find(room=>room.id===item.room)?.name]));
  if(signature===questionSignature)return;
  questionSignature=signature;
  const wasHidden=questionInbox.hidden;
@@ -1416,7 +1443,7 @@ function renderQuestionInbox(){
  for(const id of questionDrafts.keys())if(!ids.has(id))questionDrafts.delete(id);
  questionList.replaceChildren(...pending.map(item=>{
   const form=el('form'),answer=el('textarea'),submit=el('button','답변 보내기'),status=el('small');
-  const title=el('strong',(item.name||'에이전트')+' · '+(snapshot.rooms.find(room=>room.id===item.room)?.name||'채팅방'));
+  const title=el('strong',(item.name||'에이전트')+' · 방: '+(snapshot.rooms.find(room=>room.id===item.room)?.name||'채팅방'));
   const prompt=el('p',item.question);
   prompt.style.cssText='margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere';
   form.style.cssText='display:grid;gap:5px;padding:8px 0;border-top:1px solid var(--line)';
@@ -1425,19 +1452,38 @@ function renderQuestionInbox(){
   answer.oninput=()=>questionDrafts.set(item.id,answer.value);
   submit.type='submit';submit.disabled=questionSending.has(item.id);
   status.setAttribute('role','status');
-  form.append(title,prompt,answer,submit,status);
-  form.onsubmit=async event=>{
-   event.preventDefault();
-   const text=answer.value.trim();
+  const heading=el('div'),dismiss=el('button','✕'),choices=el('div');
+  heading.className='question-heading';choices.className='question-choices';
+  dismiss.type='button';dismiss.title='답변하지 않고 닫기';dismiss.setAttribute('aria-label',dismiss.title);
+  heading.append(title,dismiss);
+  let options=[];
+  try{options=JSON.parse(item.options||'[]');}catch{}
+  if(Array.isArray(options))for(const label of options){
+   const button=el('button',label);button.type='button';
+   button.onclick=()=>void sendAnswer(label);
+   choices.append(button);
+  }
+  answer.placeholder='자유 답변';
+  form.append(heading,prompt,choices,answer,submit,status);
+  dismiss.onclick=async()=>{
+   if(questionSending.has(item.id))return;
+   questionSending.add(item.id);submit.disabled=dismiss.disabled=true;
+   try{
+    if(await control({action:'dismiss_question',room:item.room,id:item.id})){questionDrafts.delete(item.id);form.remove();}
+    else status.textContent=byId('error').textContent||'질문을 닫지 못했어요.';
+   }finally{questionSending.delete(item.id);if(form.isConnected)submit.disabled=dismiss.disabled=false;}
+  };
+  form.onsubmit=event=>{event.preventDefault();void sendAnswer(answer.value.trim());};
+  async function sendAnswer(text){
    if(!text||questionSending.has(item.id))return;
    questionSending.add(item.id);submit.disabled=true;
    try{
-    if(await control({action:'answer_question',id:item.id,answer:text})){
+    if(await control({action:'answer_question',room:item.room,id:item.id,answer:text})){
      questionDrafts.delete(item.id);form.remove();
     }else status.textContent=byId('error').textContent||'답변을 보내지 못했어요.';
    }finally{
     questionSending.delete(item.id);
-    if(form.isConnected)submit.disabled=false;
+    if(form.isConnected)submit.disabled=dismiss.disabled=false;
     else if(snapshot.questions?.some(entry=>entry.id===item.id)){questionSignature='';renderQuestionInbox();}
    }
   };
@@ -1451,7 +1497,7 @@ function renderApprovals(){
   const deny=el('button','거부'),allow=el('button','이번만 허용');deny.onclick=decide(false);allow.onclick=decide(true);buttons.append(deny,allow);
   if(item.rule){const always=el('button','항상 허용');always.title=item.rule.replace(/^[^:]+:/,'')+' 명령을 이 에이전트에게 다시 묻지 않습니다.';always.onclick=decide(true,true);buttons.append(always);}
   const info=formatApprovalSummary(item.input);
-  box.append(el('strong',item.name+' · '+item.tool+' 실행 허용 요청'),el('small',' '+room));
+  box.append(el('strong',item.name+' · '+item.tool+' 실행 허용 요청'),el('small',' · 방: '+room));
   // First-time hint: shown until the user has decided a few approvals.
   if(Number(localStorage.getItem('ar-approvals-seen')||0)<3){
    const hint=el('p','AI가 PC에서 명령 실행이나 파일 수정을 하려고 해요. 아래 내용을 보고 괜찮으면 허용, 모르겠으면 거부하세요. 거부해도 대화는 계속돼요.');
@@ -2430,6 +2476,18 @@ function readRoomDraft(room){if(!room)return '';try{return JSON.parse(sessionSto
 function saveRoomDraft(room,value){if(!room)return;try{const drafts=JSON.parse(sessionStorage.getItem(roomDraftKey)||'{}');if(value)drafts[room]=value;else delete drafts[room];sessionStorage.setItem(roomDraftKey,JSON.stringify(drafts));}catch{}}
 function fitDraft(){const box=byId('draft');box.style.height='auto';box.style.height=Math.min(box.scrollHeight+2,180)+'px';renderReplySuggestions();}
 byId('draft').oninput=()=>{saveRoomDraft(composeRoom,byId('draft').value);fitDraft();};
+document.addEventListener('keydown',event=>{
+ const draft=byId('draft');
+ if(event.defaultPrevented||event.ctrlKey||event.metaKey||event.altKey||event.isComposing||
+    document.querySelector('dialog[open]')||!byId('chat-search').hidden||draft.disabled||!draft.getClientRects().length)return;
+ const target=event.target;
+ if(target instanceof Element&&(target.isContentEditable||target.closest('input,textarea,select,button,a,summary,[role="menuitem"]')))return;
+ if(event.key==='Process'||event.key==='Dead'||event.keyCode===229){draft.focus({preventScroll:true});return;}
+ if([...event.key].length!==1)return;
+ event.preventDefault();draft.focus({preventScroll:true});
+ draft.setRangeText(event.key,draft.selectionStart,draft.selectionEnd,'end');
+ draft.dispatchEvent(new Event('input',{bubbles:true}));
+});
 byId('draft').onkeydown=event=>{
  if(event.key!=='Enter'||event.shiftKey||event.isComposing||event.keyCode===229||matchMedia('(pointer:coarse)').matches)return;
  event.preventDefault();
@@ -2505,7 +2563,11 @@ byId('project-cancel').onclick=()=>byId('project-dialog').close();
 byId('project-reset').onclick=async()=>{
  if(!selected)return;
  const ok=await control({action:'set_project',room:selected,roomOnly:true,reset:true,project:''});
- if(ok){const r=snapshot?.rooms?.find(x=>x.id===selected);projectForm.elements.project.value=r?.project||'';byId('project-error').textContent='기본 폴더로 되돌렸어요.';}
+ if(ok){
+  const r=snapshot?.rooms?.find(x=>x.id===selected);projectForm.elements.project.value=r?.project||'';
+  if(byId('ranking-dialog').open&&rankingRoom===selected)rankingForm.elements.project.value=projectForm.elements.project.value;
+  byId('project-error').textContent='기본 폴더로 되돌렸어요.';
+ }
 };
 projectForm.elements.archDocs.onchange=()=>{if(selected)control({action:'set_room_arch_docs',room:selected,value:projectForm.elements.archDocs.value==='default'?null:projectForm.elements.archDocs.value==='1'});};
 const remoteForm=byId('remote-form');
@@ -2717,7 +2779,10 @@ projectForm.onsubmit=async event=>{
  byId('project-error').textContent='';
  try{
   const ok=await control({action:'set_project',room:selected,project:projectForm.elements.project.value.trim(),roomOnly:Boolean(selected&&projectForm.elements.roomOnly.checked),applyMcp:projectForm.elements.applyMcp.checked});
-  if(ok)byId('project-dialog').close();
+  if(ok){
+   if(byId('ranking-dialog').open&&rankingRoom===selected)rankingForm.elements.project.value=projectForm.elements.project.value.trim();
+   byId('project-dialog').close();
+  }
   else byId('project-error').textContent=byId('error').textContent;
  }finally{if(submit)submit.disabled=false;}
 };

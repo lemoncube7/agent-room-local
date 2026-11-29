@@ -134,6 +134,19 @@ assert.equal(pausePayload.control,'pause_agent');
 assert.equal(pausePayload.paused,true);
 assert.equal(rankPayload.mode,'hierarchy');
 assert.equal(rankPayload.mainMember,'p1');
+const questionId=crypto.randomUUID(),questionAnswer=crypto.randomUUID(),questionDismiss=crypto.randomUUID();
+const question={id:questionId,room:A,name:'Agent',question:'Choose',options:'["A","B"]'};
+for(const payload of [
+  {id:questionAnswer,room:A,control:'answer_question',id_target:questionId,answer:'B'},
+  {id:questionDismiss,room:A,control:'dismiss_question',id_target:questionId}
+])assert.equal((await call('browser',browser,payload)).status,200);
+assert.equal((await call('browser',browser,{id:crypto.randomUUID(),room:A,control:'answer_question',id_target:questionId,answer:' '})).status,400);
+assert.equal((await call('browser',browser,{id:crypto.randomUUID(),room:B,control:'dismiss_question',id_target:questionId})).status,404);
+const questionCommands=(await exchange([rooms[0]],[],[pauseId,rankId,approvalCommand],{questions:[question]})).commands;
+assert.deepEqual(JSON.parse(questionCommands.find(command=>command.id===questionAnswer).text),{__control:true,control:'answer_question',id:questionId,answer:'B'});
+assert.deepEqual(JSON.parse(questionCommands.find(command=>command.id===questionDismiss).text),{__control:true,control:'dismiss_question',id:questionId});
+assert.deepEqual((await (await call('browser',browser)).json()).snapshot.questions,[question]);
+await exchange([rooms[0]],[],[questionAnswer,questionDismiss]);
 const backlog=Array.from({length:35},(_,i)=>({room:A,seq:i+3,name:'Agent',body:'한'.repeat(30000),created:'2026-01-01'}));
 const firstBatch=relay.buildRelayBatch(backlog,{rooms,acknowledged:[],snapshot:{members:[]}});
 assert.ok(firstBatch.batch.length>0&&firstBatch.batch.length<35);

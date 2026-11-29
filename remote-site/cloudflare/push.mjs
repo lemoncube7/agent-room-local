@@ -31,13 +31,19 @@ export async function pushSettings(request,db,ownerHash,readBody){
   if(request.method==='GET')return json({publicKey:(await signingKey(db)).public_key});
   if(!['POST','DELETE'].includes(request.method))return new Response(null,{status:405});
   if(request.headers.get('origin')!==new URL(request.url).origin)return new Response(null,{status:403});
-  let url,keys;
+  let url,keys,test;
   try{
     const data=await readBody(request,4096);
     url=pushEndpoint(data.endpoint);
     keys=data.keys;
+    test=data.test===true;
   }catch{}
   if(!url)return new Response(null,{status:400});
+  if(request.method==='POST'&&test){
+    return json(await sendReplyPush(db,ownerHash,new URL(request.url).origin,{
+      name:'시험 알림',text:'Site에서 보낸 백그라운드 알림입니다.'
+    },fetch,url.href));
+  }
   if(request.method==='DELETE'){
     await db.prepare('DELETE FROM remote_push_subscriptions WHERE endpoint=? AND owner_hash=?').bind(url.href,ownerHash).run();
   }else{
@@ -51,9 +57,9 @@ export async function pushSettings(request,db,ownerHash,readBody){
   return json({ok:true});
 }
 
-export async function sendReplyPush(db,ownerHash,subject,event,send=fetch){
-  const {results}=await db.prepare('SELECT endpoint,p256dh,auth FROM remote_push_subscriptions WHERE owner_hash=? AND expires_at>?').bind(ownerHash,Date.now()).all();
-  if(!results.length)return;
+export async function sendReplyPush(db,ownerHash,subject,event,send=fetch,onlyEndpoint=null){
+  const {results}=await db.prepare('SELECT endpoint,p256dh,auth FROM remote_push_subscriptions WHERE owner_hash=? AND expires_at>? AND (? IS NULL OR endpoint=?)').bind(ownerHash,Date.now(),onlyEndpoint,onlyEndpoint).all();
+  if(!results.length)return {accepted:0,failed:0};
   const {private_jwk,public_key}=await signingKey(db);
   const key=await crypto.subtle.importKey('jwk',JSON.parse(private_jwk),P256,false,['sign']);
   const tokens=new Map();
@@ -65,7 +71,7 @@ export async function sendReplyPush(db,ownerHash,subject,event,send=fetch){
   }
   const preview=Array.from(event.text.replace(/^\s*\[\[DONE\]\]\s*/, '').split(/\n\s*\[첨부 파일\]/)[0].replace(/\s+/g,' ').trim());
   const payload=JSON.stringify({title:'Agent Room · '+event.name,body:preview.length>160?preview.slice(0,160).join('')+'…':preview.join('')});
-  await Promise.allSettled(results.map(async ({endpoint,p256dh,auth})=>{
+  const outcomes=await Promise.allSettled(results.map(async ({endpoint,p256dh,auth})=>{
     const url=pushEndpoint(endpoint);
     if(!url)return;
     if(!tokens.has(url.origin))tokens.set(url.origin,token(url.origin));
@@ -79,5 +85,8 @@ export async function sendReplyPush(db,ownerHash,subject,event,send=fetch){
     }else if(!response.ok){
       console.warn('Agent Room push service returned HTTP '+response.status);
     }
+    return response.ok;
   }));
+  const accepted=outcomes.filter(result=>result.status==='fulfilled'&&result.value===true).length;
+  return {accepted,failed:outcomes.length-accepted};
 }

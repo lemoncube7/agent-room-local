@@ -1,4 +1,4 @@
-import {handleRoom,handlePublicShare,handleHostedShare,readBody} from '../handler.mjs';
+import {handleRoom,handlePublicShare,handleHostedShare,readBody,siteVersion} from '../handler.mjs';
 import pageHtml from '../page.html';
 import {manifest,serviceWorker} from '../pwa.mjs';
 import {icons} from '../icons.mjs';
@@ -148,7 +148,7 @@ export default {
 
     if(route==='/'||route==='/index.html'){
       if(!signedIn)return loginPage();
-      return new Response(pageHtml,{
+      return new Response(pageHtml.replace('__AGENT_ROOM_SITE_VERSION__',`Site v${siteVersion}`),{
         status:200,
         headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store'}
       });

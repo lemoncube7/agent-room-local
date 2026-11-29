@@ -416,7 +416,9 @@ async function main(){
   assert.equal(question.name,'Codex CLI');
   assert.equal((await (await get('/state?room='+room2.id)).json()).questions.some(q=>q.id===question.id),true);
   assert.equal((await post('/control',{action:'answer_question',room:room2.id,id:question.id,answer:'Wrong room'})).status,400);
-  const questionAnswered=await rpc('/control',{action:'answer_question',id:question.id,answer:'Use the docs folder'});
+  assert.equal((await post('/tool',{action:'remote_control',room:room2.id,control:'answer_question',id:question.id,answer:'Wrong room'})).status,400);
+  await rpc('/tool',{action:'remote_control',room:room.id,control:'answer_question',id:question.id,answer:'Use the docs folder'});
+  const questionAnswered=await sync();
   assert.equal(questionAnswered.questions.some(q=>q.id===question.id),false);
   const answerMessage=questionAnswered.messages.find(m=>m.request==='answer-question:'+question.id);
   assert.equal(answerMessage.recipient,managed.id);
