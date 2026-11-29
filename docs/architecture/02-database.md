@@ -25,3 +25,5 @@
 - **DB를 열 수 없을 때:** SQLite가 손상 또는 잘못된 DB 형식을 보고하면 허브는 현재 실행의 오류 안내를 파일에 기록하고 종료한다. Windows 시작 화면은 그 실행에서 기록된 안내를 표시한다. 원본 DB를 보관한다.
 
 > 상위 목차: [ARCHITECTURE.md](../../ARCHITECTURE.md)
+
+- `agent_waits(member, room, kind, target, label, baseline, model, root, ready)`는 에이전트별 대기 조건 하나와 이벤트 감지 상태를 보관한다. 조건을 소비할 때에는 알림과 전달을 생성하고 대기 행을 삭제하는 작업을 한 트랜잭션으로 처리한다.

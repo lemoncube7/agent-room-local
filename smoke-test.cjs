@@ -424,6 +424,25 @@ async function main(){
   assert.equal(answerMessage.recipient,managed.id);
   assert.deepEqual(questionAnswered.deliveries.filter(d=>d.seq===answerMessage.seq).map(d=>d.member),[managed.id]);
   assert.equal((await post('/control',{action:'answer_question',id:question.id,answer:'Duplicate'})).status,400);
+  await rpc('/control',{action:'user_message',room:room.id,text:'Tag [[WAIT:TIME 2s]]'});
+  await until(async()=>(await sync()).members.find(m=>m.id===managed.id&&m.waitLabel));
+  const timerWake=await until(async()=>(await sync()).messages.find(m=>m.request.startsWith('wait-wake:')&&m.recipient===managed.id));
+  const timerState=await sync();
+  assert.deepEqual(timerState.deliveries.filter(d=>d.seq===timerWake.seq).map(d=>d.member),[managed.id]);
+  assert.equal(timerState.members.find(m=>m.id===managed.id).waitLabel,null);
+  // 질문 형식 3종: 자유 / 객관식+자유 / OX+자유.
+  for(const [tag,kind,options] of [
+    ['{"question":"Kind free?"}','free',[]],
+    ['{"question":"Kind choice?","options":["A","B"]}','choice',['A','B']],
+    ['{"question":"Kind ox?","type":"ox"}','ox',['O (예)','X (아니오)']]
+  ]){
+    const title=JSON.parse(tag).question;
+    await rpc('/control',{action:'user_message',room:room.id,text:'Tag [[ASK_USER: '+tag+']]'});
+    const found=await until(async()=>(await sync()).questions.find(q=>q.room===room.id&&q.question===title));
+    assert.equal(found.kind,kind);
+    assert.deepEqual(JSON.parse(found.options),options);
+    await rpc('/control',{action:'dismiss_question',room:room.id,id:found.id});
+  }
   await rpc('/control',{action:'user_message',room:room.id,text:'Text tool sample'});
   await rpc('/control',{action:'user_message',room:room.id,text:'Tag [[TOOL:read_messages {"limit":8}]]'});
   await until(async()=>(await sync()).messages.find(m=>m.author===managed.id&&m.body==='Text room tool returned the sample'));

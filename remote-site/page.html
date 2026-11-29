@@ -89,9 +89,11 @@ article.typing small{display:block;margin-top:4px;color:#ffcf90;font-size:11px}
 .remote-question p{margin:0;white-space:pre-wrap}
 .remote-question-options{display:flex;flex-wrap:wrap;gap:6px}
 .remote-question button{max-width:100%;overflow-wrap:anywhere}
-.remote-question textarea{width:100%;resize:vertical}
-.remote-question button[type=submit]{justify-self:start}
-@media(max-width:720px){.remote-question button{min-height:42px}.remote-question textarea{font-size:16px}}
+.remote-question>.remote-question-write{justify-self:start}
+@media(max-width:720px){.remote-question button{min-height:42px}}
+.remote-answer-target:not([hidden]){display:flex;align-items:center;gap:8px;margin-bottom:6px;padding:6px 10px;border:1px solid var(--accent);border-radius:10px;background:var(--panel);font-size:12.5px}
+.remote-answer-target span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#compose-wrap.answering :is(#remote-attach-list,#remote-attach-btn,#remote-file-btn){display:none}
 #compose-wrap{flex:none;border-top:1px solid var(--line);background:var(--bg);padding:12px max(22px,calc((100% - 860px)/2))}
 #compose{display:flex;gap:8px;align-items:flex-end}
 #draft{flex:1;min-width:0;max-height:180px;resize:none;overflow-y:auto;line-height:1.45;background:var(--panel);border-color:var(--line);border-radius:10px;padding:10px 14px}
@@ -272,9 +274,14 @@ function saveRemoteDraft(room,value){
  remoteDrafts.set(room,value);
  try{if(value)localStorage.setItem(remoteDraftPrefix+room,value);else localStorage.removeItem(remoteDraftPrefix+room);}catch{}
 }
-function setRemoteDraft(value){draft.value=value;saveRemoteDraft(selected,value);fitDraft();renderRemoteSlashMenu();}
+function setRemoteDraft(value){
+ draft.value=value;
+ if(activeQuestion)questionDrafts.set(activeQuestion.id,value);else saveRemoteDraft(selected,value);
+ fitDraft();renderRemoteSlashMenu();
+}
 function selectDraftRoom(room){
  if(selected===room)return;
+ if(activeQuestion)cancelRemoteQuestion();
  saveRemoteDraft(selected,draft.value);
  selected=room;
  try{if(room)localStorage.setItem(remoteDraftRoomKey,room);else localStorage.removeItem(remoteDraftRoomKey);}catch{}
@@ -288,18 +295,55 @@ const questionInbox=document.querySelector('#remote-questions');
 const questionSummary=questionInbox.querySelector('summary');
 const questionList=document.querySelector('#remote-question-list');
 const questionDrafts=new Map(),questionSending=new Set();
+let activeQuestion=null;
+const questionBanner=el('div'),questionBannerText=el('span'),questionCancel=el('button','✕');
+const composeWrap=document.querySelector('#compose-wrap'),composeSubmit=form.querySelector('button[type=submit]');
+const normalCompose={placeholder:draft.placeholder,label:draft.getAttribute('aria-label'),maxLength:draft.maxLength};
+questionBanner.className='remote-answer-target';questionBanner.hidden=true;
+questionBannerText.setAttribute('role','status');
+questionCancel.type='button';questionCancel.title='질문 답변 취소';questionCancel.setAttribute('aria-label',questionCancel.title);
+questionBanner.append(questionBannerText,questionCancel);form.before(questionBanner);
+function setRemoteQuestion(item){
+ if(activeQuestion)questionDrafts.set(activeQuestion.id,draft.value);else saveRemoteDraft(selected,draft.value);
+ activeQuestion=item;
+ questionBanner.hidden=!item;
+ composeWrap.classList.toggle('answering',Boolean(item));
+ questionBannerText.textContent=item?'↩ '+item.name+' · '+item.roomName+' · '+String(item.question||'').replace(/\s+/g,' ').slice(0,60):'';
+ draft.placeholder=item?'질문 답변 입력':normalCompose.placeholder;
+ draft.setAttribute('aria-label',item?item.name+'에게 답변':normalCompose.label);
+ draft.maxLength=item?4000:normalCompose.maxLength;
+ const label=item?'질문에 답변 보내기':'보내기';
+ composeSubmit.title=label;composeSubmit.setAttribute('aria-label',label);
+ setRemoteDraft(item?questionDrafts.get(item.id)||'':readRemoteDraft(selected));
+ syncQuestionControls();
+ if(item)draft.focus();
+}
+function cancelRemoteQuestion(){if(activeQuestion)setRemoteQuestion(null);}
+questionCancel.onclick=()=>{cancelRemoteQuestion();draft.focus();};
 let questionRenderKey='';
 function syncQuestionControls(){
  const waiting=new Set([...controlRequests.values()].map(request=>request.target));
+ const isWaiting=id=>questionSending.has(id)||waiting.has(id);
+ composeSubmit.disabled=Boolean(activeQuestion&&isWaiting(activeQuestion.id));
  for(const form of questionList.children){
-  const disabled=questionSending.has(form.dataset.questionId)||waiting.has(form.dataset.questionId);
+  const disabled=isWaiting(form.dataset.questionId);
   for(const button of form.querySelectorAll('button'))button.disabled=disabled;
  }
+}
+async function decideRemoteQuestion(item,control,text){
+ if(questionSending.has(item.id)||[...controlRequests.values()].some(request=>request.target===item.id))return;
+ questionSending.add(item.id);syncQuestionControls();
+ try{
+  const accepted=await sendControl({control,room:item.room,id_target:item.id,...(text?{answer:text}:{})},'q:'+item.id);
+  if(accepted&&activeQuestion?.id===item.id)cancelRemoteQuestion();
+ }finally{questionSending.delete(item.id);syncQuestionControls();}
 }
 function renderRemoteQuestions(){
  const items=Array.isArray(lastSnap?.questions)?lastSnap.questions:[];
  const roomNames=new Map(lastRooms.map(room=>[room.id,room.name]));
- const questions=items.filter(item=>roomNames.has(item.room));
+ if(activeQuestion&&Array.isArray(lastSnap?.questions)&&
+    (!roomNames.has(activeQuestion.room)||!items.some(item=>item.id===activeQuestion.id)))cancelRemoteQuestion();
+ const questions=items.filter(item=>roomNames.has(item.room)&&!optimisticHidden.has('q:'+item.id));
  const signature=JSON.stringify(questions.map(item=>[item.id,item.name,item.question,item.options,item.room,roomNames.get(item.room)]));
  if(signature!==questionRenderKey){
   questionRenderKey=signature;
@@ -308,43 +352,30 @@ function renderRemoteQuestions(){
   if(wasHidden&&questions.length)questionInbox.open=true;
   questionSummary.textContent='답변을 기다리는 질문 '+questions.length+'개';
   if(Array.isArray(lastSnap?.questions)){
-   const ids=new Set(questions.map(item=>item.id));
+   const ids=new Set(items.map(item=>item.id)); // 숨긴(처리 중) 질문의 답변 초안도 실패 복원용으로 유지
    for(const id of questionDrafts.keys())if(!ids.has(id))questionDrafts.delete(id);
   }
   questionList.replaceChildren(...questions.map(item=>{
-   const form=el('form'),head=el('header'),answer=el('textarea'),choices=el('div');
+   const form=el('div'),head=el('header'),choices=el('div');
    const name=item.name||'에이전트';
+   const target={id:item.id,room:item.room,name,roomName:roomNames.get(item.room),question:item.question};
    form.className='remote-question';form.dataset.questionId=item.id;
    choices.className='remote-question-options';
-   async function decide(control,text){
-    if(questionSending.has(item.id)||[...controlRequests.values()].some(request=>request.target===item.id))return;
-    questionSending.add(item.id);syncQuestionControls();
-    try{await sendControl({control,room:item.room,id_target:item.id,...(text?{answer:text}:{})});}
-    finally{questionSending.delete(item.id);syncQuestionControls();}
-   }
    const dismiss=el('button','✕');dismiss.type='button';dismiss.title='답변하지 않고 닫기';
-   dismiss.setAttribute('aria-label',dismiss.title);dismiss.onclick=()=>void decide('dismiss_question');
-   head.append(el('strong',name+' · '+roomNames.get(item.room)),dismiss);
+   dismiss.setAttribute('aria-label',dismiss.title);dismiss.onclick=()=>void decideRemoteQuestion(target,'dismiss_question');
+   head.append(el('strong',name+' · '+target.roomName),dismiss);
    let options=item.options;
    if(typeof options==='string')try{options=JSON.parse(options);}catch{options=[];}
    if(Array.isArray(options))for(const value of options){
     if(typeof value!=='string'||!value.trim())continue;
-    const choice=el('button',value);choice.type='button';choice.onclick=()=>void decide('answer_question',value.trim());
+    const choice=el('button',value);choice.type='button';choice.onclick=()=>void decideRemoteQuestion(target,'answer_question',value.trim());
     choices.append(choice);
    }
-   answer.rows=2;answer.maxLength=4000;answer.required=true;answer.placeholder='자유 답변';
-   answer.setAttribute('aria-label',name+'에게 답변');
-   answer.value=questionDrafts.get(item.id)||'';
-   answer.oninput=()=>questionDrafts.set(item.id,answer.value);
-   answer.onkeydown=event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){event.preventDefault();form.requestSubmit();}};
-   const submit=el('button','답변 보내기');submit.type='submit';
-   form.onsubmit=event=>{
-    event.preventDefault();const text=answer.value.trim();
-    if(text)void decide('answer_question',text);
-   };
+   const write=el('button','입력창에서 답변');write.type='button';write.className='remote-question-write';
+   write.onclick=()=>setRemoteQuestion(target);
    form.append(head,el('p',item.question));
    if(choices.childElementCount)form.append(choices);
-   form.append(answer,submit);
+   form.append(write);
    return form;
   }));
  }
@@ -448,15 +479,21 @@ function fmtReset(raw){
  const d=new Date(ms),now=new Date(),t=d.toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit',hour12:false});
  return (d.toDateString()===now.toDateString()?t:d.toLocaleDateString('ko-KR',{month:'numeric',day:'numeric'})+' '+t)+' 초기화';
 }
-async function sendControl(payload){
+function rerenderOptimistic(){renderPanel();renderRemoteQuestions();}
+async function sendControl(payload,hideKey){
+ // hideKey가 있으면 응답을 기다리지 않고 바로 숨긴다(실패 시 복원).
+ if(hideKey){optimisticHidden.add(hideKey);rerenderOptimistic();}
  try{
   const id=crypto.randomUUID();
   const r=await fetch('/api/room/browser',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,room:selected,...payload})});
   if(!r.ok)throw Error('요청을 저장하지 못했어요.');
-  controlRequests.set(id,{target:payload.id_target||payload.participant,expires:Date.now()+30000});
-  statusLine.textContent='요청을 보냈어요. PC 응답을 기다리는 중입니다.';
+  controlRequests.set(id,{target:payload.id_target||payload.participant,hideKey,expires:Date.now()+30000});
+  if(!hideKey)statusLine.textContent='요청을 보냈어요. PC 응답을 기다리는 중입니다.';
   return true;
- }catch(e){statusLine.textContent=formatNetError(e);return false;}
+ }catch(e){
+  if(hideKey){optimisticHidden.delete(hideKey);rerenderOptimistic();}
+  statusLine.textContent=(hideKey?'⚠ 처리하지 못해 다시 표시했어요. ':'')+formatNetError(e);return false;
+ }
 }
 function renderRooms(rooms){
  roomsNav.replaceChildren(...rooms.map(r=>{
@@ -616,9 +653,9 @@ function renderPanel(){
   const empty=el('p',!selected?'방을 선택해 주세요.':!lastSnap?'PC에서 에이전트 상태가 아직 도착하지 않았어요.':'이 방에 표시할 에이전트가 없어요.');
   empty.className='empty';actBox.append(empty);
  }
- appBox.replaceChildren(...(lastSnap?.approvals||[]).filter(item=>item.room===selected).map(item=>{
+ appBox.replaceChildren(...(lastSnap?.approvals||[]).filter(item=>item.room===selected&&!optimisticHidden.has('a:'+item.id)).map(item=>{
   const box=document.createElement('div'),roomName=lastRooms.find(r=>r.id===item.room)?.name||'',btns=document.createElement('footer');
-  const decide=allow=>async()=>{for(const b of btns.children)b.disabled=true;if(!await sendControl({room:item.room,control:'approval_decide',id_target:item.id,allow}))for(const b of btns.children)b.disabled=false;};
+  const decide=allow=>()=>void sendControl({room:item.room,control:'approval_decide',id_target:item.id,allow},'a:'+item.id);
   const deny=el('button','거부'),allow=el('button','이번만 허용');deny.type='button';allow.type='button';
   deny.onclick=decide(false);allow.onclick=decide(true);btns.append(deny,allow);
   for(const b of btns.children)b.disabled=[...controlRequests.values()].some(entry=>entry.target===item.id);
@@ -672,7 +709,7 @@ function notifyRemote(title,body,force){
  playRemoteChime();
  try{if(remotePref('agentRoomRemoteVibrate','1')==='1')navigator.vibrate?.([120,60,120]);}catch{}
  if(typeof Notification==='undefined'||Notification.permission!=='granted')return;
- const opts={body:String(body||'').slice(0,120),icon:'/icons/192.png',badge:'/icons/192.png',tag:'agent-room-'+Date.now(),renotify:true};
+ const opts={body:String(body||'').slice(0,120),icon:'/icons/192.png',badge:'/icons/badge.png',tag:'agent-room-'+Date.now(),renotify:true};
  // Android Chrome and installed iOS apps reject `new Notification()`; they only allow service-worker notifications.
  const viaSw=()=>navigator.serviceWorker?.ready?.then(r=>r.showNotification(title,opts));
  if(navigator.serviceWorker?.controller){viaSw()?.catch(()=>{try{new Notification(title,opts);}catch{}});return;}
@@ -699,7 +736,14 @@ historyView.addEventListener('scroll',()=>{
 function hideSavedDoneTag(text){
  return String(text??'').replace(/^[ \t]*\[\[DONE\]\][ \t]*(?:\r?\n|$)[ \t]*(?:\r?\n[ \t]*)*/i,'');
 }
+// 즉시 반영(optimistic UI): 보낸 메시지는 PC 확인 전에 말풍선으로, 승인·질문은 누르자마자 숨긴다.
+// 실패하거나 PC가 거절/무응답이면 다시 보이게 한다.
+const optimisticMsgs=new Map();      // 요청 id → {room,text,at}
+const optimisticHidden=new Set();    // 'a:'+승인 id, 'q:'+질문 id
+function rerenderHistory(){if(renderedHistory){cursor='';renderEventsView(renderedHistory.events,renderedHistory.busy);}}
 function renderEventsView(events,busy,preserveScroll=false){
+ for(const e of events)if(e.commandId)optimisticMsgs.delete(e.commandId);
+ for(const [id,m] of optimisticMsgs)if(Date.now()-m.at>120000)optimisticMsgs.delete(id);
  const expandedDeliveries=new Set(historyRoom===selected?Array.from(historyView.querySelectorAll('.remote-delivery[open]'),item=>item.dataset.command):[]);
  if(historyRoom!==selected){historyRoom=selected;historyLimit=historyPageSize;}
  renderedHistory={events,busy};
@@ -710,7 +754,7 @@ function renderEventsView(events,busy,preserveScroll=false){
  const delMap=new Map();
  for(const d of lastSnap?.deliveries||[]){if(!delMap.has(d.seq))delMap.set(d.seq,[]);delMap.get(d.seq).push(d);}
  const delSig=visibleEvents.map(e=>(delMap.get(e.seq)||[]).map(d=>[d.member,d.state,d.priority]));
- const key=JSON.stringify([selected,hiddenCount,visibleEvents.map(e=>[e.seq,e.siteAcceptedAt,e.remoteSource]),lastSnap?.deliveryHistory,delSig,busy.map(b=>[b.id,b.progress?.updatedAt,b.progress?.step])]);
+ const key=JSON.stringify([selected,hiddenCount,visibleEvents.map(e=>[e.seq,e.siteAcceptedAt,e.remoteSource]),lastSnap?.deliveryHistory,delSig,busy.map(b=>[b.id,b.progress?.updatedAt,b.progress?.step]),[...optimisticMsgs.keys()]]);
  if(key===cursor)return false;
  const nearBottom=historyView.scrollHeight-historyView.scrollTop-historyView.clientHeight<110||!cursor;
  cursor=key;
@@ -812,6 +856,12 @@ function renderEventsView(events,busy,preserveScroll=false){
   }
   nodes.push(card);
  }
+ for(const m of optimisticMsgs.values()){
+  if(m.room!==selected)continue;
+  const a=document.createElement('article');a.className='own';a.style.opacity='.6';
+  a.append(renderMd(m.text),el('small','보내는 중…'));
+  nodes.push(a);
+ }
  const previousHeight=historyView.scrollHeight;
  const previousTop=historyView.scrollTop;
  historyView.replaceChildren(...nodes);
@@ -865,10 +915,14 @@ async function refresh(){
   for(const result of lastSnap?.controlResults||[])if(result.kind==='message'&&sentWatch.delete(result.id))statusLine.textContent='⚠ '+result.error;
   for(const [id,w] of sentWatch)if(fresh&&Date.now()-w.at>45000){sentWatch.delete(id);statusLine.textContent='⚠ PC가 연결돼 있는데도 "'+w.text+'…" 메시지를 45초째 받지 못했어요. PC의 원격 중계 상태를 확인해 주세요.';}
   for(const result of lastSnap?.controlResults||[]){
+   const req=controlRequests.get(result.id);
+   if(req?.hideKey&&!result.ok){optimisticHidden.delete(req.hideKey);}
+   if(req?.hideKey&&result.ok&&result.ok!=='scheduled'){controlRequests.delete(result.id);continue;}
    if(controlRequests.delete(result.id))statusLine.textContent=result.ok==='scheduled'?'현재 답변이 끝나면 설정이 자동 적용됩니다.':result.ok?'PC에 반영됐어요.':'PC에서 요청을 처리하지 못했어요. 현재 상태를 확인해 주세요.';
   }
   for(const [id,item] of controlRequests)if(item.expires<Date.now()){
-   controlRequests.delete(id);statusLine.textContent='아직 PC의 처리 결과를 확인하지 못했어요.';
+   if(item.hideKey)optimisticHidden.delete(item.hideKey);
+   controlRequests.delete(id);statusLine.textContent='아직 PC의 처리 결과를 확인하지 못했어요.'+(item.hideKey?' 항목을 다시 표시했어요.':'');
   }
   if(!selected&&rooms.length){
    let savedRoom;
@@ -1379,7 +1433,7 @@ const remoteSlashCommands=[
 ];
 function renderRemoteSlashMenu(){
  const menu=document.querySelector('#remote-slash-menu'), val=draft.value.trim();
- if(!menu||!val.startsWith('/')||val.includes('\n')||val.includes(' ')){if(menu)menu.hidden=true;return;}
+ if(!menu||activeQuestion||!val.startsWith('/')||val.includes('\n')||val.includes(' ')){if(menu)menu.hidden=true;return;}
  const hits=remoteSlashCommands.filter(it=>it.cmd.startsWith(val));
  if(!hits.length){menu.hidden=true;return;}
  menu.replaceChildren(...hits.map(it=>{
@@ -1394,8 +1448,12 @@ const attachInput=document.querySelector('#remote-attach'),attachList=document.q
 function renderRemoteAttachments(){
  const chips=remoteAttachments.map((item,idx)=>{
   const kb=Math.max(1,Math.round(item.data.length*0.75/1024));
-  const chip=el('span',item.name+' ('+kb+'KB) ');
+  const isImg=/^image\//.test(item.type||'');
+  const chip=el('span',isImg?'':item.name+' ('+kb+'KB) ');
+  chip.title=item.name+' ('+kb+'KB)';
   chip.style.cssText='display:inline-flex;align-items:center;gap:4px;background:var(--raised);border:1px solid var(--line);border-radius:8px;padding:2px 8px;font-size:12px';
+  // 이미지는 썸네일로 미리보기(디스코드처럼 무엇을 보낼지 바로 보이게)
+  if(isImg){const img=document.createElement('img');img.src='data:'+item.type+';base64,'+item.data;img.alt=item.name;img.style.cssText='width:56px;height:56px;object-fit:cover;border-radius:6px;display:block';chip.style.padding='3px';chip.prepend(img);}
   const rm=el('button','✕');rm.type='button';rm.style.cssText='border:0;background:transparent;color:var(--muted);padding:0 2px;font-size:12px';
   rm.onclick=()=>{remoteAttachments.splice(idx,1);renderRemoteAttachments();};
   chip.append(rm);return chip;
@@ -1416,17 +1474,32 @@ function renderRemoteAttachments(){
  attachList.replaceChildren(...chips);
 }
 async function addRemoteFiles(files){
+ if(activeQuestion)return;
  for(const file of files){
   if(remoteAttachments.length>=5){statusLine.textContent='원격 첨부는 한 번에 최대 5개까지 가능합니다.';break;}
   const buf=await file.arrayBuffer();
   const bytes=new Uint8Array(buf);let bin='';
   for(let i=0;i<bytes.length;i++)bin+=String.fromCharCode(bytes[i]);
   const data=btoa(bin);
-  remoteAttachments.push({name:file.name||'image.png',data});
+  remoteAttachments.push({name:file.name||'image.png',data,type:file.type||''});
  }
  renderRemoteAttachments();
 }
-document.querySelector('#remote-attach-btn').onclick=async()=>{
+// 📎는 사진 선택기(갤러리)를 먼저 연다. 일반 파일은 옆의 📄 버튼으로 따로 고른다.
+const photoInput=document.createElement('input');photoInput.type='file';photoInput.multiple=true;photoInput.accept='image/*,video/*';photoInput.hidden=true;
+document.body.append(photoInput);
+photoInput.onchange=()=>{if(photoInput.files?.length)void addRemoteFiles([...photoInput.files]);photoInput.value='';};
+document.querySelector('#remote-attach-btn').onclick=()=>photoInput.click();
+document.querySelector('#remote-attach-btn').title='사진·동영상 첨부';document.querySelector('#remote-attach-btn').setAttribute('aria-label','사진 첨부');
+{
+ const fileBtn=document.createElement('button');fileBtn.type='button';fileBtn.id='remote-file-btn';
+ fileBtn.title='파일 첨부';fileBtn.setAttribute('aria-label','파일 첨부');
+ fileBtn.style.cssText='flex:none;background:var(--raised);border:1px solid var(--line);color:var(--text)';
+ fileBtn.innerHTML='<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>';
+ document.querySelector('#remote-attach-btn').after(fileBtn);
+ fileBtn.onclick=()=>void pickRemoteFiles();
+}
+async function pickRemoteFiles(){
  if(typeof window.showOpenFilePicker!=='function'){attachInput.click();return;}
  try{
   const handles=await window.showOpenFilePicker({multiple:true,startIn:'documents'});
@@ -1443,6 +1516,11 @@ for(const zone of [form,historyView]){
 }
 form.onsubmit=async event=>{
  event.preventDefault();
+ if(activeQuestion){
+  const text=draft.value.trim();
+  if(text)await decideRemoteQuestion(activeQuestion,'answer_question',text);
+  return;
+ }
  const trimmed=draft.value.trim();
  if(trimmed.startsWith('/')){
   const exact=remoteSlashCommands.find(it=>it.cmd===trimmed);
@@ -1453,9 +1531,13 @@ form.onsubmit=async event=>{
  if(pending?.text!==draft.value||pending.room!==selected||pending.attKey!==curAttKey){
   pending={id:crypto.randomUUID(),room:selected,text:draft.value,attachments:remoteAttachments.slice(),attKey:curAttKey};
  }
- const button=form.querySelector('button[type=submit]');if(button.disabled)return;button.disabled=true;
+ if(optimisticMsgs.has(pending.id))return;
+ const sent=pending;
+ // 먼저 화면에 보여 주고 입력창을 비운다. 실패하면 말풍선을 지우고 글·첨부를 되돌린다.
+ optimisticMsgs.set(sent.id,{room:sent.room,text:sent.text||(sent.attachments.length?'[첨부 '+sent.attachments.length+'개]':''),at:Date.now()});
+ if(selected===sent.room){setRemoteDraft('');remoteAttachments=remoteAttachments.filter(file=>!sent.attachments.includes(file));renderRemoteAttachments();}
+ rerenderHistory();
  try{
-  const sent=pending;
   const body={id:sent.id,room:sent.room,text:sent.text,attachments:sent.attachments};
   const r=await roomRequest('',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   if(!r.ok){
@@ -1465,19 +1547,23 @@ form.onsubmit=async event=>{
    throw Error('전송 실패 ('+r.status+'): '+why+(detail?' — '+detail:''));
   }
   if(!directResponses.has(r))sentWatch.set(sent.id,{at:Date.now(),room:sent.room,text:sent.text.slice(0,24),fullText:sent.text||(sent.attachments.length?'[첨부 '+sent.attachments.length+'개]':'')});
-  if(selected===sent.room){
-   if(draft.value===sent.text)setRemoteDraft('');
-   remoteAttachments=remoteAttachments.filter(file=>!sent.attachments.includes(file));
-   renderRemoteAttachments();
-  }
-  else if(readRemoteDraft(sent.room)===sent.text)saveRemoteDraft(sent.room,'');
+  if(selected!==sent.room&&readRemoteDraft(sent.room)===sent.text)saveRemoteDraft(sent.room,'');
   if(pending===sent)pending=null;
   const sentNotice=directResponses.has(r)?'PC에 직접 전달했어요.':'Site에 저장했어요. PC가 가져가면 처리됩니다.';
   statusLine.textContent=sentNotice;
   setTimeout(()=>{if(statusLine.textContent===sentNotice)statusLine.textContent='';},4000);
   void refresh();
- }catch(e){statusLine.textContent=formatNetError(e);}
- finally{button.disabled=false;}
+ }catch(e){
+  optimisticMsgs.delete(sent.id);
+  if(selected===sent.room){
+   if(activeQuestion){if(!readRemoteDraft(sent.room))saveRemoteDraft(sent.room,sent.text);}
+   else if(!draft.value.trim())setRemoteDraft(sent.text);
+   for(const file of sent.attachments)if(!remoteAttachments.includes(file))remoteAttachments.push(file);
+   renderRemoteAttachments();
+  }else if(!readRemoteDraft(sent.room))saveRemoteDraft(sent.room,sent.text);
+  rerenderHistory();
+  statusLine.textContent='⚠ 보내지 못해 입력창에 되돌렸어요. '+formatNetError(e);
+ }
 };
 let suggestedReplies=[];
 function chooseReplySuggestions(body){
@@ -1508,11 +1594,12 @@ function renderReplySuggestions(body){
    }));
   }
  }
- box.hidden=!suggestedReplies.length||composer.disabled||Boolean(composer.value.trim());
+ box.hidden=Boolean(activeQuestion)||!suggestedReplies.length||composer.disabled||Boolean(composer.value.trim());
 }
 function fitDraft(){draft.style.height='auto';draft.style.height=Math.min(draft.scrollHeight+2,180)+'px';renderReplySuggestions();}
-draft.oninput=()=>{saveRemoteDraft(selected,draft.value);fitDraft();renderRemoteSlashMenu();};
+draft.oninput=()=>setRemoteDraft(draft.value);
 draft.onkeydown=event=>{
+ if(activeQuestion&&event.key==='Escape'&&!event.isComposing){event.preventDefault();cancelRemoteQuestion();return;}
  if(event.key!=='Enter'||event.shiftKey||event.isComposing||event.keyCode===229||(matchMedia('(pointer:coarse)').matches&&remotePref('agentRoomRemoteEnter','0')!=='1'))return;
  event.preventDefault();
  const button=form.querySelector('button[type=submit]');

@@ -22,9 +22,12 @@ self.addEventListener('activate', event => event.waitUntil(self.clients.claim())
 self.addEventListener('push', event => {
   let data;
   try { data=event.data?.json(); } catch {}
-  event.waitUntil(self.registration.showNotification(data?.title || 'Agent Room · 새 답변', {
-    body: data?.body || '원격 대화에 새 답변이 도착했어요.',
-    icon: '/icons/192.png', badge: '/icons/192.png', tag: 'agent-room-reply'
+  // badge는 상태바 작은 아이콘: 흰 실루엣 PNG여야 한다(컬러 아이콘은 흰 박스로 보임).
+  // tag를 방별로 둬서 같은 방 알림은 최신 것으로 교체하고, 다른 방 알림은 따로 쌓인다.
+  event.waitUntil(self.registration.showNotification(data?.title || 'Agent Room', {
+    body: data?.body || '새 답변이 도착했어요.',
+    icon: '/icons/192.png', badge: '/icons/badge.png',
+    tag: 'agent-room-' + (data?.room || 'reply'), renotify: true, timestamp: Date.now()
   }));
 });
 self.addEventListener('notificationclick', event => {

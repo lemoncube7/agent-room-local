@@ -57,6 +57,18 @@ export async function pushSettings(request,db,ownerHash,readBody){
   return json({ok:true});
 }
 
+export function cleanPreview(text){
+  let s=String(text||'').split(/\n\s*\[첨부 파일\]/)[0];
+  s=s.replace(/```[\s\S]*?(```|$)/g,' [코드] ')      // 코드 블록
+    .replace(/^\s*\[\[[A-Z_]+(?::[^\]]*)?\]\]\s*$/gm,'') // 단독 줄 제어 태그
+    .replace(/\[\[[A-Z_]+(?::[^\]]*)?\]\]/g,'')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g,'[이미지]').replace(/\[([^\]]+)\]\([^)]*\)/g,'$1') // 링크
+    .replace(/`([^`]+)`/g,'$1').replace(/\*\*|__|~~/g,'')
+    .replace(/^\s{0,3}(#{1,6}\s+|>\s?|[-*+]\s+|\d+\.\s+)/gm,'')
+    .replace(/^\s*\|?[-:| ]+\|?\s*$/gm,'').replace(/\|/g,' ');
+  return s.replace(/\s+/g,' ').trim()||'새 메시지';
+}
+
 export async function sendReplyPush(db,ownerHash,subject,event,send=fetch,onlyEndpoint=null){
   const {results}=await db.prepare('SELECT endpoint,p256dh,auth FROM remote_push_subscriptions WHERE owner_hash=? AND expires_at>? AND (? IS NULL OR endpoint=?)').bind(ownerHash,Date.now(),onlyEndpoint,onlyEndpoint).all();
   if(!results.length)return {accepted:0,failed:0};
@@ -69,8 +81,11 @@ export async function sendReplyPush(db,ownerHash,subject,event,send=fetch,onlyEn
     const body=header+'.'+claims;
     return body+'.'+base64url(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},key,encode.encode(body)));
   }
-  const preview=Array.from(event.text.replace(/^\s*\[\[DONE\]\]\s*/, '').split(/\n\s*\[첨부 파일\]/)[0].replace(/\s+/g,' ').trim());
-  const payload=JSON.stringify({title:'Agent Room · '+event.name,body:preview.length>160?preview.slice(0,160).join('')+'…':preview.join('')});
+  const preview=Array.from(cleanPreview(event.text));
+  let roomName='';
+  if(event.room)try{roomName=(await db.prepare('SELECT name FROM remote_rooms WHERE id=?').bind(event.room).first())?.name||'';}catch{}
+  // 제목은 "보낸 사람 · 방", 본문은 태그·마크다운을 걷어 낸 미리보기. 앱 이름은 Android가 머리줄에 따로 붙인다.
+  const payload=JSON.stringify({title:event.name+(roomName?' · '+roomName:''),body:preview.length>140?preview.slice(0,140).join('')+'…':preview.join(''),room:event.room||''});
   const outcomes=await Promise.allSettled(results.map(async ({endpoint,p256dh,auth})=>{
     const url=pushEndpoint(endpoint);
     if(!url)return;
