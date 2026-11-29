@@ -45,6 +45,7 @@
 - **발송 대상:** 새로 저장된 에이전트 답변만. 중간 출력·시스템 메시지·중복 수신은 제외한다. VAPID 서명 키는 구독과 별개로 D1 `remote_push_key`에 저장된다.
 - **검증 범위:** 암호화·복호화 왕복과 배포된 서비스 워커 코드는 확인했다. **앱을 닫은 실제 휴대폰에서의 수신은 아직 미검증.**
 - Worker가 PC에서 올라온 새 에이전트 답변 이벤트를 받으면 `encryptPushPayload(payload, p256dh, auth)`(RFC 8291 `aes128gcm`)로 에이전트 이름과 미리보기를 암호화해 VAPID 서명과 함께 푸시를 발송합니다.
+  - **푸시 발송 fetch는 `redirect:'manual'`을 쓴다:** Cloudflare Workers의 fetch는 `redirect:'error'`를 지원하지 않아 예외가 나고, 예전엔 그 예외가 로그 없이 "접수 실패"로만 보였다(구독은 정상인데 알림이 전혀 안 오던 원인). 예외로 끝난 발송은 이제 `console.warn`으로 남겨 `wrangler tail`에서 볼 수 있다.
 
 ## 설계 의도 (왜 이렇게 했나)
 

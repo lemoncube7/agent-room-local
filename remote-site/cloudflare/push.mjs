@@ -76,7 +76,7 @@ export async function sendReplyPush(db,ownerHash,subject,event,send=fetch,onlyEn
     if(!url)return;
     if(!tokens.has(url.origin))tokens.set(url.origin,token(url.origin));
     const body=p256dh&&auth?await encryptPushPayload(payload,p256dh,auth):undefined;
-    const response=await send(url,{method:'POST',body,redirect:'error',signal:AbortSignal.timeout(8000),headers:{
+    const response=await send(url,{method:'POST',body,redirect:'manual',signal:AbortSignal.timeout(8000),headers:{
       Authorization:'vapid t='+await tokens.get(url.origin)+', k='+public_key,
       TTL:'300',Urgency:'normal',Topic:'agent-room-reply',...(body?{'Content-Encoding':'aes128gcm','Content-Type':'application/octet-stream'}:{})
     }});
@@ -87,6 +87,8 @@ export async function sendReplyPush(db,ownerHash,subject,event,send=fetch,onlyEn
     }
     return response.ok;
   }));
+  // 예외로 끝난 발송은 예전엔 아무 로그 없이 실패 처리돼 원인을 못 봤다.
+  for(const result of outcomes)if(result.status==='rejected')console.warn('Agent Room push send failed: '+String(result.reason?.message||result.reason).slice(0,200));
   const accepted=outcomes.filter(result=>result.status==='fulfilled'&&result.value===true).length;
   return {accepted,failed:outcomes.length-accepted};
 }
