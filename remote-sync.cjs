@@ -25,6 +25,7 @@ function buildRelayBatch(messages,body){
       const event={room:message.room,seq:message.seq,name:message.name,text:message.body.slice(0,30000),created:message.created};
       if(message.request?.startsWith("remote:"))event.commandId=message.request.slice(7);
       if(message.remote_source)event.remoteSource=message.remote_source;
+      if(typeof message.shareText==='string'){event.shareText=message.shareText.slice(0,8000);event.shareName=message.shareName;}
       if(message.author&&!/^(human|system):/.test(message.author)&&!/^(interim|receipt):/.test(message.request||''))event.notifyReply=true;
       const next=Buffer.byteLength(JSON.stringify(event))+(events.length?1:0);
       if(bytes+next>MAX_RELAY_BYTES)break;
@@ -57,7 +58,7 @@ async function main(){
   try{const parsed=JSON.parse(fs.readFileSync(cursorPath,'utf8'));if(parsed&&typeof parsed==='object'&&!Array.isArray(parsed))cursor=parsed;}catch{}
   const key=room=>site.origin+' '+room;
   function save(){try{const temp=cursorPath+'.tmp';fs.writeFileSync(temp,JSON.stringify(cursor));fs.renameSync(temp,cursorPath);}catch(error){console.error('Remote cursor save failed: '+error.message);}}
-  let acknowledged=[],lastError='',lastSyncKey='',lastHeartbeat=0;
+  let acknowledged=[],lastError='',lastSyncKey='',lastHeartbeat=0,lastApprovalsKey='';
   let consecutiveFailures=0;
   const controlResults=new Map();
   console.log('Remote relay enabled. Room selection is controlled in Agent Room.');
@@ -65,7 +66,7 @@ async function main(){
     let waitMs=2000;
     try{
       const hub=readHub();
-      const state=await request(hub.url+'/state',{headers:{Authorization:'Bearer '+hub.token}});
+      const state=await request(hub.url+'/state?share=1',{headers:{Authorization:'Bearer '+hub.token}});
       if(roomName&&!initialRoom){
         const matches=state.rooms.filter(room=>room.name===roomName||room.id===roomName);
         if(matches.length!==1){console.error('Choose exactly one room by its name or ID.');process.exitCode=1;return;}
@@ -81,6 +82,7 @@ async function main(){
         .filter(d=>recentSeqs.has(d.seq)&&(d.priority>0||['queued','working','submitting','accepted','ranking','coordination_wait','coordination_speaking'].includes(d.state)))
         .map(({seq,member,name,state:st,priority})=>({seq,member,name,state:st,priority}));
       const snapshot={
+        updateProgress:state.updateProgress?.phase==='running'?{phase:'running'}:null,
         members:(state.members||[]).filter(m=>allowed.has(m.room)&&m.state!=='disconnected').map(({id,room,name,state:st,provider,model,paused,busy,progress,conflict,cliError,effort,role})=>({id,room,name,state:st,provider,model,paused,busy,progress,conflict,cliError,effort,role})),
         approvals:(state.approvals||[]).filter(a=>allowed.has(a.room)).map(({id,room,name,tool,input,created})=>({id,room,name,tool,input:String(input||'').slice(0,800),created})),
         deliveries,
@@ -89,6 +91,7 @@ async function main(){
         limits:state.limits||{},
         quotaNotices:(state.quotaNotices||[]).filter(n=>allowed.has(n.room)),
         ranking:(state.ranking||[]).filter(r=>allowed.has(r.room)).map(({room,enabled,mode,main_member})=>({room,enabled,mode,main_member})),
+        workModes:state.rooms.filter(room=>allowed.has(room.id)).map(({id,work_mode})=>({room:id,workMode:work_mode==='chat'?'chat':'dev'})),
         // Direct (LAN/Tailscale) links so the signed-in phone page can switch to the PC path without manual pasting.
         directLinks:(state.remoteSync?.directUrls||[]).map(({label,url})=>({label,url})).slice(0,6),
         controlResults:[...controlResults.values()].filter(item=>item.room===null||allowed.has(item.room))
@@ -96,12 +99,14 @@ async function main(){
       const messages=state.messages.filter(m=>allowed.has(m.room)&&m.seq>floors.get(m.room));
       const syncKey=JSON.stringify({rooms,snapshot});
       const stateChanged=syncKey!==lastSyncKey;
+      const approvalsKey=JSON.stringify(snapshot.approvals);
+      const approvalsChanged=approvalsKey!==lastApprovalsKey;
       const anyBusy=snapshot.members.some(m=>m.busy)||snapshot.approvals.length>0;
       // While the phone is talking to the PC directly (seen in the last 30s), the Site is only a backup:
       // skip status-only uploads and send a heartbeat once a minute. New messages still go up immediately.
       const directQuiet=Date.now()-(state.directSeenAt||0)<30000;
       const heartbeatDue=Date.now()-lastHeartbeat>=(directQuiet?60000:15000);
-      if((!stateChanged||directQuiet)&&!messages.length&&!acknowledged.length&&!heartbeatDue){
+      if((!stateChanged||(directQuiet&&!approvalsChanged))&&!messages.length&&!acknowledged.length&&!heartbeatDue){
         await wait(anyBusy?2000:5000);
         continue;
       }
@@ -111,6 +116,7 @@ async function main(){
       const {batch,body}=buildRelayBatch(messages,payloadMeta);
       const response=await request(relay,post(headers,body));
       lastSyncKey=syncKey;
+      lastApprovalsKey=approvalsKey;
       lastHeartbeat=Date.now();
       waitMs=(anyBusy||batch.length>0||acknowledged.length>0||response.commands.length>0)?2000:5000;
       acknowledged=[];
@@ -126,10 +132,10 @@ async function main(){
             let ok=false;
             if(ctrl.control==='create'||allowed.has(command.room)){
               try{
-                const allowedControls=['approval_decide','retry_agent','pause_agent','room_ranking','create','rename_room','edit_agent'];
+                const allowedControls=['approval_decide','retry_agent','pause_agent','room_ranking','create','rename_room','edit_agent','set_work_mode'];
                 if(!allowedControls.includes(ctrl.control))throw Object.assign(Error('Unsupported control'),{status:400});
-                const {control,name,id,allow,participant,paused,enabled,mode,mainMember,model,effort,role}=ctrl;
-                const result=await request(hub.url+'/tool',post({Authorization:'Bearer '+hub.token},{action:'remote_control',room:command.room,control,name,id,allow,participant,paused,enabled,mode,mainMember,model,effort,role}));
+                const {control,name,id,allow,participant,paused,enabled,mode,mainMember,model,effort,role,workMode}=ctrl;
+                const result=await request(hub.url+'/tool',post({Authorization:'Bearer '+hub.token},{action:'remote_control',room:command.room,control,name,id,allow,participant,paused,enabled,mode,mainMember,model,effort,role,workMode}));
                 ok=result.scheduled?'scheduled':true;
               }catch(error){if(error.status!==400&&error.status!==403)throw error;}
             }

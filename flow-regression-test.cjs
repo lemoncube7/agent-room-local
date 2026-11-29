@@ -161,7 +161,7 @@ async function relayHubAddressRules(){
   try{
     const ok=await runRelay('http://127.0.0.1:'+port);
     await until(()=>seen.length>0,15000,'relay to call the fake hub on a non-default port');
-    assert.equal(seen[0].url,'/state');
+    assert.equal(seen[0].url,'/state?share=1');
     assert.equal(seen[0].auth,'Bearer relay-test-token');
     ok.child.kill();
     seen.length=0;
@@ -286,7 +286,7 @@ function subagentParentCallRules(){
   // The older mark must not leak into the room and must not change anything.
   assert.deepEqual(strip('[[CALL_PARENT]]\nresult'),{text:'result',notCall:false});
   // The wake-up depends only on the opt-out.
-  assert.match(src,/const reportsToParent=Boolean\(row\.parent\)&&!notCallParent;/,'default wake-up with opt-out');
+  assert.match(src,/const reportsToParent=Boolean\(row\.parent\)&&!notCallParent&&!questionResult\.asked;/,'default wake-up unless opted out or awaiting user input');
   const gates=(src.match(/reportsToParent/g)||[]).length;
   assert.ok(gates>=4,'parent wake-ups must all depend on reportsToParent (found '+gates+' references)');
 }

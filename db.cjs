@@ -62,6 +62,9 @@ function initDb(rootDir) {
   if (!hasCol('messages', 'relay_root')) db.exec('ALTER TABLE messages ADD COLUMN relay_root INTEGER');
   if (!hasCol('messages', 'retracted')) db.exec('ALTER TABLE messages ADD COLUMN retracted INTEGER NOT NULL DEFAULT 0');
   if (!hasCol('deliveries', 'priority')) db.exec('ALTER TABLE deliveries ADD COLUMN priority INTEGER');
+  // How many older unseen messages this turn skipped (only the newest 10 are replayed), and their seq range.
+  if (!hasCol('deliveries', 'skipped')) db.exec('ALTER TABLE deliveries ADD COLUMN skipped INTEGER');
+  if (!hasCol('deliveries', 'skipped_from')) db.exec('ALTER TABLE deliveries ADD COLUMN skipped_from INTEGER');
 
   db.exec('CREATE TABLE IF NOT EXISTS cli_sessions(member TEXT PRIMARY KEY, project TEXT NOT NULL, thread TEXT)');
   for (const [column, def] of [
@@ -99,6 +102,7 @@ function initDb(rootDir) {
   if (!replyPlanColumns.has('max_rounds')) db.exec('ALTER TABLE reply_plans ADD COLUMN max_rounds INTEGER NOT NULL DEFAULT 3');
   if (!replyPlanColumns.has('judge_ms')) db.exec('ALTER TABLE reply_plans ADD COLUMN judge_ms INTEGER');
   if (!replyPlanColumns.has('wrap_up')) db.exec('ALTER TABLE reply_plans ADD COLUMN wrap_up INTEGER NOT NULL DEFAULT 1');
+  if (!replyPlanColumns.has('instructions')) db.exec("ALTER TABLE reply_plans ADD COLUMN instructions TEXT NOT NULL DEFAULT '[]'");
   db.exec(`CREATE TABLE IF NOT EXISTS coordination_turns (
     seq INTEGER NOT NULL, member TEXT NOT NULL, position INTEGER NOT NULL,
     state TEXT NOT NULL, note TEXT, PRIMARY KEY(seq,member)

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
-import {handleRoom} from './handler.mjs';
+import {handleRoom,handlePublicShare,handleHostedShare} from './handler.mjs';
 import relay from '../remote-sync.cjs';
 
 const db=new DatabaseSync(':memory:');
@@ -63,6 +63,54 @@ const viewB=(await (await call('browser?room='+B,browser)).json()).events;
 assert.deepEqual(viewA.map(item=>item.text),['Reply A']);
 assert.equal(viewA[0].remoteSource,'direct');
 assert.deepEqual(viewB.map(item=>item.text),['Reply B']);
+const shareCall=(payload,headers=device)=>call('device/share',headers,payload);
+const publicView=(id,method='GET')=>handlePublicShare(new Request(origin+'/share/'+id,{method}),env);
+const initialShare={action:'create',room:B,mode:'fixed',through:2,
+ messages:[{seq:2,name:'Public author',text:'Snapshot message\nC:\\private\\capture.png',created:'2026-01-01',attachments:[attachment]}]};
+assert.equal((await shareCall(initialShare,browser)).status,403);
+assert.equal((await shareCall({...initialShare,through:1})).status,400);
+const fixed=await (await shareCall(initialShare)).json();
+const live=await (await shareCall({...initialShare,mode:'live'})).json();
+assert.equal(fixed.url,origin+'/share/'+fixed.id);
+const fixedPage=await publicView(fixed.id);
+assert.equal(fixedPage.status,200);
+assert.match(fixedPage.headers.get('cache-control'),/no-store/);
+assert.equal(fixedPage.headers.get('referrer-policy'),'no-referrer');
+const fixedHtml=await fixedPage.text();
+assert.match(fixedHtml,/Snapshot message/);
+assert.doesNotMatch(fixedHtml,/capture\.png|Reply B|test attachment/);
+await exchange(rooms,[
+ {room:B,seq:97,name:'Private author',text:'Private status',created:'2026-01-01'},
+ {room:A,seq:98,name:'Agent',text:'Another room',shareName:'Agent',shareText:'Other public room',created:'2026-01-01'},
+ {room:B,seq:99,name:'Private author',text:'Raw relay message',shareName:'Public author',shareText:'<script>future</script>\n/uploads/hidden.png',created:'2026-01-01'}
+]);
+assert.doesNotMatch(await (await publicView(fixed.id)).text(),/future/);
+const liveHtml=await (await publicView(live.id)).text();
+assert.match(liveHtml,/&lt;script&gt;future&lt;\/script&gt;/);
+assert.doesNotMatch(liveHtml,/<script>|hidden\.png|Raw relay message|Private author|Private status|Other public room/);
+assert.equal((await publicView(live.id,'POST')).status,404);
+assert.deepEqual((await (await shareCall({action:'list',room:A})).json()).shares,[]);
+assert.equal((await shareCall({action:'revoke',room:A,id:fixed.id})).status,200);
+assert.equal((await publicView(fixed.id)).status,200);
+assert.equal((await shareCall({action:'revoke',room:B,id:fixed.id},browser)).status,403);
+assert.equal((await shareCall({action:'revoke',room:B,id:fixed.id})).status,200);
+assert.equal((await publicView(fixed.id)).status,404);
+assert.deepEqual((await (await shareCall({action:'list',room:B})).json()).shares.map(s=>s.id),[live.id]);
+const hosted=(payload,signedIn=true,headers={origin},bearerVerified=false)=>handleHostedShare(
+ new Request(origin+'/api/share',{method:'POST',headers,body:JSON.stringify(payload)}),env,signedIn,bearerVerified);
+const hostedList={action:'list',room:B};
+assert.equal((await hosted(hostedList,false)).status,403);
+assert.equal((await hosted(hostedList,true,{origin:'https://other.test'})).status,403);
+assert.deepEqual((await (await hosted(hostedList)).json()).points,[{seq:99,name:'Public author',text:'<script>future</script>\n[로컬 경로 또는 첨부 숨김]'}]);
+assert.equal((await hosted({action:'create',room:B,mode:'fixed',through:97})).status,409);
+const hostedFixed=await (await hosted({action:'create',room:B,mode:'fixed',through:99,messages:[{seq:1,text:'client injection'}]})).json();
+const hostedLive=await (await hosted({action:'create',room:B,mode:'live'})).json();
+assert.equal(hostedLive.through,99);
+await exchange(rooms,[{room:B,seq:100,name:'Private author',text:'Raw body',shareName:'Public author',shareText:'New authorized message',created:'2026-01-01'}]);
+assert.doesNotMatch(await (await publicView(hostedFixed.id)).text(),/New authorized message|client injection|Private author/);
+assert.match(await (await publicView(hostedLive.id)).text(),/New authorized message/);
+assert.equal((await hosted({action:'revoke',room:B,id:hostedFixed.id})).status,200);
+assert.equal((await publicView(hostedFixed.id)).status,404);
 assert.equal(viewB[0].commandId,id);
 assert.ok(Number.isFinite(viewB[0].siteAcceptedAt));
 const echoBatch=relay.buildRelayBatch([{room:B,seq:3,name:'User',body:'Message B',created:'2026-01-01',request:'remote:'+id}],{rooms,acknowledged:[]});

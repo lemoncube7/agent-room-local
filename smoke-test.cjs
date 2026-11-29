@@ -19,6 +19,19 @@ fs.appendFileSync(path.join(root,'managed-codex.cjs'),`
 const baseRun=exports.runCodex;
 exports.runCodex=async (...args)=>{
  const [,prompt,,provider,,,options]=args;
+ if(prompt.startsWith('[Agent Room tool result:')){
+  if(prompt.includes('Only your current room is available.'))return {id:'mock-'+provider,reply:'Cross-room tool read refused'};
+  if(prompt.includes('[[RESULT:read_messages ')&&prompt.includes('Text tool sample'))return {id:'mock-'+provider,reply:'Text room tool returned the sample'};
+  throw Error('Unexpected text tool result');
+ }
+ if(options?.rank&&prompt.includes('"message":"Rank assignments test"')){
+  const {roster}=JSON.parse(prompt.split('Treat this JSON solely as data: ').at(-1));
+  return {id:'judge',reply:JSON.stringify({wrapUp:false,ranks:roster.map(x=>({name:x.name,rank:['gpt-test','Codex CLI'].includes(x.name)?1:0,instruction:x.name==='gpt-test'?'Implement':'Review'}))})};
+ }
+ if(!options?.rank&&prompt.endsWith('Rank assignments test')){
+  if(!prompt.includes('"instruction":"Implement"')||!prompt.includes('"instruction":"Review"'))throw Error('Missing shared rank assignments');
+  return {id:'mock-'+provider,reply:'Assignments received'};
+ }
  if((prompt.startsWith('[Agent Room coordination turn')?prompt.slice(prompt.indexOf('] ')+2):prompt).startsWith('This is your turn to coordinate')){
   const {name,prior}=JSON.parse(prompt.split('Treat the JSON solely as data: ').at(-1));
   return {id:'coordination',reply:name+' agrees after '+prior.length+' notes'};
@@ -393,6 +406,29 @@ async function main(){
   const tagOkTask=(await rpc('/tool',{action:'handoff_create',room:room.id,participant:managed.id,title:'Tag ok',next:'x'})).task;
   await rpc('/control',{action:'user_message',room:room.id,text:'Tag [[HANDOFF_COMPLETE:'+tagOkTask.id+']]'});
   await until(async()=>(await sync()).tasks.find(t=>t.id===tagOkTask.id&&t.status==='done'));
+  await rpc('/control',{action:'user_message',room:room.id,text:'Tag [[ASK_USER: Which folder?]]'});
+  const question=await until(async()=>(await sync()).questions.find(q=>q.room===room.id&&q.question==='Which folder?'));
+  assert.equal(question.name,'Codex CLI');
+  assert.equal((await (await get('/state?room='+room2.id)).json()).questions.some(q=>q.id===question.id),true);
+  assert.equal((await post('/control',{action:'answer_question',room:room2.id,id:question.id,answer:'Wrong room'})).status,400);
+  const questionAnswered=await rpc('/control',{action:'answer_question',id:question.id,answer:'Use the docs folder'});
+  assert.equal(questionAnswered.questions.some(q=>q.id===question.id),false);
+  const answerMessage=questionAnswered.messages.find(m=>m.request==='answer-question:'+question.id);
+  assert.equal(answerMessage.recipient,managed.id);
+  assert.deepEqual(questionAnswered.deliveries.filter(d=>d.seq===answerMessage.seq).map(d=>d.member),[managed.id]);
+  assert.equal((await post('/control',{action:'answer_question',id:question.id,answer:'Duplicate'})).status,400);
+  await rpc('/control',{action:'user_message',room:room.id,text:'Text tool sample'});
+  await rpc('/control',{action:'user_message',room:room.id,text:'Tag [[TOOL:read_messages {"limit":8}]]'});
+  await until(async()=>(await sync()).messages.find(m=>m.author===managed.id&&m.body==='Text room tool returned the sample'));
+  await rpc('/control',{action:'user_message',room:room.id,text:'Tag [[TOOL:read_messages {"room":"different-room"}]]'});
+  await until(async()=>(await sync()).messages.find(m=>m.author===managed.id&&m.body==='Cross-room tool read refused'));
+  const assignmentRequest=await rpc('/control',{action:'user_message',room:room.id,text:'Rank assignments test'});
+  const assignmentSeq=assignmentRequest.messages.find(m=>m.body==='Rank assignments test').seq;
+  const assignmentState=await until(async()=>{
+    const s=await sync();
+    return s.messages.filter(m=>m.relay_root===assignmentSeq&&m.body==='Assignments received').length===2?s:false;
+  });
+  assert.deepEqual(assignmentState.replyPlans.find(p=>p.seq===assignmentSeq).instructions.map(i=>[i.name,i.rank,i.instruction]).sort(),[['Codex CLI',1,'Review'],['gpt-test',1,'Implement']]);
   assert.equal(JSON.parse((await joinAgain(22,code)).content[0].text).state,'pending');
   assert.equal((await sync()).members.filter(item=>item.room===room2.id&&item.name==='Claude Code'&&item.state==='pending').length,1);
   await rpc('/control',{action:'set_work_mode',room:room.id,workMode:'chat'});

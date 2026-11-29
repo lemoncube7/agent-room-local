@@ -1,4 +1,4 @@
-import {handleRoom,readBody} from '../handler.mjs';
+import {handleRoom,handlePublicShare,handleHostedShare,readBody} from '../handler.mjs';
 import pageHtml from '../page.html';
 import {manifest,serviceWorker} from '../pwa.mjs';
 import {icons} from '../icons.mjs';
@@ -69,13 +69,16 @@ export default {
   async fetch(request,env,ctx){
     const url=new URL(request.url);
     const route=url.pathname;
+    if(route.startsWith('/share/'))return handlePublicShare(request,env);
+    if(route==='/api/room/device/share')return handleRoom(request,env);
 
     // Device sync endpoint uses REMOTE_DEVICE_KEY inside handleRoom.
     if(route==='/api/room/device'){
-      return handleRoom(request,{...env,onNewReply:event=>ctx.waitUntil((async()=>{
+      const sendPush=event=>ctx.waitUntil((async()=>{
         const owner=await expectedCookieValue(env);
         if(owner)await sendReplyPush(env.DB,await sha256Hex('push:'+owner),url.origin,event);
-      })().catch(()=>console.warn('Agent Room background push failed')))});
+      })().catch(()=>console.warn('Agent Room background push failed')));
+      return handleRoom(request,{...env,onNewReply:sendPush,onNewApproval:item=>sendPush({name:'허용 요청',text:String(item.name||'에이전트')+' · '+String(item.tool||'승인 대기')})});
     }
 
     if(route==='/api/room/setup-check'&&request.method==='GET'){
@@ -117,6 +120,7 @@ export default {
     }
 
     const signedIn=await isOwnerSignedIn(request,env);
+    if(route==='/api/share')return handleHostedShare(request,env,signedIn,false);
     if(route==='/api/room/push'){
       if(!signedIn)return new Response(null,{status:403});
       return pushSettings(request,env.DB,await sha256Hex('push:'+await expectedCookieValue(env)),readBody);

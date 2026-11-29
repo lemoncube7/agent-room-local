@@ -42,7 +42,7 @@ button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
 .act-head-actions .act-retry{margin:0}
 .act-name{display:inline-flex;align-items:center;gap:6px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .chat-quota{display:none;font-size:11px;font-weight:500;margin-left:6px;color:var(--muted);font-variant-numeric:tabular-nums}
-.chat-quota.low{color:#f5c451}.chat-quota.critical{color:#ff7b72}
+.chat-quota .q.low{color:#f5c451}.chat-quota .q.critical{color:#ff7b72}
 @media(max-width:850px){.chat-quota{display:inline}}
 .act-dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--muted)}
 .act-dot.busy{background:#4fd1a5;animation:act-pulse 1.4s ease-in-out infinite}.act-dot.approval{background:#f5c451}.act-dot.error{background:#ff7b72}
@@ -92,7 +92,7 @@ article.typing small{display:block;margin-top:4px;color:#ffcf90;font-size:11px}
 .preset-row{display:flex;flex-wrap:wrap;gap:6px}.preset-row button{flex:1;min-width:110px;font-size:12px;padding:7px 9px}
 #remote-help-dialog,#remote-settings-dialog{width:min(440px,92vw);background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:14px;padding:18px;margin:auto}#remote-help-dialog::backdrop,#remote-settings-dialog::backdrop{background:#0009}
 .rhelp-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}.rhelp-head h2{margin:0;font-size:16px}.rhelp-list{display:grid;gap:8px}.rhelp-item{padding:9px 11px;background:var(--bg);border:1px solid var(--line);border-radius:9px;font-size:12.5px;color:var(--muted)}.rhelp-item strong{display:block;color:var(--text);margin-bottom:2px}
-.rset-body{display:grid;gap:10px}.rset-body label{display:grid;gap:5px;font-size:13px}.rset-body label[hidden]{display:none!important}
+.rset-h{margin:14px 0 2px;font-size:13px}.rset-h:first-of-type{margin-top:4px}.rset-note{margin:0 0 8px;font-size:11.5px;color:var(--muted)}.rset-body label.rset-check{display:flex;align-items:center;gap:8px}.rset-body label.rset-check input{width:auto}html.rfont-small #history,html.rfont-small #draft{font-size:12.5px}html.rfont-large #history,html.rfont-large #draft{font-size:16.5px}.rset-body{display:grid;gap:10px}.rset-body label{display:grid;gap:5px;font-size:13px}.rset-body label[hidden]{display:none!important}
 #remote-work-dock{flex:none;display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:6px 14px;border-top:1px solid var(--line);background:var(--panel);font-size:12px;color:var(--muted)}#remote-work-dock[hidden]{display:none}
 .rwork-chip{display:inline-flex;align-items:center;gap:6px;max-width:100%;padding:4px 10px;border-radius:999px;background:var(--raised);border:1px solid var(--line);color:var(--text);font-size:12px;cursor:pointer}.rwork-chip i{width:7px;height:7px;border-radius:50%;background:#4fd1a5;flex:none;animation:act-pulse 1.4s ease-in-out infinite}.rwork-chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #fab-agents{position:fixed;right:14px;bottom:calc(78px + env(safe-area-inset-bottom));z-index:8;display:none;align-items:center;gap:6px;padding:8px 13px;border-radius:999px;background:var(--panel);border:1px solid var(--line);color:var(--text);font-size:12.5px;font-weight:600;box-shadow:0 6px 20px #0008}#fab-agents .fab-dot{width:7px;height:7px;border-radius:50%;background:var(--muted)}#fab-agents.busy .fab-dot{background:#4fd1a5;animation:act-pulse 1.4s ease-in-out infinite}
@@ -218,9 +218,9 @@ body:not(.agents-hidden){grid-template-columns:clamp(170px,18vw,230px) minmax(0,
   <div id="remote-slash-menu" hidden aria-label="빠른 명령어"></div>
   <div id="remote-attach-list" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px"></div>
   <div id="reply-suggestions" role="group" aria-label="답변 추천" hidden></div><form id="compose" autocomplete="off"><input id="remote-attach" type="file" multiple hidden><button id="remote-attach-btn" type="button" title="파일·이미지 첨부 (드래그·붙여넣기 가능)" style="flex:none;background:var(--raised);border:1px solid var(--line);color:var(--text)" aria-label="파일 첨부"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5l-8.4 8.4a5 5 0 0 1-7.1-7.1l9-9a3.5 3.5 0 0 1 5 5l-9 9a2 2 0 0 1-2.8-2.8l8.4-8.4"/></svg></button><textarea id="draft" rows="1" aria-label="메시지" placeholder="메시지 입력" title="/ 빠른 명령 · Shift+Enter 줄바꿈" maxlength="8000"></textarea><button type="submit" title="보내기" aria-label="보내기"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button></form>
-  <p id="status" role="status"></p>
+  <p id="status" role="status"></p><p id="remote-update-status" role="status" hidden></p>
  </div>
- <dialog id="remote-settings-dialog"><div class="rhelp-head"><h2>방 설정</h2><button id="remote-settings-close" type="button" aria-label="닫기">✕</button></div><div class="rset-body"><form id="remote-room-name-form"><label>방 이름<input name="name" required maxlength="70"></label><button type="submit">이름 저장</button></form><label id="mode-sel-wrap">응답 방식 (구조 모드)<select id="mode-sel" aria-label="구조 모드"><option value="broadcast">자유 · 동시 응답</option><option value="ranking">자동 · 순위 판정</option><option value="hierarchy">계층형 · 메인→하위</option></select></label><label id="main-sel-wrap" hidden>메인 에이전트<select id="main-sel" aria-label="메인 에이전트"></select></label></div><form id="direct-form"><h3>PC 직접 연결</h3><p>같은 네트워크에서는 PC에 직접 연결하고, 외부에서는 Site를 경유합니다.</p><label for="direct-url">PC에서 발급한 LAN 링크</label><input id="direct-url" type="password" autocomplete="off" spellcheck="false" required placeholder="접속 키가 포함된 링크 붙여넣기"><div class="actions"><button type="submit">링크 저장</button><button type="button" id="direct-remove">연결 해제</button></div><p id="direct-feedback" role="status"></p></form></dialog>
+ <dialog id="remote-settings-dialog"><div class="rhelp-head"><h2>방 설정</h2><button id="remote-settings-close" type="button" aria-label="닫기">✕</button></div><h3 class="rset-h">PC 설정</h3><p class="rset-note">이 방의 설정이에요. PC로 전달되며 PC가 켜져 있어야 적용됩니다.</p><div class="rset-body"><form id="remote-room-name-form"><label>방 이름<input name="name" required maxlength="70"></label><button type="submit">이름 저장</button></form><label id="mode-sel-wrap">응답 방식 (구조 모드)<select id="mode-sel" aria-label="구조 모드"><option value="broadcast">자유 · 동시 응답</option><option value="ranking">자동 · 순위 판정</option><option value="hierarchy">계층형 · 메인→하위</option></select></label><label id="main-sel-wrap" hidden>메인 에이전트<select id="main-sel" aria-label="메인 에이전트"></select></label><label id="work-wrap" hidden>작업 방식<select id="work-sel" aria-label="작업 방식"><option value="chat">대화 · 파일을 고치지 않음</option><option value="dev">개발 · 파일 수정 허용</option></select></label></div><h3 class="rset-h">이 기기 설정</h3><p class="rset-note">이 휴대폰에만 저장되고 PC로는 보내지 않아요.</p><div class="rset-body" id="device-settings"><label>테마<select id="dev-theme"><option value="dark">다크</option><option value="midnight">블랙</option><option value="light">라이트</option></select></label><label>글자 크기<select id="dev-font"><option value="small">작게</option><option value="normal">보통</option><option value="large">크게</option></select></label><label class="rset-check"><input type="checkbox" id="dev-enter"> 엔터 키로 보내기 (줄바꿈은 Shift+엔터)</label><label class="rset-check"><input type="checkbox" id="dev-vibrate"> 알림이 올 때 진동</label><button id="dev-notify" type="button">알림: 꺼짐</button><button id="dev-notify-test" type="button">시험 알림 보내기</button></div><form id="direct-form"><h3>PC 직접 연결</h3><p>같은 네트워크에서는 PC에 직접 연결하고, 외부에서는 Site를 경유합니다.</p><label for="direct-url">PC에서 발급한 LAN 링크</label><input id="direct-url" type="password" autocomplete="off" spellcheck="false" required placeholder="접속 키가 포함된 링크 붙여넣기"><div class="actions"><button type="submit">링크 저장</button><button type="button" id="direct-remove">연결 해제</button></div><p id="direct-feedback" role="status"></p></form><details id="net-log-box"><summary>연결 기록 (인터넷이 바뀔 때 · 직결 성공/실패)</summary><p class="rset-note">이 휴대폰에만 최근 100건을 저장해요. 직결이 자주 끊기면 복사해서 개발자에게 보여 주세요. 접속 키는 기록하지 않습니다.</p><pre id="net-log" style="max-height:30vh;overflow:auto;font-size:11px;white-space:pre-wrap;margin:6px 0"></pre><div class="actions"><button type="button" id="net-log-copy">복사</button><button type="button" id="net-log-clear">지우기</button></div></details></dialog>
  <dialog id="remote-agent-dialog"><form id="remote-agent-form"><div class="rhelp-head"><h2>에이전트 설정</h2><button id="remote-agent-close" type="button" aria-label="닫기">✕</button></div><label>이름<input name="name" maxlength="120" required></label><label>모델<input name="model" maxlength="120" placeholder="비우면 제공자 기본 모델"></label><label>추론 강도<select name="effort"><option value="">기본</option><option value="low">낮음</option><option value="medium">보통</option><option value="high">높음</option><option value="xhigh">매우 높음</option><option value="max">최대</option></select></label><label>역할<input name="role" maxlength="120"></label><button type="submit">저장</button></form></dialog>
  <dialog id="remote-help-dialog"><div class="rhelp-head"><h2>원격 1분 사용법</h2><button id="remote-help-close" type="button" aria-label="닫기">✕</button></div><div class="rhelp-list"><div class="rhelp-item"><strong>1. 좌우 슬라이드 제스처</strong>채팅 화면에서 <b>오른쪽으로 밀면 방 목록</b>, <b>왼쪽으로 밀면 에이전트 패널</b>이 열립니다. 상단 <b>에이전트</b> 버튼으로도 열 수 있어요.</div><div class="rhelp-item"><strong>2. PC와 자동 동기화 · 오프라인 대기</strong>PC가 켜져 있으면 바로 전달되고, 꺼져 있어도 이전 대화는 캐시로 바로 보이며 보낸 메시지는 PC가 켜질 때 처리됩니다.</div><div class="rhelp-item"><strong>3. 빠른 명령어 (/)</strong>입력창에 <b>/방목록</b>, <b>/에이전트</b>, <b>/테마</b>, <b>/새로고침</b>, <b>/도움말</b>을 입력해 바로 실행할 수 있습니다.</div><div class="rhelp-item"><strong>4. 앱처럼 쓰기</strong>브라우저 메뉴에서 <b>홈 화면에 추가</b>를 누르면 모바일 앱처럼 전체 화면으로 쓸 수 있습니다.</div></div></dialog>
  <nav id="mobile-nav" aria-label="화면 전환">
@@ -237,6 +237,9 @@ body:not(.agents-hidden){grid-template-columns:clamp(170px,18vw,230px) minmax(0,
 </section>
 <script>
 const historyView=document.querySelector('#history'),statusLine=document.querySelector('#status'),draft=document.querySelector('#draft'),form=document.querySelector('#compose');
+const reloadRemote=document.createElement('button');reloadRemote.type='button';reloadRemote.textContent='화면 새로고침';
+reloadRemote.onclick=async()=>{reloadRemote.disabled=true;try{if('caches' in window)for(const key of await caches.keys())await caches.delete(key);if(navigator.serviceWorker)for(const registration of await navigator.serviceWorker.getRegistrations())await registration.update();}catch{}const url=new URL(location.href);url.searchParams.set('_r',String(Date.now()));location.replace(url.href);};
+document.querySelector('#device-settings').append(reloadRemote);
 const conn=document.querySelector('#conn'),roomsNav=document.querySelector('#rooms'),actBox=document.querySelector('#activity'),appBox=document.querySelector('#approvals');
 const modeSel=document.querySelector('#mode-sel'),mainSel=document.querySelector('#main-sel'),toggleAct=document.querySelector('#toggle-act'),titleEl=document.querySelector('#title');
 let cursor='',pending,selected='',request=0,lastSnap=null,lastRooms=[],showAct=!matchMedia('(max-width:850px)').matches;
@@ -580,10 +583,11 @@ function playRemoteChime(){
   o.connect(g);g.connect(c.destination);o.start();o.stop(c.currentTime+0.29);
  }catch{}
 }
-function notifyRemote(title,body){
- if(!remoteNotify)return;
+function remotePref(key,fallback){try{const v=localStorage.getItem(key);return v===null?fallback:v;}catch{return fallback;}}
+function notifyRemote(title,body,force){
+ if(!remoteNotify&&!force)return;
  playRemoteChime();
- try{navigator.vibrate?.([120,60,120]);}catch{}
+ try{if(remotePref('agentRoomRemoteVibrate','1')==='1')navigator.vibrate?.([120,60,120]);}catch{}
  if(typeof Notification==='undefined'||Notification.permission!=='granted')return;
  const opts={body:String(body||'').slice(0,120),icon:'/icons/192.png',badge:'/icons/192.png',tag:'agent-room-'+Date.now(),renotify:true};
  // Android Chrome and installed iOS apps reject `new Notification()`; they only allow service-worker notifications.
@@ -643,8 +647,9 @@ function renderEventsView(events,busy,preserveScroll=false){
      const wl={five_hour:'5h',seven_day:'7d','gemini-5h':'5h','gemini-weekly':'7d','3p-5h':'5h','3p-weekly':'7d'};
      const rems=es.map(([k,w])=>{const raw=w.resets_at??w.resetsAt,ms=typeof raw==='number'?(raw<1e12?raw*1000:raw):Date.parse(raw);return {k,rem:Number.isFinite(ms)&&ms<=Date.now()?100:Math.max(0,Math.min(100,Math.round(100-(Number(w.utilization)||0)*100)))};});
      const minRem=Math.min(...rems.map(x=>x.rem));
-     const qb=el('span',rems.map(x=>(wl[x.k]||x.k)+' '+x.rem+'%').join(' · '));
-     qb.className='chat-quota'+(minRem<=10?' critical':minRem<=25?' low':'');
+     const qb=el('span','');
+     qb.className='chat-quota';
+     rems.forEach((x,i)=>{if(i)qb.append(' · ');const q=el('span',(wl[x.k]||x.k)+' '+x.rem+'%');q.className='q'+(r=>r<=10?' critical':r<=25?' low':'')(x.rem);qb.append(q);});
      st.append(qb);
     }
    }
@@ -766,6 +771,10 @@ async function refresh(){
    conn.title=direct?'':reason+(fresh?' · PC 중계 연결됨':snapshot?' · PC 동기화 대기':' · PC 중계 미연결');
   }
   lastRooms=rooms;lastSnap=snapshot||null;
+  const updateBanner=document.querySelector('#remote-update-status');
+  const updateRecent=snapshot?.updateProgress?.phase==='running'&&Number.isFinite(snapshot.syncedAt)&&Date.now()-snapshot.syncedAt<120000;
+  updateBanner.hidden=!updateRecent;
+  updateBanner.textContent=updateRecent?'PC 업데이트 진행 중으로 마지막 확인됐어요. 연결이 잠시 끊길 수 있습니다.':'';
   // Messages stored on the Site but never picked up by the PC are surfaced instead of waiting silently.
   for(const e of delta||[])if(e.commandId)sentWatch.delete(e.commandId);
   for(const result of lastSnap?.controlResults||[])if(result.kind==='message'&&sentWatch.delete(result.id))statusLine.textContent='⚠ '+result.error;
@@ -856,6 +865,7 @@ window.addEventListener('beforeinstallprompt',event=>{
 });
 installButton.onclick=async()=>{if(!installPrompt)return;const prompt=installPrompt;installPrompt=null;installButton.hidden=true;await prompt.prompt();};
 window.addEventListener('appinstalled',()=>{installPrompt=null;installButton.hidden=true;});
+document.querySelector('#work-sel').onchange=event=>void sendControl({control:'set_work_mode',workMode:event.target.value});
 modeSel.onchange=()=>void sendControl({control:'room_ranking',mode:modeSel.value,enabled:modeSel.value==='ranking',mainMember:mainSel.value||null});
 mainSel.onchange=()=>void sendControl({control:'room_ranking',mode:'hierarchy',enabled:false,mainMember:mainSel.value||null});
 document.querySelector('#new-room').onsubmit=async e=>{
@@ -866,6 +876,80 @@ const remoteHelpDialog=document.querySelector('#remote-help-dialog');
 document.querySelector('#remote-help-btn')?.addEventListener('click',()=>remoteHelpDialog?.showModal());
 document.querySelector('#remote-help-close')?.addEventListener('click',()=>remoteHelpDialog?.close());
 const remoteSettingsDialog=document.querySelector('#remote-settings-dialog');
+const hostedShareOpen=el('button','대화 공유 링크');
+hostedShareOpen.type='button';
+remoteSettingsDialog?.append(hostedShareOpen);
+const hostedShareDialog=el('dialog');
+hostedShareDialog.id='hosted-share-dialog';
+hostedShareDialog.setAttribute('aria-label','대화 공유 링크');
+hostedShareDialog.style.cssText='width:min(440px,92vw);max-height:85dvh;overflow:auto;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:14px;padding:18px;margin:auto';
+const hostedShareForm=el('form'),hostedShareMode=el('select'),hostedSharePoint=el('select'),hostedSharePointLabel=el('label','마지막으로 포함할 메시지 ');
+for(const [value,label] of [['fixed','선택한 메시지까지'],['live','이후 새 대화도 계속 공유']]){
+ const option=el('option',label);option.value=value;hostedShareMode.append(option);
+}
+const hostedShareModeLabel=el('label','공유 범위 '),hostedShareConsent=el('label'),hostedShareCheck=el('input'),hostedShareStatus=el('p'),hostedShareLinks=el('div'),hostedShareSubmit=el('button','링크 만들기'),hostedShareClose=el('button','닫기');
+hostedShareSubmit.type='submit';hostedShareClose.type='button';hostedShareCheck.type='checkbox';hostedShareCheck.required=true;
+hostedShareModeLabel.append(hostedShareMode);hostedSharePointLabel.append(hostedSharePoint);
+hostedShareConsent.append(hostedShareCheck,' 공개하면 안 되는 내용이 없는지 확인했습니다.');
+hostedShareStatus.setAttribute('role','status');
+hostedShareForm.append(hostedShareModeLabel,hostedSharePointLabel,hostedShareConsent,hostedShareSubmit,hostedShareClose);
+hostedShareDialog.append(el('h2','대화 공유 링크'),el('p','링크를 가진 누구나 로그인 없이 읽을 수 있습니다.'),hostedShareForm,hostedShareStatus,hostedShareLinks);
+document.body.append(hostedShareDialog);
+let hostedShareRoom='';
+async function hostedShareRequest(action,room,extra={}){
+ const response=await fetch('/api/share',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,room,...extra})});
+ const result=await response.json();
+ if(!response.ok)throw Error(result.error||'공유 요청을 처리하지 못했어요.');
+ return result;
+}
+function hostedShareModeChanged(){
+ const fixed=hostedShareMode.value==='fixed';
+ hostedSharePointLabel.hidden=!fixed;hostedSharePoint.required=fixed;
+ hostedShareCheck.checked=false;
+}
+async function loadHostedShares(room){
+ const {shares=[],points=[]}=await hostedShareRequest('list',room);
+ if(hostedShareRoom!==room)return;
+ const options=points.slice().sort((a,b)=>a.seq-b.seq).map(point=>{const option=el('option',point.name+' · '+point.text.replace(/\s+/g,' ').slice(0,70));option.value=point.seq;return option;});
+ hostedSharePoint.replaceChildren(...options);
+ hostedSharePoint.selectedIndex=options.length-1;
+ hostedShareSubmit.disabled=!options.length;
+ if(!options.length)hostedShareStatus.textContent='이 화면에서 공유할 수 있는 동기화 기록이 아직 없어요. PC 앱에서도 공유할 수 있습니다.';
+ hostedShareLinks.replaceChildren(...shares.map(share=>{
+  const row=el('p'),link=el('a',share.mode==='live'?'계속 공유 링크':'고정 공유 링크'),revoke=el('button','공유 취소');
+  link.href='/share/'+encodeURIComponent(share.id);link.target='_blank';link.rel='noopener noreferrer';
+  const copy=el('button','링크 복사');copy.type='button';copy.onclick=async()=>{
+   try{await navigator.clipboard.writeText(link.href);hostedShareStatus.textContent='링크를 복사했습니다.';}
+   catch{hostedShareStatus.textContent='링크를 열어서 주소를 복사해 주세요.';}
+  };
+  revoke.type='button';revoke.onclick=async()=>{
+   if(!confirm('이 링크에서 대화를 더 이상 볼 수 없도록 할까요?'))return;
+   revoke.disabled=true;
+   try{await hostedShareRequest('revoke',room,{id:share.id});await loadHostedShares(room);}
+   catch(error){hostedShareStatus.textContent=error.message;revoke.disabled=false;}
+  };
+  row.append(link,' ',copy,' ',revoke);return row;
+ }));
+}
+hostedShareOpen.onclick=()=>{
+ if(!selected)return;
+ hostedShareRoom=selected;hostedShareSubmit.disabled=true;hostedShareMode.value='fixed';hostedShareModeChanged();
+ hostedShareStatus.textContent='목록을 불러오는 중…';hostedShareLinks.replaceChildren();
+ remoteSettingsDialog.close();hostedShareDialog.showModal();
+ const room=hostedShareRoom;
+ void loadHostedShares(room).then(()=>{if(hostedShareRoom===room&&hostedSharePoint.options.length)hostedShareStatus.textContent='';}).catch(error=>{if(hostedShareRoom===room)hostedShareStatus.textContent=error.message;});
+};
+hostedShareClose.onclick=()=>hostedShareDialog.close();
+hostedShareMode.onchange=hostedShareModeChanged;
+hostedShareForm.onsubmit=async event=>{
+ event.preventDefault();
+ const room=hostedShareRoom,mode=hostedShareMode.value;
+ if(mode==='live'&&!confirm('이 방의 이후 대화도 링크를 가진 사람에게 공개됩니다. 계속할까요?'))return;
+ hostedShareSubmit.disabled=true;
+ try{await hostedShareRequest('create',room,{mode,through:Number(hostedSharePoint.value)});await loadHostedShares(room);hostedShareStatus.textContent='공유 링크를 만들었습니다.';}
+ catch(error){hostedShareStatus.textContent=error.message;}
+ finally{hostedShareSubmit.disabled=!hostedSharePoint.options.length;hostedShareCheck.checked=false;}
+};
 const directSettingsKey='agentRoomDirectLink';
 let directLink=null;
 const directResponses=new WeakSet();
@@ -895,6 +979,28 @@ const currentDirect=()=>{
  const list=allDirectCandidates();
  return list.length?list[autoIdx%list.length]:null;
 };
+
+// 연결 기록: 인터넷이 바뀌거나 직결 성공/실패 상태가 달라질 때만 남긴다(최근 100건, 이 기기에만 저장, 접속 키는 기록하지 않음).
+const netLogKey='agentRoomRemoteNetLog';
+function netInfo(){const c=navigator.connection||{};return {online:navigator.onLine,type:c.type||'',eff:c.effectiveType||'',down:c.downlink,rtt:c.rtt,save:c.saveData||false};}
+function netLog(kind,detail){
+ try{
+  const list=JSON.parse(localStorage.getItem(netLogKey)||'[]');
+  list.push({t:new Date().toISOString(),kind,detail:detail||'',net:netInfo()});
+  localStorage.setItem(netLogKey,JSON.stringify(list.slice(-100)));
+ }catch{}
+}
+function renderNetLog(){
+ const box=document.querySelector('#net-log');if(!box)return;
+ let list=[];try{list=JSON.parse(localStorage.getItem(netLogKey)||'[]');}catch{}
+ box.textContent=list.length?list.map(x=>x.t.slice(5,19).replace('T',' ')+' '+x.kind+(x.detail?' · '+x.detail:'')+' ['+(x.net.online?'온라인':'오프라인')+(x.net.type?' '+x.net.type:'')+(x.net.eff?' '+x.net.eff:'')+(x.net.rtt!=null?' rtt'+x.net.rtt:'')+']').join('\n'):'아직 기록이 없어요.';
+}
+let lastDirectState='';
+function noteDirect(state,detail){
+ if(state===lastDirectState)return;
+ lastDirectState=state;
+ netLog('직결 '+state,detail);
+}
 let directFailures=0;
 let directRetryAt=0;
 let directFallbackReason='';
@@ -913,15 +1019,18 @@ async function tryDirectLink(link,qs,options,signal){
   });
   if(response.ok){
    resetDirectRetry();
+   noteDirect('성공',link.host);
    directResponses.add(response);
    return {ok:true,response};
   }
   if(response.status<500&&![401,403,408,429].includes(response.status)&&!(response.status===404&&!response.headers.get('content-type')?.includes('application/json')))return {ok:true,response};
   const reasons={401:'PC 직결 인증 거부',403:'PC 직결 인증 거부',404:'PC 직결 API 없음',408:'PC 직결 응답 지연',429:'PC 직결 요청 제한'};
   directFallbackReason=reasons[response.status]||'PC 직결 서버 오류';
+  noteDirect('실패',link.host+' · '+directFallbackReason+' ('+response.status+')');
  }catch(error){
   if(signal.aborted)throw signal.reason;
   directFallbackReason=probe.aborted?'PC 직결 응답 지연':'PC 직결에 닿지 않음';
+  noteDirect('실패',link.host+' · '+directFallbackReason);
  }
  return {ok:false};
 }
@@ -965,8 +1074,14 @@ async function roomRequest(qs,options={}){
  // Reuse the exact serialized message, including its original id.
  return fetch('/api/room/browser'+qs,{...options,signal,redirect:'error'});
 }
-window.addEventListener('online',()=>{resetDirectRetry();if(!document.hidden)void refresh();});
-navigator.connection?.addEventListener?.('change',()=>{resetDirectRetry();if(!document.hidden)void refresh();});
+window.addEventListener('online',()=>{netLog('인터넷 연결됨');lastDirectState='';resetDirectRetry();if(!document.hidden)void refresh();});
+window.addEventListener('offline',()=>{netLog('인터넷 끊김');});
+navigator.connection?.addEventListener?.('change',()=>{netLog('네트워크 변경');lastDirectState='';resetDirectRetry();if(!document.hidden)void refresh();});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)netLog('화면 다시 켜짐');});
+netLog('페이지 시작');
+{const box=document.querySelector('#net-log-box');box?.addEventListener('toggle',renderNetLog);
+document.querySelector('#net-log-copy')?.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(document.querySelector('#net-log').textContent);statusLine.textContent='연결 기록을 복사했어요.';}catch{statusLine.textContent='복사하지 못했어요. 기록을 길게 눌러 직접 복사해 주세요.';}});
+document.querySelector('#net-log-clear')?.addEventListener('click',()=>{try{localStorage.removeItem(netLogKey);}catch{}renderNetLog();});}
 const directForm=document.querySelector('#direct-form');
 const directInput=document.querySelector('#direct-url');
 const directFeedback=document.querySelector('#direct-feedback');
@@ -1017,10 +1132,36 @@ roomNameForm.onsubmit=async event=>{
  if(!selected)return;
  if(await sendControl({control:'rename_room',name:roomNameForm.elements.name.value.trim()}))remoteSettingsDialog.close();
 };
+
+// 이 기기 설정: 값은 이 브라우저(localStorage)에만 저장하고 PC로 보내지 않는다.
+{
+ const dTheme=document.querySelector('#dev-theme'),dFont=document.querySelector('#dev-font'),dEnter=document.querySelector('#dev-enter'),dVib=document.querySelector('#dev-vibrate'),dNotify=document.querySelector('#dev-notify'),dTest=document.querySelector('#dev-notify-test');
+ const applyFont=value=>{const root=document.documentElement;root.classList.toggle('rfont-small',value==='small');root.classList.toggle('rfont-large',value==='large');};
+ applyFont(remotePref('agentRoomRemoteFont','normal'));
+ window.syncDeviceSettings=()=>{
+  dTheme.value=document.documentElement.dataset.theme||'dark';
+  dFont.value=remotePref('agentRoomRemoteFont','normal');
+  dEnter.checked=remotePref('agentRoomRemoteEnter','0')==='1';
+  dVib.checked=remotePref('agentRoomRemoteVibrate','1')==='1';
+  dNotify.textContent=document.querySelector('#remote-notify-toggle')?.textContent||'알림: 꺼짐';
+ };
+ dTheme.onchange=()=>applyRemoteTheme(dTheme.value);
+ dFont.onchange=()=>{try{localStorage.setItem('agentRoomRemoteFont',dFont.value);}catch{}applyFont(dFont.value);};
+ dEnter.onchange=()=>{try{localStorage.setItem('agentRoomRemoteEnter',dEnter.checked?'1':'0');}catch{}};
+ dVib.onchange=()=>{try{localStorage.setItem('agentRoomRemoteVibrate',dVib.checked?'1':'0');}catch{}};
+ dNotify.onclick=()=>{document.querySelector('#remote-notify-toggle')?.click();setTimeout(window.syncDeviceSettings,800);};
+ dTest.onclick=async()=>{
+  try{if(typeof Notification!=='undefined'&&Notification.permission==='default')await Notification.requestPermission();}catch{}
+  if(typeof Notification==='undefined'||Notification.permission!=='granted'){statusLine.textContent='이 브라우저에서 알림이 허용되어 있지 않아요. 브라우저·휴대폰 설정에서 알림을 허용해 주세요.';return;}
+  notifyRemote('Agent Room 시험 알림','이 알림이 보이면 알림이 정상입니다.',true);
+ };
+}
 document.querySelector('#remote-settings-btn').onclick=()=>{
  const room=lastRooms?.find(item=>item.id===selected);
  roomNameForm.hidden=!room;
  roomNameForm.elements.name.value=room?.name||'';
+ {const wm=lastSnap?.workModes?.find(item=>item.room===selected);const wrap=document.querySelector('#work-wrap');wrap.hidden=!room||!wm;if(wm)document.querySelector('#work-sel').value=wm.workMode;}
+ window.syncDeviceSettings?.();
  showDirectSettings();remoteSettingsDialog.showModal();
 };
 remoteSettingsDialog.addEventListener('close',()=>{directInput.value='';});
@@ -1254,7 +1395,7 @@ function renderReplySuggestions(body){
 function fitDraft(){draft.style.height='auto';draft.style.height=Math.min(draft.scrollHeight+2,180)+'px';renderReplySuggestions();}
 draft.oninput=()=>{saveRemoteDraft(selected,draft.value);fitDraft();renderRemoteSlashMenu();};
 draft.onkeydown=event=>{
- if(event.key!=='Enter'||event.shiftKey||event.isComposing||event.keyCode===229||matchMedia('(pointer:coarse)').matches)return;
+ if(event.key!=='Enter'||event.shiftKey||event.isComposing||event.keyCode===229||(matchMedia('(pointer:coarse)').matches&&remotePref('agentRoomRemoteEnter','0')!=='1'))return;
  event.preventDefault();
  const button=form.querySelector('button[type=submit]');
  if(draft.value.trim()&&!button.disabled)form.requestSubmit(button);

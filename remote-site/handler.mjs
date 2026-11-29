@@ -9,6 +9,108 @@ async function sameSecret(a,b){
 }
 const isId=value=>typeof value==='string'&&/^[a-f0-9-]{36}$/i.test(value);
 const isText=(value,max)=>typeof value==='string'&&value.trim().length>0&&value.length<=max;
+const shareId=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const shareTables=new WeakMap();
+function ensureShareTables(db){
+  let ready=shareTables.get(db);
+  if(!ready){
+    ready=db.batch([
+      db.prepare('CREATE TABLE IF NOT EXISTS public_shares (id TEXT PRIMARY KEY,room TEXT NOT NULL,mode TEXT NOT NULL,through INTEGER NOT NULL,created INTEGER NOT NULL)'),
+      db.prepare('CREATE TABLE IF NOT EXISTS public_share_messages (share_id TEXT NOT NULL REFERENCES public_shares(id) ON DELETE CASCADE,seq INTEGER NOT NULL,name TEXT NOT NULL,text TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(share_id,seq))'),
+      db.prepare('CREATE TABLE IF NOT EXISTS public_share_candidates (room TEXT NOT NULL,seq INTEGER NOT NULL,name TEXT NOT NULL,text TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(room,seq))'),
+      db.prepare('CREATE INDEX IF NOT EXISTS public_shares_room_mode ON public_shares(room,mode,through)')
+    ]).catch(error=>{shareTables.delete(db);throw error;});
+    shareTables.set(db,ready);
+  }
+  return ready;
+}
+function sanitizeShareText(value){
+  // Share plaintext only. Hide lines with local file references, including the app's attachment routes.
+  const localPath=/(?:file:\/\/|[A-Za-z](?::[\\/]|%3a(?:%2f|%5c))|\\\\[^\\\s]|(?:^|[\s(<"'\x60])(?:~\/|\/(?!\/)[^\s/]+\/)|\/(?:uploads|api\/room\/direct\/file)\/)/i;
+  return value.split(/\r?\n/).map(line=>localPath.test(line)?'[로컬 경로 또는 첨부 숨김]':line).join('\n');
+}
+const shareSequence=value=>Number.isSafeInteger(value)&&value>=0;
+const shareMessage=(message,text)=>({
+  seq:message.seq,name:sanitizeShareText(message.name),text:sanitizeShareText(text),created:message.created
+});
+function validShareMessage(message){
+  return shareSequence(message?.seq)&&message.seq>0&&isText(message.name,120)&&isText(message.text,30000)&&isText(message.created,50)&&Number.isFinite(Date.parse(message.created));
+}
+const shareDetails=(row,origin)=>({...row,url:origin+'/share/'+row.id});
+async function manageShare(request,env,origin,hosted=false){
+  let p;try{p=await readBody(request,hosted?4096:1024*1024);}catch(error){return json({error:'Invalid or oversized share request'},error.message==='Body too large.'?413:400);}
+  if(!p||!['create','list','revoke'].includes(p.action)||!isId(p.room))return json({error:'Invalid share request'},400);
+  const db=env.DB;
+  await ensureShareTables(db);
+  if(p.action==='list'){
+    const result=await db.prepare('SELECT id, room, mode, through, created FROM public_shares WHERE room=? ORDER BY created DESC').bind(p.room).all();
+    const shares=(result.results||[]).map(row=>shareDetails(row,origin));
+    if(!hosted)return json({shares});
+    const listed=await db.prepare('SELECT seq,name,SUBSTR(text,1,150) AS text FROM public_share_candidates WHERE room=? AND EXISTS(SELECT 1 FROM remote_rooms WHERE id=?) ORDER BY seq DESC LIMIT 100').bind(p.room,p.room).all();
+    return json({shares,points:listed.results||[]});
+  }
+  if(p.action==='revoke'){
+    if(!shareId.test(p.id))return json({error:'Invalid share ID'},400);
+    await db.batch([
+      db.prepare('DELETE FROM public_share_messages WHERE share_id IN (SELECT id FROM public_shares WHERE room=? AND id=?)').bind(p.room,p.id),
+      db.prepare('DELETE FROM public_shares WHERE room=? AND id=?').bind(p.room,p.id)
+    ]);
+    return json({ok:true});
+  }
+  if(!['fixed','live'].includes(p.mode))return json({error:'Invalid share mode'},400);
+  if((hosted||p.mode==='live')&&!await db.prepare('SELECT id FROM remote_rooms WHERE id=?').bind(p.room).first())return json({error:'Room is not synced'},409);
+  let through=p.through;
+  let messages=p.messages;
+  if(hosted){
+    if(p.mode==='live')through=(await db.prepare('SELECT MAX(seq) AS seq FROM public_share_candidates WHERE room=?').bind(p.room).first())?.seq??0;
+    if(!shareSequence(through))return json({error:'Invalid share sequence'},400);
+    const summary=await db.prepare('SELECT COUNT(*) AS count, MAX(seq) AS latest FROM public_share_candidates WHERE room=? AND seq<=?').bind(p.room,through).first();
+    if(p.mode==='fixed'&&summary.latest!==through)return json({error:'Selected message is not ready for public sharing'},409);
+    if(summary.count>500)return json({error:'Shared conversation is too large'},413);
+  }else if(!shareSequence(through)||!Array.isArray(messages)||messages.length>500||
+           !messages.every(m=>validShareMessage(m)&&m.seq<=through)||
+           new Set(messages.map(m=>m.seq)).size!==messages.length){
+    return json({error:'Invalid share messages'},400);
+  }
+  const share={id:crypto.randomUUID(),room:p.room,mode:p.mode,through,created:Date.now()};
+  const storeMessages=hosted
+    ?db.prepare('INSERT INTO public_share_messages(share_id,seq,name,text,created) SELECT ?,seq,name,text,created FROM public_share_candidates WHERE room=? AND seq<=?').bind(share.id,share.room,share.through)
+    :db.prepare("INSERT INTO public_share_messages(share_id,seq,name,text,created) SELECT ?,json_extract(value,'$.seq'),json_extract(value,'$.name'),json_extract(value,'$.text'),json_extract(value,'$.created') FROM json_each(?)").bind(share.id,JSON.stringify(messages.map(m=>shareMessage(m,m.text))));
+  const actions=[
+    db.prepare('INSERT INTO public_shares(id,room,mode,through,created) VALUES(?,?,?,?,?)').bind(share.id,share.room,share.mode,share.through,share.created),
+    storeMessages
+  ];
+  if(share.mode==='live'){
+    actions.push(db.prepare('INSERT OR IGNORE INTO public_share_messages(share_id,seq,name,text,created) SELECT ?,seq,name,text,created FROM public_share_candidates WHERE room=? AND seq>?').bind(share.id,share.room,share.through));
+  }
+  await db.batch(actions);
+  return json(shareDetails(share,origin));
+}
+export function handleHostedShare(request,env,signedIn,bearerVerified){
+  const origin=new URL(request.url).origin;
+  if(!signedIn||request.method!=='POST'||(!bearerVerified&&request.headers.get('origin')!==origin))return json({error:'Forbidden'},403);
+  return manageShare(request,env,origin,true);
+}
+const shareHeaders={'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store','Referrer-Policy':'no-referrer',
+  'X-Content-Type-Options':'nosniff','X-Robots-Tag':'noindex, nofollow','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"};
+const shareHtmlEscape=value=>String(value).replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+export async function handlePublicShare(request,env){
+  const url=new URL(request.url);
+  const id=url.pathname.slice('/share/'.length);
+  if(request.method!=='GET'||!shareId.test(id))return new Response('Not found',{status:404,headers:shareHeaders});
+  await ensureShareTables(env.DB);
+  const share=await env.DB.prepare('SELECT mode FROM public_shares WHERE id=?').bind(id).first();
+  if(!share)return new Response('공유를 찾을 수 없어요.',{status:404,headers:shareHeaders});
+  const before=Number(url.searchParams.get('before'));
+  const rows=(await env.DB.prepare('SELECT m.seq,m.name,m.text,m.created FROM public_share_messages m JOIN public_shares s ON s.id=m.share_id WHERE s.id=? AND (?=0 OR m.seq<?) ORDER BY m.seq DESC LIMIT 101')
+    .bind(id,shareSequence(before)?before:0,shareSequence(before)?before:0).all()).results||[];
+  const messages=rows.slice(0,100).reverse();
+  const earlier=rows.length>100?'<a href="?before='+messages[0].seq+'">이전 메시지</a>':'';
+  const latest=before?'<a href="/share/'+id+'">최신 메시지</a>':'';
+  const live=share.mode==='live';
+  const cards=messages.map(m=>'<article><h2>'+shareHtmlEscape(m.name)+'</h2><time>'+shareHtmlEscape(m.created)+'</time><p>'+shareHtmlEscape(m.text)+'</p></article>').join('');
+  return new Response(`<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${live&&!before?'<meta http-equiv="refresh" content="30">':''}<title>Agent Room 공유 대화</title><style>body{font:16px system-ui,sans-serif;margin:2rem auto;padding:0 1rem;max-width:50rem;color:#17253a;background:#f4f6fa}h1{font-size:1.6rem}article{margin:1rem 0;padding:1rem;border:1px solid #ced5df;border-radius:.75rem;background:#fff}h2,time{display:inline-block;margin:0 1rem 0 0;font-size:1rem}time{color:#475569}article p{white-space:pre-wrap;overflow-wrap:anywhere;margin:.6rem 0 0}nav{display:flex;gap:1rem}</style><main><h1>공유 대화</h1><p>${live?'실시간 공유 · 새 메시지는 동기화 후 표시돼요.':'고정된 대화 사본'} · 읽기 전용</p><nav>${latest}${earlier}</nav>${cards||'<p>표시할 메시지가 없어요.</p>'}</main></html>`,{headers:shareHeaders});
+}
 export async function readBody(request,limit){
   const reader=request.body?.getReader();
   if(!reader)throw Error('Missing body.');
@@ -64,8 +166,13 @@ async function electHost(db,room,now,requestedMode){
     epoch:elected.epoch,electionMode:elected.election_mode,leaseExpiresAt:elected.lease_expires_at,nodes};
 }
 export async function handleRoom(request,env){
-  const route=new URL(request.url).pathname;
+  const url=new URL(request.url);
+  const route=url.pathname;
   const owner=request.headers.get('oai-authenticated-user-id');
+  if(route==='/api/room/device/share'&&request.method==='POST'){
+    if(!await sameSecret(request.headers.get('x-agent-room-key'),env.REMOTE_DEVICE_KEY))return json({error:'Unauthorized'},403);
+    return manageShare(request,env,url.origin);
+  }
   if(route==='/api/room/rendezvous/claim'&&request.method==='POST'){
     if(!await sameSecret(request.headers.get('x-agent-room-key'),env.REMOTE_DEVICE_KEY))return json({error:'Unauthorized'},403);
     let p;try{p=await readBody(request,4096);}catch{return json({error:'Invalid claim'},400);}
@@ -122,6 +229,10 @@ export async function handleRoom(request,env){
        !Array.isArray(payload.events)||payload.events.length>35||!Array.isArray(payload.acknowledged)||payload.acknowledged.length>20)return json({error:'Invalid batch'},400);
     const ids=new Set(payload.rooms.map(room=>room.id));
     if(!payload.acknowledged.every(isId)||!payload.events.every(e=>ids.has(e?.room)&&Number.isSafeInteger(e.seq)&&e.seq>0&&isText(e.name,120)&&isText(e.text,30000)&&isText(e.created,50)&&(e.commandId===undefined||isId(e.commandId))&&(e.remoteSource===undefined||['direct','site'].includes(e.remoteSource))))return json({error:'Invalid event'},400);
+    let previousApprovals=[];
+    if(env.onNewApproval&&payload.snapshot){
+      try{await ensureStateTable(env.DB);const old=await env.DB.prepare('SELECT data FROM remote_state WHERE id=1').first();previousApprovals=JSON.parse(old?.data||'{}').approvals||[];}catch{}
+    }
     const actions=[];
     if(!payload.heartbeat){
       actions.push(env.DB.prepare('DELETE FROM remote_rooms'),env.DB.prepare("INSERT OR IGNORE INTO remote_rooms(id,name) SELECT json_extract(value,'$.id'),json_extract(value,'$.name') FROM json_each(?) ORDER BY key").bind(JSON.stringify(payload.rooms)));
@@ -156,14 +267,30 @@ export async function handleRoom(request,env){
       ...payload.acknowledged.map(id=>env.DB.prepare('UPDATE remote_commands SET delivered=1 WHERE id=?').bind(id)),
       env.DB.prepare("DELETE FROM remote_commands WHERE delivered=0 AND room IS NOT NULL AND room NOT IN (SELECT id FROM remote_rooms) AND text NOT LIKE '{\"__control\":true,\"control\":\"create\"%'")
     );
+    const shareEvents=payload.events.filter(e=>validShareMessage({seq:e.seq,name:e.shareName,text:e.shareText,created:e.created}));
+    if(shareEvents.length){
+      await ensureShareTables(env.DB);
+      const entries=shareEvents.map(e=>({...shareMessage({...e,name:e.shareName},e.shareText),room:e.room}));
+      const entriesJson=JSON.stringify(entries);
+      actions.push(env.DB.prepare(`INSERT OR IGNORE INTO public_share_candidates(room,seq,name,text,created)
+        SELECT json_extract(value,'$.room'),json_extract(value,'$.seq'),json_extract(value,'$.name'),json_extract(value,'$.text'),json_extract(value,'$.created') FROM json_each(?)`).bind(entriesJson),
+        env.DB.prepare(`INSERT OR IGNORE INTO public_share_messages(share_id,seq,name,text,created)
+        SELECT shares.id,json_extract(events.value,'$.seq'),json_extract(events.value,'$.name'),json_extract(events.value,'$.text'),json_extract(events.value,'$.created')
+        FROM json_each(?) events JOIN public_shares shares ON shares.room=json_extract(events.value,'$.room') AND shares.mode='live'
+        AND json_extract(events.value,'$.seq')>shares.through`).bind(entriesJson));
+    }
     const writes=await env.DB.batch(actions);
+    if(env.onNewApproval&&Array.isArray(payload.snapshot?.approvals)){
+      const previous=new Set(previousApprovals.map(item=>item.id));
+      for(const item of payload.snapshot.approvals)if(item?.id&&ids.has(item.room)&&!previous.has(item.id))env.onNewApproval(item);
+    }
     const newestReply=env.onNewReply&&payload.events.findLast((event,index)=>{
       const age=Date.now()-Date.parse(event.created);
       return writes[eventOffset+index]?.meta?.changes>0&&event.notifyReply===true&&!event.commandId&&event.name!=='나'&&!event.text.startsWith('🔔')&&age>=-60000&&age<300000;
     });
     if(newestReply)env.onNewReply(newestReply);
     const pending=await env.DB.prepare("SELECT id,text,room FROM remote_commands WHERE delivered=0 AND (room IN (SELECT id FROM remote_rooms) OR text LIKE '{\"__control\":true,\"control\":\"create\"%') ORDER BY created,id LIMIT 20").all();
-    return json({commands:pending.results,siteVersion:'1.0.9'});
+    return json({commands:pending.results,siteVersion:'1.0.11'});
   }
   if(route==='/api/room/whoami'&&request.method==='GET')return owner?json({id:owner}):json({error:'Sign-in required'},403);
   if(!owner||(env.REMOTE_OWNER_ID&&owner!==env.REMOTE_OWNER_ID))return json({error:'Owner sign-in required'},403);
@@ -200,7 +327,7 @@ export async function handleRoom(request,env){
   if(!isId(payload.id))return json({error:'Invalid message'},400);
   let storedText=payload.text, targetRoom=payload.room;
   if(payload.control){
-    if(!['approval_decide','retry_agent','pause_agent','room_ranking','create','rename_room','edit_agent'].includes(payload.control))return json({error:'Unsupported control'},400);
+    if(!['approval_decide','retry_agent','pause_agent','room_ranking','create','rename_room','edit_agent','set_work_mode'].includes(payload.control))return json({error:'Unsupported control'},400);
     if(payload.control==='create'){
       if(!isText(payload.name,70))return json({error:'Invalid room name'},400);
       targetRoom=null;
@@ -209,9 +336,10 @@ export async function handleRoom(request,env){
       if(!isId(targetRoom)||!await env.DB.prepare('SELECT id FROM remote_rooms WHERE id=?').bind(targetRoom).first())return json({error:'Room is not shared'},404);
       if(payload.control==='approval_decide'&&(!isId(payload.id_target)||typeof payload.allow!=='boolean'))return json({error:'Invalid approval decision'},400);
       if(['pause_agent','retry_agent'].includes(payload.control)&&(!isId(payload.participant)||(payload.control==='pause_agent'&&typeof payload.paused!=='boolean')))return json({error:'Invalid agent control'},400);
+      if(payload.control==='set_work_mode'&&!['dev','chat'].includes(payload.workMode))return json({error:'Invalid work mode'},400);
       if(payload.control==='rename_room'&&!isText(payload.name,70))return json({error:'Invalid room name'},400);
       if(payload.control==='edit_agent'&&(!isId(payload.participant)||!isText(payload.name,120)||!['model','effort','role'].every(key=>typeof payload[key]==='string'&&payload[key].length<=120)))return json({error:'Invalid agent settings'},400);
-      storedText=JSON.stringify({__control:true,name:payload.name,model:payload.model,effort:payload.effort,role:payload.role,control:payload.control,id:payload.id_target,allow:payload.allow,participant:payload.participant,paused:payload.paused,enabled:payload.enabled,mode:payload.mode,mainMember:payload.mainMember});
+      storedText=JSON.stringify({__control:true,name:payload.name,model:payload.model,effort:payload.effort,role:payload.role,control:payload.control,id:payload.id_target,allow:payload.allow,participant:payload.participant,paused:payload.paused,enabled:payload.enabled,mode:payload.mode,mainMember:payload.mainMember,workMode:payload.workMode});
     }
   }else{
     const rawAttachments=Array.isArray(payload.attachments)?payload.attachments:[];
