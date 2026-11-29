@@ -93,7 +93,12 @@ article.typing small{display:block;margin-top:4px;color:#ffcf90;font-size:11px}
 @media(max-width:720px){.remote-question button{min-height:42px}}
 .remote-answer-target:not([hidden]){display:flex;align-items:center;gap:8px;margin-bottom:6px;padding:6px 10px;border:1px solid var(--accent);border-radius:10px;background:var(--panel);font-size:12.5px}
 .remote-answer-target span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#compose-wrap.answering :is(#remote-attach-list,#remote-attach-btn,#remote-file-btn){display:none}
+#compose-wrap.answering :is(#remote-attach-list,#remote-attach-btn,#remote-attach-menu){display:none}
+#compose-wrap{position:relative}
+#remote-attach-menu{position:absolute;left:14px;bottom:calc(100% + 6px);z-index:30;display:grid;gap:2px;padding:4px;min-width:150px;background:var(--raised);border:1px solid var(--line);border-radius:10px;box-shadow:0 6px 20px rgba(0,0,0,.35)}
+#remote-attach-menu[hidden]{display:none}
+#remote-attach-menu button{background:transparent;border:0;color:var(--text);text-align:left;padding:10px 12px;border-radius:8px;font:inherit;font-size:14px}
+#remote-attach-menu button:active,#remote-attach-menu button:focus-visible{background:var(--line)}
 #compose-wrap{flex:none;border-top:1px solid var(--line);background:var(--bg);padding:12px max(22px,calc((100% - 860px)/2))}
 #compose{display:flex;gap:8px;align-items:flex-end}
 #draft{flex:1;min-width:0;max-height:180px;resize:none;overflow-y:auto;line-height:1.45;background:var(--panel);border-color:var(--line);border-radius:10px;padding:10px 14px}
@@ -188,6 +193,8 @@ body:not(.agents-hidden){grid-template-columns:clamp(170px,18vw,230px) minmax(0,
  #compose{flex:none;min-width:0;gap:4px!important}
  #draft{flex:1 1 0;min-width:0;min-height:48px;font-size:16px}
  #compose>button{flex:0 0 44px}
+ /* 첨부 버튼 2개(사진·파일)가 입력칸을 좁히지 않게 테두리 없는 작은 아이콘으로 */
+ #compose>#remote-attach-btn{flex:0 0 36px;width:36px;background:transparent!important;border:0!important;color:var(--muted)!important;padding:0}
 }
 
 #reply-suggestions{display:flex;flex:none;gap:6px;overflow-x:auto;padding:4px 12px;scrollbar-width:thin}
@@ -1489,15 +1496,18 @@ async function addRemoteFiles(files){
 const photoInput=document.createElement('input');photoInput.type='file';photoInput.multiple=true;photoInput.accept='image/*,video/*';photoInput.hidden=true;
 document.body.append(photoInput);
 photoInput.onchange=()=>{if(photoInput.files?.length)void addRemoteFiles([...photoInput.files]);photoInput.value='';};
-document.querySelector('#remote-attach-btn').onclick=()=>photoInput.click();
-document.querySelector('#remote-attach-btn').title='사진·동영상 첨부';document.querySelector('#remote-attach-btn').setAttribute('aria-label','사진 첨부');
+// 📎 하나만 두고, 누르면 버튼 위에 작은 팝업(사진·동영상 / 파일)을 띄운다. 입력칸 폭을 지키려는 것.
 {
- const fileBtn=document.createElement('button');fileBtn.type='button';fileBtn.id='remote-file-btn';
- fileBtn.title='파일 첨부';fileBtn.setAttribute('aria-label','파일 첨부');
- fileBtn.style.cssText='flex:none;background:var(--raised);border:1px solid var(--line);color:var(--text)';
- fileBtn.innerHTML='<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>';
- document.querySelector('#remote-attach-btn').after(fileBtn);
- fileBtn.onclick=()=>void pickRemoteFiles();
+ const attachBtn=document.querySelector('#remote-attach-btn');
+ attachBtn.title='첨부';attachBtn.setAttribute('aria-label','첨부');attachBtn.setAttribute('aria-haspopup','menu');attachBtn.setAttribute('aria-expanded','false');
+ const menu=document.createElement('div');menu.id='remote-attach-menu';menu.setAttribute('role','menu');menu.hidden=true;
+ const item=(label,run)=>{const b=document.createElement('button');b.type='button';b.setAttribute('role','menuitem');b.textContent=label;b.onclick=()=>{closeMenu();run();};return b;};
+ menu.append(item('🖼 사진·동영상',()=>photoInput.click()),item('📄 파일',()=>void pickRemoteFiles()));
+ document.querySelector('#compose-wrap').append(menu);
+ function closeMenu(){menu.hidden=true;attachBtn.setAttribute('aria-expanded','false');}
+ attachBtn.onclick=event=>{event.stopPropagation();const open=menu.hidden;menu.hidden=!open;attachBtn.setAttribute('aria-expanded',String(open));if(open)menu.firstChild.focus();};
+ document.addEventListener('click',event=>{if(!menu.hidden&&!menu.contains(event.target))closeMenu();});
+ document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!menu.hidden){closeMenu();attachBtn.focus();}});
 }
 async function pickRemoteFiles(){
  if(typeof window.showOpenFilePicker!=='function'){attachInput.click();return;}

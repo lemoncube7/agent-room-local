@@ -1434,7 +1434,7 @@ let questionSignature='';
 // 질문 카드에서 "입력창에서 답변"을 누르면 아래 메인 입력창이 그 질문의 답변 입력창이 된다(Enter로 전송, ✕로 취소).
 let answerTarget=null;
 const answerBanner=el('div','');answerBanner.id='answer-target';answerBanner.hidden=true;
-answerBanner.style.cssText='display:flex;align-items:center;gap:8px;margin:0 12px;padding:6px 10px;border:1px solid var(--accent);border-radius:10px;background:var(--panel);font-size:12.5px';
+answerBanner.style.cssText='display:flex;align-items:center;gap:8px;margin:0 12px;padding:6px 10px;border:1px solid var(--accent);border-radius:10px;background:var(--panel);font-size:12.5px;display:none';
 const answerBannerText=el('span','');answerBannerText.style.cssText='flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
 const answerBannerCancel=el('button','✕');answerBannerCancel.type='button';answerBannerCancel.title='답변 취소';answerBannerCancel.setAttribute('aria-label','답변 취소');
 answerBanner.append(answerBannerText,answerBannerCancel);
@@ -1442,7 +1442,8 @@ byId('compose').before(answerBanner);
 const draftPlaceholder=byId('draft').placeholder;
 function setAnswerTarget(item){
  answerTarget=item?{id:item.id,room:item.room,name:item.name||'에이전트'}:null;
- answerBanner.hidden=!answerTarget;
+ // 인라인 display:flex가 hidden 속성을 이겨서 빈 배너가 항상 보였다 → display로 직접 숨긴다.
+ answerBanner.hidden=!answerTarget;answerBanner.style.display=answerTarget?'flex':'none';
  if(item)answerBannerText.textContent='↩ '+(item.name||'에이전트')+'의 질문에 답변 중 · '+String(item.question||'').replace(/\s+/g,' ').slice(0,60);
  byId('draft').placeholder=item?'답변을 입력하고 Enter':draftPlaceholder;
  if(item)byId('draft').focus();
