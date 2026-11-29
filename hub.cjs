@@ -3528,6 +3528,22 @@ const server=http.createServer(async(req,res)=>{
       else if(args.action==='remote_sync'){
         applyRemoteSyncConfig(args);
       }
+      // 다른 PC 연결 코드: 같은 원격 Site를 여러 PC가 함께 쓰게 Site 주소·장치 키를 한 줄로 옮긴다.
+      // 장치 키가 들어 있으므로 이 PC에서 직접 연 화면(isLocal)에서만 허용한다. 직결 키(directKey)는 PC마다 따로라 넣지 않는다.
+      else if(args.action==='remote_link_export'){
+        if(!isLocal)throw Error('연결 코드는 이 PC에서 직접 연 화면에서만 만들 수 있어요.');
+        const cur=readRemoteConfig();
+        if(!cur.site||!cur.deviceKey)throw Error('원격 호스팅(Site)을 먼저 설정해 주세요.');
+        result={code:'AR1.'+Buffer.from(JSON.stringify({site:cur.site,deviceKey:cur.deviceKey,siteAccess:cur.siteAccess||''})).toString('base64url')};
+      }
+      else if(args.action==='remote_link_import'){
+        if(!isLocal)throw Error('연결 코드는 이 PC에서 직접 연 화면에서만 넣을 수 있어요.');
+        const m=String(args.code||'').trim().match(/^AR1\.([A-Za-z0-9_-]{20,2000})$/);
+        let data=null;try{data=m&&JSON.parse(Buffer.from(m[1],'base64url').toString('utf8'));}catch{}
+        if(!data||typeof data.site!=='string'||typeof data.deviceKey!=='string'||!/^https:\/\/[^\s/]+\/?$/.test(data.site)||data.deviceKey.length<32)throw Error('연결 코드가 올바르지 않아요. 다른 PC에서 다시 복사해 주세요.');
+        const cur=readRemoteConfig();
+        applyRemoteSyncConfig({remoteMode:normalizeRemoteMode(cur)==='direct'||normalizeRemoteMode(cur)==='both'?'both':'hosted',site:data.site,deviceKey:data.deviceKey,siteAccess:data.siteAccess||'',clearAccessToken:!data.siteAccess});
+      }
       else if(args.action==='restart_hub'){
         restartHubProcess(res);
         return;

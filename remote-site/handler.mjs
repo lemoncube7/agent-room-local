@@ -1,4 +1,4 @@
-export const siteVersion='1.0.17';
+export const siteVersion='1.0.18';
 const json=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'private, no-store'}});
 async function sameSecret(a,b){
   if(typeof a!=='string'||typeof b!=='string'||b.length<32)return false;
@@ -126,7 +126,42 @@ let stateTableReady=false;
 async function ensureStateTable(db){
   if(stateTableReady)return;
   await db.prepare('CREATE TABLE IF NOT EXISTS remote_state (id INTEGER PRIMARY KEY, data TEXT NOT NULL)').run();
+  // 여러 PC가 한 Site를 함께 쓸 때: PC(node)별 상태와 방 소유를 따로 둔다.
+  await db.prepare('CREATE TABLE IF NOT EXISTS remote_node_state (node TEXT PRIMARY KEY, data TEXT NOT NULL)').run();
+  const roomCols=(await db.prepare('PRAGMA table_info(remote_rooms)').all()).results||[];
+  if(roomCols.length&&!roomCols.some(c=>c.name==='node'))await db.prepare('ALTER TABLE remote_rooms ADD COLUMN node TEXT').run();
+  // seq는 PC마다 1부터 세므로 seq만 기본키면 다른 PC의 메시지가 INSERT OR IGNORE로 조용히 버려진다 → (room,seq)로 재구성.
+  const eventCols=(await db.prepare('PRAGMA table_info(remote_events)').all()).results||[];
+  const pk=eventCols.filter(c=>c.pk>0).map(c=>c.name);
+  if(pk.length===1&&pk[0]==='seq'){
+    const keep=['seq','name','text','created','room','command_id','remote_source'].filter(n=>eventCols.some(c=>c.name===n));
+    await db.batch([
+      db.prepare('DROP TABLE IF EXISTS remote_events_v2'),
+      db.prepare('CREATE TABLE remote_events_v2 (seq INTEGER NOT NULL, name TEXT NOT NULL, text TEXT NOT NULL, created TEXT NOT NULL, room TEXT, command_id TEXT, remote_source TEXT, PRIMARY KEY(room,seq))'),
+      db.prepare('INSERT OR IGNORE INTO remote_events_v2('+keep.join(',')+') SELECT '+keep.join(',')+' FROM remote_events'),
+      db.prepare('DROP TABLE remote_events'),
+      db.prepare('ALTER TABLE remote_events_v2 RENAME TO remote_events'),
+      db.prepare('CREATE INDEX IF NOT EXISTS remote_room_events ON remote_events(room,seq)')
+    ]);
+  }
   stateTableReady=true;
+}
+const ARRAY_KEYS=['members','questions','approvals','deliveries','deliveryHistory','quotaNotices','ranking','workModes','controlResults'];
+// PC별 스냅샷을 휴대폰이 보는 하나의 스냅샷으로 합친다. 직결 링크는 살아 있는 PC가 하나일 때만 준다
+// (직결은 한 PC로만 가므로, 두 대가 켜져 있으면 다른 PC 방의 요청이 엉뚱한 PC로 가는 것을 막는다).
+function mergeSnapshots(list){
+  const parts=list.filter(p=>p&&!p.snapshotMissing).sort((a,b)=>(b.syncedAt||0)-(a.syncedAt||0));
+  if(!parts.length)return null;
+  if(parts.length===1)return parts[0];
+  const merged={...parts[0]};
+  for(const key of ARRAY_KEYS)merged[key]=parts.flatMap(p=>Array.isArray(p[key])?p[key]:[]);
+  const live=parts.filter(p=>Date.now()-(p.syncedAt||0)<120000);
+  merged.directLinks=live.length===1?live[0].directLinks||[]:[];
+  merged.desktops=parts.find(p=>p.desktops)?.desktops||null;
+  merged.updateProgress=parts.find(p=>p.updateProgress)?.updateProgress||null;
+  merged.syncedAt=Math.max(...parts.map(p=>p.syncedAt||0));
+  merged.nodes=parts.map(p=>({node:p.node||'',syncedAt:p.syncedAt||0}));
+  return merged;
 }
 let meshTablesReady=false;
 async function ensureMeshTables(db){
@@ -230,21 +265,28 @@ export async function handleRoom(request,env){
        !Array.isArray(payload.events)||payload.events.length>35||!Array.isArray(payload.acknowledged)||payload.acknowledged.length>20)return json({error:'Invalid batch'},400);
     const ids=new Set(payload.rooms.map(room=>room.id));
     if(!payload.acknowledged.every(isId)||!payload.events.every(e=>ids.has(e?.room)&&Number.isSafeInteger(e.seq)&&e.seq>0&&isText(e.name,120)&&isText(e.text,30000)&&isText(e.created,50)&&(e.commandId===undefined||isId(e.commandId))&&(e.remoteSource===undefined||['direct','site'].includes(e.remoteSource))))return json({error:'Invalid event'},400);
+    // node: 이 PC의 고정 ID(중계가 local/remote-node.json에 저장). 없으면 예전 단일 PC 방식.
+    const node=typeof payload.node==='string'&&/^[0-9a-f-]{8,64}$/.test(payload.node)?payload.node:null;
+    await ensureStateTable(env.DB);
     let previousApprovals=[];
     if(env.onNewApproval&&payload.snapshot){
-      try{await ensureStateTable(env.DB);const old=await env.DB.prepare('SELECT data FROM remote_state WHERE id=1').first();previousApprovals=JSON.parse(old?.data||'{}').approvals||[];}catch{}
+      try{const old=node?await env.DB.prepare('SELECT data FROM remote_node_state WHERE node=?').bind(node).first():await env.DB.prepare('SELECT data FROM remote_state WHERE id=1').first();previousApprovals=JSON.parse(old?.data||'{}').approvals||[];}catch{}
     }
     const actions=[];
     if(!payload.heartbeat){
-      actions.push(env.DB.prepare('DELETE FROM remote_rooms'),env.DB.prepare("INSERT OR IGNORE INTO remote_rooms(id,name) SELECT json_extract(value,'$.id'),json_extract(value,'$.name') FROM json_each(?) ORDER BY key").bind(JSON.stringify(payload.rooms)));
+      if(node){
+        // 자기 방만 교체한다(다른 PC 방은 그대로). 예전 방식으로 저장된 node 없는 행은 이 PC 것으로 보고 정리.
+        actions.push(env.DB.prepare('DELETE FROM remote_rooms WHERE node=? OR node IS NULL').bind(node),env.DB.prepare("INSERT OR REPLACE INTO remote_rooms(id,name,node) SELECT json_extract(value,'$.id'),json_extract(value,'$.name'),? FROM json_each(?) ORDER BY key").bind(node,JSON.stringify(payload.rooms)));
+      }else{
+        actions.push(env.DB.prepare('DELETE FROM remote_rooms'),env.DB.prepare("INSERT OR IGNORE INTO remote_rooms(id,name) SELECT json_extract(value,'$.id'),json_extract(value,'$.name') FROM json_each(?) ORDER BY key").bind(JSON.stringify(payload.rooms)));
+      }
     }
     if(ids.has(payload.legacyRoom)){
       actions.push(env.DB.prepare('UPDATE remote_events SET room=? WHERE room IS NULL').bind(payload.legacyRoom));
       actions.push(env.DB.prepare('UPDATE remote_commands SET room=? WHERE room IS NULL').bind(payload.legacyRoom));
     }
     if(payload.snapshot&&typeof payload.snapshot==='object'){
-      await ensureStateTable(env.DB);
-      const snapshot={...payload.snapshot,syncedAt:Date.now()};
+      const snapshot={...payload.snapshot,syncedAt:Date.now(),...(node?{node}:{})};
       let data=JSON.stringify(snapshot);
       if(data.length>250000){
         const members=Array.isArray(snapshot.members)?snapshot.members:[];
@@ -253,14 +295,12 @@ export async function handleRoom(request,env){
         }:null}));
         data=JSON.stringify(snapshot);
       }
-      actions.push(env.DB.prepare('INSERT OR REPLACE INTO remote_state(id,data) VALUES(1,?)').bind(data));
+      actions.push(node?env.DB.prepare('INSERT OR REPLACE INTO remote_node_state(node,data) VALUES(?,?)').bind(node,data):env.DB.prepare('INSERT OR REPLACE INTO remote_state(id,data) VALUES(1,?)').bind(data));
     }else if(payload.heartbeat){
-      await ensureStateTable(env.DB);
-      actions.push(env.DB.prepare("UPDATE remote_state SET data=json_set(data,'$.syncedAt',?) WHERE id=1").bind(Date.now()));
+      actions.push(node?env.DB.prepare("UPDATE remote_node_state SET data=json_set(data,'$.syncedAt',?) WHERE node=?").bind(Date.now(),node):env.DB.prepare("UPDATE remote_state SET data=json_set(data,'$.syncedAt',?) WHERE id=1").bind(Date.now()));
     }else{
-      await ensureStateTable(env.DB);
-      actions.push(env.DB.prepare('INSERT OR IGNORE INTO remote_state(id,data) VALUES(1,?)')
-        .bind(JSON.stringify({snapshotMissing:true,detectedAt:Date.now()})));
+      const missing=JSON.stringify({snapshotMissing:true,detectedAt:Date.now()});
+      actions.push(node?env.DB.prepare('INSERT OR IGNORE INTO remote_node_state(node,data) VALUES(?,?)').bind(node,missing):env.DB.prepare('INSERT OR IGNORE INTO remote_state(id,data) VALUES(1,?)').bind(missing));
     }
     const eventOffset=actions.length;
     actions.push(
@@ -290,7 +330,10 @@ export async function handleRoom(request,env){
       return writes[eventOffset+index]?.meta?.changes>0&&event.notifyReply===true&&!event.commandId&&event.name!=='나'&&!event.text.startsWith('🔔')&&age>=-60000&&age<300000;
     });
     if(newestReply)env.onNewReply(newestReply);
-    const pending=await env.DB.prepare("SELECT id,text,room FROM remote_commands WHERE delivered=0 AND (room IN (SELECT id FROM remote_rooms) OR text LIKE '{\"__control\":true,\"control\":\"create\"%') ORDER BY created,id LIMIT 20").all();
+    // 각 PC는 자기 방 명령만 가져간다(다른 PC 방 명령을 가져가 실패 처리하면 그 명령이 사라진다).
+    const pending=node
+      ?await env.DB.prepare("SELECT id,text,room FROM remote_commands WHERE delivered=0 AND (room IN (SELECT id FROM remote_rooms WHERE node=?) OR text LIKE '{\"__control\":true,\"control\":\"create\"%') ORDER BY created,id LIMIT 20").bind(node).all()
+      :await env.DB.prepare("SELECT id,text,room FROM remote_commands WHERE delivered=0 AND (room IN (SELECT id FROM remote_rooms) OR text LIKE '{\"__control\":true,\"control\":\"create\"%') ORDER BY created,id LIMIT 20").all();
     return json({commands:pending.results,siteVersion});
   }
   if(route==='/api/room/whoami'&&request.method==='GET')return owner?json({id:owner}):json({error:'Sign-in required'},403);
@@ -313,10 +356,14 @@ export async function handleRoom(request,env){
     let snapshot=null;
     try{
       await ensureStateTable(env.DB);
-      const row=await env.DB.prepare('SELECT data FROM remote_state WHERE id=1').first();
-      if(row?.data){
-        const parsed=JSON.parse(row.data);
-        if(!parsed.snapshotMissing)snapshot=parsed;
+      const nodeRows=(await env.DB.prepare('SELECT data FROM remote_node_state').all()).results||[];
+      snapshot=mergeSnapshots(nodeRows.map(r=>{try{return JSON.parse(r.data);}catch{return null;}}));
+      if(!snapshot){
+        const row=await env.DB.prepare('SELECT data FROM remote_state WHERE id=1').first();
+        if(row?.data){
+          const parsed=JSON.parse(row.data);
+          if(!parsed.snapshotMissing)snapshot=parsed;
+        }
       }
     }catch{}
     return json({rooms,events,snapshot});

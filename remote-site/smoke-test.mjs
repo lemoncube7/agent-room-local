@@ -211,3 +211,24 @@ assert.equal(offline.mode,'offline_queue');
 assert.equal((await meshRead()).epoch,offline.epoch);
 assert.equal((await register(alpha)).epoch,offline.epoch+1);
 console.log('Passed: host loss, concurrent election, returning host, stable offline epoch and recovery.');
+
+// Two PCs sharing one Site: rooms, events (same seq), snapshots and commands stay separated per node.
+{
+ const n1='11111111-aaaa-4aaa-8aaa-111111111111',n2='22222222-bbbb-4bbb-8bbb-222222222222';
+ const C=crypto.randomUUID(),D=crypto.randomUUID();
+ const sync=async(node,roomList,evs=[],snapshot,acknowledged=[])=>{const r=await call('device',device,{rooms:roomList,events:evs,acknowledged,snapshot,node});assert.equal(r.status,200);return r.json();};
+ await sync(n1,[{id:C,name:'PC1 room'}],[{room:C,seq:7,name:'A1',text:'from pc1',created:new Date().toISOString()}],{members:[{id:'m1',room:C,name:'A1'}],directLinks:[{label:'LAN',url:'http://pc1'}]});
+ await sync(n2,[{id:D,name:'PC2 room'}],[{room:D,seq:7,name:'A2',text:'from pc2',created:new Date().toISOString()}],{members:[{id:'m2',room:D,name:'A2'}],directLinks:[{label:'LAN',url:'http://pc2'}]});
+ const view=await (await call('browser',browser)).json();
+ assert.ok(view.rooms.some(r=>r.id===C)&&view.rooms.some(r=>r.id===D),'both PCs rooms listed');
+ assert.deepEqual(view.snapshot.members.map(m=>m.name).sort(),['A1','A2']);
+ assert.deepEqual(view.snapshot.directLinks,[],'no direct link while two PCs are live');
+ assert.equal((await (await call('browser?room='+D,browser)).json()).events[0].text,'from pc2','same seq from another PC is kept');
+ assert.equal((await (await call('browser?room='+C,browser)).json()).events[0].text,'from pc1');
+ const cmd=crypto.randomUUID();
+ assert.equal((await call('browser',browser,{id:cmd,room:D,text:'to pc2'})).status,200);
+ assert.equal((await sync(n1,[{id:C,name:'PC1 room'}])).commands.filter(c=>c.id===cmd).length,0,'PC1 does not take PC2 commands');
+ assert.equal((await sync(n2,[{id:D,name:'PC2 room'}])).commands.filter(c=>c.id===cmd).length,1);
+ assert.ok((await (await call('browser',browser)).json()).rooms.some(r=>r.id===C),'PC2 sync keeps PC1 rooms');
+}
+console.log('Passed: two PCs on one Site keep rooms, same-seq events, snapshots and commands separate.');

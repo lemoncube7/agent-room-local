@@ -57,6 +57,11 @@ async function main(){
   let cursor={};
   try{const parsed=JSON.parse(fs.readFileSync(cursorPath,'utf8'));if(parsed&&typeof parsed==='object'&&!Array.isArray(parsed))cursor=parsed;}catch{}
   const key=room=>site.origin+' '+room;
+  // 이 PC의 고정 ID. 여러 PC가 같은 Site를 쓸 때 Worker가 방·상태·명령을 PC별로 나누는 기준이다.
+  const nodePath=path.join(localDir,'remote-node.json');
+  let node='';
+  try{node=JSON.parse(fs.readFileSync(nodePath,'utf8')).node||'';}catch{}
+  if(!/^[0-9a-f-]{8,64}$/.test(node)){node=require('crypto').randomUUID();try{fs.writeFileSync(nodePath,JSON.stringify({node}));}catch{}}
   function save(){try{const temp=cursorPath+'.tmp';fs.writeFileSync(temp,JSON.stringify(cursor));fs.renameSync(temp,cursorPath);}catch(error){console.error('Remote cursor save failed: '+error.message);}}
   let acknowledged=[],lastError='',lastSyncKey='',lastHeartbeat=0,lastUrgentKey='';
   let consecutiveFailures=0;
@@ -112,8 +117,8 @@ async function main(){
         continue;
       }
       const payloadMeta=stateChanged
-        ?{rooms,legacyRoom:initialRoom,acknowledged,snapshot}
-        :{rooms,legacyRoom:initialRoom,acknowledged,heartbeat:true};
+        ?{rooms,legacyRoom:initialRoom,acknowledged,snapshot,node}
+        :{rooms,legacyRoom:initialRoom,acknowledged,heartbeat:true,node};
       const {batch,body}=buildRelayBatch(messages,payloadMeta);
       const response=await request(relay,post(headers,body));
       lastSyncKey=syncKey;
