@@ -956,6 +956,9 @@ const directResponses=new WeakSet();
 function parseDirectLink(value){
  let url;try{url=new URL(value);}catch{throw Error('PC에서 발급한 LAN 링크 전체를 붙여넣어 주세요.');}
  const host=url.hostname;
+ // The PC also publishes an HTTPS Cloudflare quick-tunnel link (https://<name>.trycloudflare.com). It used to be rejected here,
+ // so a phone on the HTTPS Site page (where http LAN links are blocked as mixed content) never switched to direct at all.
+ if(url.protocol==='https:'&&/^[a-z0-9-]+\.trycloudflare\.com$/i.test(host)&&!url.username&&!url.password&&url.pathname==='/'&&/^[a-f0-9]{48}$/i.test(url.searchParams.get('key')||''))return url;
  if(url.protocol!=='http:'||url.username||url.password||url.pathname!=='/'||! /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2[0-9]|3[01])\.|100\.(?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.)/.test(host)||! /^\d+(?:\.\d+){3}$/.test(host)||! /^[a-f0-9]{48}$/i.test(url.searchParams.get('key')||''))throw Error('PC에서 발급한 접속 키 포함 LAN 링크를 입력해 주세요.');
  return url;
 }

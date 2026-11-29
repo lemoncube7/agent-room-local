@@ -102,25 +102,27 @@ function Test-AppWindow {
 }
 
 function Start-AgentRoom([string]$projectDir, [bool]$skipSetupIfConfigured = $false) {
-    $resolved = (Resolve-Path -LiteralPath $projectDir).Path
-    if (-not (Test-Path -LiteralPath $resolved -PathType Container)) {
-        throw '선택한 프로젝트 폴더를 찾을 수 없습니다.'
-    }
     $node = Get-Command node.exe -ErrorAction SilentlyContinue
     if (-not $node) { Open-WebFallback; return }
     $nodeMajor = [int]((& $node.Source -p "process.versions.node.split('.')[0]") | Select-Object -First 1)
     if ($nodeMajor -lt 24) { Open-WebFallback; return }
-    $needsSetup = -not $skipSetupIfConfigured -or -not (
-        (Test-Path -LiteralPath (Join-Path $resolved '.codex\config.toml')) -or
-        (Test-Path -LiteralPath (Join-Path $resolved '.mcp.json'))
-    )
-    if ($needsSetup) {
-        & (Join-Path $PSScriptRoot 'setup.ps1') -Project $resolved -Apply -SelectProject | Out-Null
-    } else {
-        [void][IO.Directory]::CreateDirectory($localDir)
-        [IO.File]::WriteAllText($lastProjectFile, $resolved)
+    if (-not [string]::IsNullOrWhiteSpace($projectDir)) {
+        $resolved = (Resolve-Path -LiteralPath $projectDir).Path
+        if (-not (Test-Path -LiteralPath $resolved -PathType Container)) {
+            throw '선택한 프로젝트 폴더를 찾을 수 없습니다.'
+        }
+        $needsSetup = -not $skipSetupIfConfigured -or -not (
+            (Test-Path -LiteralPath (Join-Path $resolved '.codex\config.toml')) -or
+            (Test-Path -LiteralPath (Join-Path $resolved '.mcp.json'))
+        )
+        if ($needsSetup) {
+            & (Join-Path $PSScriptRoot 'setup.ps1') -Project $resolved -Apply -SelectProject | Out-Null
+        } else {
+            [void][IO.Directory]::CreateDirectory($localDir)
+            [IO.File]::WriteAllText($lastProjectFile, $resolved)
+        }
+        Save-RecentProject $resolved
     }
-    Save-RecentProject $resolved
 
     $hubPath = Join-Path $PSScriptRoot 'hub.cjs'
     $running = Get-RoomHub
@@ -159,7 +161,7 @@ function Start-AgentRoom([string]$projectDir, [bool]$skipSetupIfConfigured = $fa
 $lastProject = if (Test-Path -LiteralPath $lastProjectFile) { (Get-Content -LiteralPath $lastProjectFile -Raw).Trim() } else { '' }
 $launcherCfg = Read-JsonFile $launcherFile ([pscustomobject]@{ autoOpen = $false })
 
-if (-not $Check -and -not $Setup -and $launcherCfg.autoOpen -and $lastProject -and (Test-Path -LiteralPath $lastProject -PathType Container)) {
+if (-not $Check -and -not $Setup -and $launcherCfg.autoOpen -and (-not $lastProject -or (Test-Path -LiteralPath $lastProject -PathType Container))) {
     try {
         Start-AgentRoom -projectDir $lastProject -skipSetupIfConfigured $true
         return
@@ -183,7 +185,7 @@ if (-not $Check -and -not $Setup -and $launcherCfg.autoOpen -and $lastProject -a
         <TextBlock Name="HubBadge" DockPanel.Dock="Right" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="11" Foreground="#9AA1B0"/>
       </DockPanel>
 
-      <TextBlock Text="작업 프로젝트 폴더" FontWeight="SemiBold" Margin="0,0,0,6" Foreground="#D4DAE6"/>
+      <TextBlock Text="작업 프로젝트 폴더 (선택 사항)" FontWeight="SemiBold" Margin="0,0,0,6" Foreground="#D4DAE6"/>
       <Grid Margin="0,0,0,8">
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="*"/>
@@ -195,10 +197,10 @@ if (-not $Check -and -not $Setup -and $launcherCfg.autoOpen -and $lastProject -a
         <Button Name="BrowseBtn" Grid.Column="2" Content="폴더 찾기..." Height="34"
                 Background="#1E222D" Foreground="#E8EAF0" BorderBrush="#384362" Cursor="Hand"/>
       </Grid>
-      <TextBlock Text="탐색기에서 폴더를 이 창으로 끌어다 놓아도 됩니다. 실행 후 앱 안에서도 언제든 변경할 수 있어요."
+      <TextBlock Text="비워 두면 설치 폴더 아래에 방별 작업 폴더를 자동으로 만듭니다."
                  FontSize="11.5" Foreground="#9AA1B0" TextWrapping="Wrap" Margin="0,0,0,12"/>
 
-      <CheckBox Name="AutoOpenCheck" Content="다음부터 이 프로젝트로 바로 열기 (시작 창 건너뛰기)"
+      <CheckBox Name="AutoOpenCheck" Content="다음부터 바로 열기 (시작 창 건너뛰기)"
                 Foreground="#D4DAE6" Margin="0,0,0,6"/>
       <CheckBox Name="AutoStartCheck" Content="Windows 로그인 시 허브 백그라운드 자동 시작 (http://127.0.0.1:4317 바로 접속)"
                 Foreground="#D4DAE6" Margin="0,0,0,14"/>
@@ -228,7 +230,16 @@ foreach ($name in 'VersionText','HubBadge','ProjectBox','BrowseBtn','AutoOpenChe
     $ui[$name] = $window.FindName($name)
     if (-not $ui[$name]) { throw "Missing launcher control: $name" }
 }
-if ($Check) { 'Launcher window loaded'; return }
+
+if ($lastProject) { $ui.ProjectBox.Text = $lastProject }
+$ui.OpenBtn.IsEnabled = $true
+if ($Check) {
+    'Launcher window loaded'
+    if (-not $lastProject -and $ui.OpenBtn.IsEnabled -and -not $ui.ProjectBox.Text) {
+        'First run can open without a project folder'
+    }
+    return
+}
 
 $startupVbs = Join-Path ([Environment]::GetFolderPath('Startup')) 'Agent-Room-Hub.vbs'
 $ui.VersionText.Text = "v$expectedVersion"
@@ -243,7 +254,7 @@ foreach ($p in @($lastProject) + @(Read-JsonFile $recentFile @())) {
     }
 }
 foreach ($item in $recent) { [void]$ui.ProjectBox.Items.Add($item) }
-if ($lastProject) { $ui.ProjectBox.Text = $lastProject }
+
 
 $nodeInfo = Get-Command node.exe -ErrorAction SilentlyContinue
 $nodeMajorVer = if ($nodeInfo) { try { [int]((& $nodeInfo.Source -p "process.versions.node.split('.')[0]") | Select-Object -First 1) } catch { 0 } } else { 0 }
@@ -263,11 +274,6 @@ foreach ($pair in @(@('codex','Codex'), @('claude','Claude'), @('agy','Antigravi
 }
 $ui.EnvSummary.Text = ($cliBadges -join '   ·   ') + $(if ($cliCount -eq 0) { "`n⚠ 설치된 AI CLI가 없습니다. Codex / Claude Code / Antigravity 중 하나 이상 설치·로그인하세요." } else { '' })
 
-function Sync-OpenButton {
-    $ui.OpenBtn.IsEnabled = -not [string]::IsNullOrWhiteSpace($ui.ProjectBox.Text)
-}
-Sync-OpenButton
-$ui.ProjectBox.AddHandler([Windows.Controls.Primitives.TextBoxBase]::TextChangedEvent, [Windows.RoutedEventHandler]{ Sync-OpenButton })
 
 $window.Add_DragOver({
     param($s, $e)
@@ -281,7 +287,7 @@ $window.Add_Drop({
         $dropped = @($e.Data.GetData([Windows.DataFormats]::FileDrop)) | Select-Object -First 1
         if ($dropped) {
             $dir = if (Test-Path -LiteralPath $dropped -PathType Container) { $dropped } else { Split-Path -Parent $dropped }
-            if ($dir) { $ui.ProjectBox.Text = $dir; Sync-OpenButton }
+            if ($dir) { $ui.ProjectBox.Text = $dir }
         }
     }
 })
@@ -345,7 +351,7 @@ public static class AgentRoomModernFolderPicker {
     }
     if ($picked) {
         $ui.ProjectBox.Text = $picked
-        Sync-OpenButton
+        $ui.OpenBtn.IsEnabled = $true
     }
 })
 
@@ -374,7 +380,7 @@ $ui.OpenBtn.Add_Click({
         $ui.StatusText.Text = '설정을 확인해 주세요.'
         [void][Windows.MessageBox]::Show($window, $_.Exception.Message, 'Agent Room', 'OK', 'Warning')
     } finally {
-        Sync-OpenButton
+        $ui.OpenBtn.IsEnabled = $true
     }
 })
 

@@ -3038,6 +3038,7 @@ function applyRemoteSyncConfig(args){
   const siteUpdaterProvider=Object.hasOwn(providerNames,args.siteUpdaterProvider)?args.siteUpdaterProvider:(cur.siteUpdaterProvider||'codex');
   if(hosted&&(!site||!deviceKey))throw Error('원격 호스팅을 켜려면 Site 주소와 REMOTE_DEVICE_KEY를 입력해 주세요.');
   saveRemoteConfig({site,deviceKey,siteAccess,enabled:hosted,remoteMode,directKey,autoSiteUpdate,siteUpdaterProvider});
+  if(remoteMode!=='off'&&one('SELECT share_all FROM remote_options')?.share_all===1)run('INSERT OR IGNORE INTO remote_rooms(room,since) SELECT id,0 FROM rooms WHERE id NOT IN (SELECT room FROM remote_excluded)');
   configureMesh();
   if(hosted)startRemoteSync();else{stopRemoteSync();remoteLastError='';}
 }
@@ -3390,11 +3391,17 @@ const server=http.createServer(async(req,res)=>{
       }
       else if(args.action==='remote_share'){
         if(!one('SELECT id FROM rooms WHERE id=?',String(args.room||'')))throw Error('Room not found.');
-        if(args.shared===true)run('INSERT OR IGNORE INTO remote_rooms(room,since) VALUES(?,(SELECT COALESCE(MAX(seq),0) FROM messages WHERE room=?))',args.room,args.room);
-        else run('DELETE FROM remote_rooms WHERE room=?',args.room);
+        if(args.shared===true){
+          run('INSERT OR IGNORE INTO remote_rooms(room,since) VALUES(?,(SELECT COALESCE(MAX(seq),0) FROM messages WHERE room=?))',args.room,args.room);
+          run('DELETE FROM remote_excluded WHERE room=?',args.room);
+        }else{
+          run('DELETE FROM remote_rooms WHERE room=?',args.room);
+          run('INSERT OR IGNORE INTO remote_excluded(room) VALUES(?)',args.room);
+        }
       }
       else if(args.action==='remote_share_all'){
         if(typeof args.shared!=='boolean')throw Error('Invalid remote share setting.');
+        run('DELETE FROM remote_excluded');
         if(args.shared){
           run(`INSERT OR IGNORE INTO remote_rooms(room,since)
             SELECT r.id, COALESCE(MAX(m.seq),0) FROM rooms r

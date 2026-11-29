@@ -291,8 +291,41 @@ function subagentParentCallRules(){
   assert.ok(gates>=4,'parent wake-ups must all depend on reportsToParent (found '+gates+' references)');
 }
 
+function remoteShareDefaults(){
+  const {initDb}=require('./db.cjs');
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'agent-room-share-'));
+  cleanup.push(dir);
+  // 새 설치: 모든 방 공유가 기본이고, 새로 만든 방은 자동으로 원격 목록에 들어간다.
+  let d=initDb(dir);
+  assert.equal(d.one('SELECT share_all FROM remote_options').share_all,1);
+  d.run("INSERT INTO rooms(id,name) VALUES('fresh-a','a')");
+  assert.ok(d.one("SELECT room FROM remote_rooms WHERE room='fresh-a'"),'new room should be shared automatically');
+  // 예전 설치: 공유에서 빠져 있던 방은 제외 목록으로 보존하고, 설정 도우미 방은 공유한다.
+  d.run("INSERT INTO rooms(id,name) VALUES('old-shared','s'),('old-hidden','h')");
+  d.run("INSERT INTO rooms(id,name,memo) VALUES('old-helper','helper','[설정 도우미 방]')");
+  d.run("DELETE FROM remote_rooms WHERE room IN ('old-hidden','old-helper')");
+  d.run('DROP TABLE remote_excluded');
+  d.run('UPDATE remote_options SET share_all=0');
+  d.db.close();
+  d=initDb(dir);
+  assert.equal(d.one('SELECT share_all FROM remote_options').share_all,1);
+  assert.ok(d.one("SELECT room FROM remote_excluded WHERE room='old-hidden'"),'previously hidden room should be kept excluded');
+  assert.ok(!d.one("SELECT room FROM remote_rooms WHERE room='old-hidden'"),'excluded room must stay private');
+  assert.ok(d.one("SELECT room FROM remote_rooms WHERE room='old-helper'"),'assistant room should be shared');
+  assert.ok(!d.one("SELECT room FROM remote_excluded WHERE room='old-helper'"));
+  assert.ok(d.one("SELECT room FROM remote_rooms WHERE room='old-shared'"));
+  d.run("INSERT INTO rooms(id,name) VALUES('later','l')");
+  assert.ok(d.one("SELECT room FROM remote_rooms WHERE room='later'"),'room created after migration is shared');
+  // 한 번만 옮긴다: 다시 열어도 제외 목록과 공유 상태가 그대로다.
+  d.db.close();
+  d=initDb(dir);
+  assert.ok(d.one("SELECT room FROM remote_excluded WHERE room='old-hidden'"));
+  assert.ok(!d.one("SELECT room FROM remote_rooms WHERE room='old-hidden'"));
+  d.db.close();
+}
 async function main(){
   subagentParentCallRules();
+  remoteShareDefaults();
   const corruptRoot=makeRoot();
   const local=path.join(corruptRoot,'local');
   const dbFile=path.join(local,'rooms.db');
@@ -309,7 +342,7 @@ async function main(){
   await restoresFromBackup();
   await ignoresUnsafeBackup();
   await leavesRunningUpdaterAlone();
-  console.log('Passed: assistant allow-list parity, subagent opt-out tag (NOT_CALL_PARENT), corrupt database notice, Korean/space path start, default room folders and reset, port-conflict fallback, relay hub-address rules, interrupted-update restore, unsafe-backup rejection, live-updater guard.');
+  console.log('Passed: assistant allow-list parity, subagent opt-out tag (NOT_CALL_PARENT), remote share-all default with preserved exclusions, corrupt database notice, Korean/space path start, default room folders and reset, port-conflict fallback, relay hub-address rules, interrupted-update restore, unsafe-backup rejection, live-updater guard.');
 }
 main().catch(err=>{console.error(err);process.exitCode=1;}).finally(()=>{
   for(const p of procs)try{p.kill();}catch{}

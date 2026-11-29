@@ -93,6 +93,13 @@ function initDb(rootDir) {
   db.exec("BEGIN; INSERT OR IGNORE INTO remote_rooms(room,since) SELECT id,(SELECT COALESCE(MAX(seq),0) FROM messages WHERE messages.room=rooms.id) FROM rooms WHERE NOT EXISTS(SELECT 1 FROM remote_options); INSERT INTO remote_options(enabled) SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM remote_options); DROP TRIGGER IF EXISTS enroll_new_remote_room; COMMIT;");
   // "Always share" option: when on, every room created afterwards (UI, Site, copy) is shared too.
   if (!all('PRAGMA table_info(remote_options)').some(column => column.name === 'share_all')) db.exec('ALTER TABLE remote_options ADD COLUMN share_all INTEGER NOT NULL DEFAULT 0');
+  // 혼자 쓰는 앱이라 방마다 원격 노출을 고르는 것은 번거롭다. 기본값을 "모든 방 공유"로 하고, 빼고 싶은 방만 remote_excluded에 남긴다.
+  // 기존 설치는 이 표가 처음 생길 때 한 번만 옮긴다: 이미 공유에서 빠져 있던 방은 제외 목록으로 보존하고(설정 도우미 방은 예외로 공유), 항상 공유를 켠다.
+  const hadExcluded = Boolean(one("SELECT name FROM sqlite_master WHERE type='table' AND name='remote_excluded'"));
+  db.exec('CREATE TABLE IF NOT EXISTS remote_excluded (room TEXT PRIMARY KEY)');
+  if (!hadExcluded) {
+    db.exec("BEGIN; INSERT OR IGNORE INTO remote_rooms(room,since) SELECT id,0 FROM rooms WHERE memo LIKE '[설정 도우미 방]%'; INSERT OR IGNORE INTO remote_excluded(room) SELECT id FROM rooms WHERE id NOT IN (SELECT room FROM remote_rooms); UPDATE remote_options SET share_all=1; COMMIT;");
+  }
   db.exec("CREATE TRIGGER IF NOT EXISTS share_new_room_when_always AFTER INSERT ON rooms WHEN (SELECT share_all FROM remote_options LIMIT 1)=1 BEGIN INSERT OR IGNORE INTO remote_rooms(room,since) VALUES(NEW.id,0); END;");
 
   db.exec('CREATE TABLE IF NOT EXISTS room_ranking(room TEXT PRIMARY KEY,enabled INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS reply_plans(seq INTEGER PRIMARY KEY,room TEXT NOT NULL,state TEXT NOT NULL,coordinate_mode TEXT,round INTEGER NOT NULL DEFAULT 1,max_rounds INTEGER NOT NULL DEFAULT 3)');

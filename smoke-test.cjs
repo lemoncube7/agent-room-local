@@ -149,6 +149,9 @@ async function main(){
   const {rooms:[room]}=await rpc('/control',{action:'create',name:'Test room'});
   const sender=await rpc('/tool',{action:'request_join',room:room.id,name:'Codex mock'});
   await rpc('/control',{action:'approve',participant:sender.participant});
+  // 새 방은 기본으로 원격에 공유된다. 공유를 끈(제외한) 방은 원격 메시지를 거부해야 한다.
+  assert.ok((await (await fetch(url+'/state',{headers:{Authorization:'Bearer '+token}})).json()).remoteRooms?.some(item=>item.room===room.id),'new room should be shared by default');
+  await rpc('/control',{action:'remote_share',room:room.id,shared:false});
   assert.equal((await post('/tool',{action:'remote_user_message',room:room.id,request:'33ff9911-9429-404b-afaf-1ba5f73497ba',text:'Private'})).status,400);
   await rpc('/control',{action:'remote_share',room:room.id,shared:true});
   const remote={action:'remote_user_message',room:room.id,request:'22ff9911-9429-404b-afaf-1ba5f73497ba',text:'Remote test'};
@@ -340,7 +343,9 @@ async function main(){
   await rpc('/control',{action:'delete_room',room:dup.createdRoom});
   // Manual limit refresh returns state even when no CLI limit source is available.
   assert.ok(Array.isArray((await rpc('/control',{action:'refresh_limits',room:room2.id})).rooms));
-  // New rooms are private until shared explicitly.
+  // New rooms are shared by default; a room the user excludes stays private until shared again.
+  assert.ok((await sync()).remoteRooms.some(r=>r.room===room2.id));
+  await rpc('/control',{action:'remote_share',room:room2.id,shared:false});
   assert.ok(!(await sync()).remoteRooms.some(r=>r.room===room2.id));
   await rpc('/control',{action:'remote_share',room:room2.id,shared:true});
   assert.ok((await sync()).remoteRooms.some(r=>r.room===room2.id));
