@@ -33,6 +33,8 @@ function openRoomDb(){
   }
 }
 const {db,all,one,run,local,outbox,spool,uploads,updateLog,selectedRemoteRooms,remoteConfigured}=openRoomDb();
+let directDiagnosticAt=0;
+function directDiagnostic(event){try{fs.appendFileSync(path.join(local,'remote-connection.log'),new Date().toISOString()+' '+event+'\n');}catch{}}
 db.exec('CREATE TABLE IF NOT EXISTS agent_questions (id TEXT PRIMARY KEY,room TEXT NOT NULL,member TEXT NOT NULL,question TEXT NOT NULL,created TEXT NOT NULL,answered TEXT)');
 let startupDbIssue=null;
 try{
@@ -3102,7 +3104,7 @@ const server=http.createServer(async(req,res)=>{
     }
     const headers={'Access-Control-Allow-Origin':siteOrigin,'Vary':'Origin','Cache-Control':'no-store','Content-Type':'application/json; charset=utf-8'};
     const respond=(status,data)=>res.writeHead(status,headers).end(JSON.stringify(data));
-    if(req.method==='OPTIONS')return res.writeHead(204,{...headers,'Access-Control-Allow-Methods':'GET, POST','Access-Control-Allow-Headers':'Authorization, Content-Type','Access-Control-Allow-Private-Network':'true'}).end();
+    if(req.method==='OPTIONS'){if(Date.now()-directDiagnosticAt>30000){directDiagnostic('직결 사전 확인 수신');directDiagnosticAt=Date.now();}return res.writeHead(204,{...headers,'Access-Control-Allow-Methods':'GET, POST','Access-Control-Allow-Headers':'Authorization, Content-Type','Access-Control-Allow-Private-Network':'true'}).end();}
     if(!cfg.directKey||!sameSecret(req.headers.authorization,'Bearer '+cfg.directKey))return respond(401,{error:'Invalid direct link'});
     directSeenAt=Date.now(); // authenticated phone is on the direct path: the relay can go quiet
     try{
@@ -3278,6 +3280,7 @@ const server=http.createServer(async(req,res)=>{
     const args=JSON.parse(Buffer.concat(chunks).toString('utf8'));
     if(req.url==='/shutdown_for_update'){
       if(draining)return res.writeHead(409,{'Content-Type':'application/json'}).end(JSON.stringify({error:'Agent Room is already restarting.'}));
+      directDiagnostic('업데이트 재시작 요청 수신');
       // Update right away even while agents work: in-flight turns are recovered and re-queued after the restart
       // (recoverWarmTurns / recoverDetachedTurns), pending rankings re-run, and new messages wait in the outbox.
       draining=true;

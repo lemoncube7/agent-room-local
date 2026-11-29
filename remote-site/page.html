@@ -90,7 +90,7 @@ article.typing small{display:block;margin-top:4px;color:#ffcf90;font-size:11px}
 .onboard-card{max-width:480px;width:100%;margin:auto;padding:18px;background:var(--panel);border:1px solid var(--line);border-radius:14px;display:grid;gap:10px;text-align:left}
 .onboard-card h3{margin:0;font-size:15px}.onboard-card p{margin:0;font-size:12.5px;color:var(--muted)}
 .preset-row{display:flex;flex-wrap:wrap;gap:6px}.preset-row button{flex:1;min-width:110px;font-size:12px;padding:7px 9px}
-#remote-help-dialog,#remote-settings-dialog{width:min(440px,92vw);background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:14px;padding:18px;margin:auto}#remote-help-dialog::backdrop,#remote-settings-dialog::backdrop{background:#0009}
+#remote-help-dialog,#remote-settings-dialog,#remote-device-settings-dialog{width:min(440px,92vw);background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:14px;padding:18px;margin:auto}#remote-help-dialog::backdrop,#remote-settings-dialog::backdrop,#remote-device-settings-dialog::backdrop{background:#0009}
 .rhelp-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}.rhelp-head h2{margin:0;font-size:16px}.rhelp-list{display:grid;gap:8px}.rhelp-item{padding:9px 11px;background:var(--bg);border:1px solid var(--line);border-radius:9px;font-size:12.5px;color:var(--muted)}.rhelp-item strong{display:block;color:var(--text);margin-bottom:2px}
 .rset-h{margin:14px 0 2px;font-size:13px}.rset-h:first-of-type{margin-top:4px}.rset-note{margin:0 0 8px;font-size:11.5px;color:var(--muted)}.rset-body label.rset-check{display:flex;align-items:center;gap:8px}.rset-body label.rset-check input{width:auto}html.rfont-small #history,html.rfont-small #draft{font-size:12.5px}html.rfont-large #history,html.rfont-large #draft{font-size:16.5px}.rset-body{display:grid;gap:10px}.rset-body label{display:grid;gap:5px;font-size:13px}.rset-body label[hidden]{display:none!important}
 #remote-work-dock{flex:none;display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:6px 14px;border-top:1px solid var(--line);background:var(--panel);font-size:12px;color:var(--muted)}#remote-work-dock[hidden]{display:none}
@@ -129,7 +129,10 @@ body:not(.agents-hidden){grid-template-columns:clamp(170px,18vw,230px) minmax(0,
  body>aside{left:0}body:not(.rooms-open)>aside{display:none}
  #close-rooms{display:block;align-self:flex-end}
  #rooms{display:grid;overflow:visible}#rooms button{min-height:44px}
- #panel-scrim:not([hidden]){display:block;position:fixed;inset:0;z-index:9;background:#0009;border:0;border-radius:0;width:100%}
+ #panel-scrim:not([hidden]),body.drawer-preview #panel-scrim{display:block;position:fixed;inset:0;z-index:9;background:#0009;border:0;border-radius:0;width:100%}
+ body.drawer-preview #agent-panel.drawer-preview-panel[hidden]{display:block}
+ body.drawer-preview>aside.drawer-preview-panel{display:flex}
+ body.drawer-preview #panel-scrim{pointer-events:none}
  #approvals{max-height:32dvh}
 }
 .room-heading{display:grid;flex:1;min-width:0;gap:3px}
@@ -151,7 +154,7 @@ body:not(.agents-hidden){grid-template-columns:clamp(170px,18vw,230px) minmax(0,
 #direct-form input{min-width:0;width:100%;font:inherit;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:10px}
 #direct-form .actions{display:flex;gap:8px;flex-wrap:wrap}
 #direct-form button[type=submit]{background:var(--own-bg);color:var(--own-name)}
-#remote-settings-dialog{max-height:85dvh;overflow:auto;max-width:calc(100vw - 24px)}
+#remote-settings-dialog,#remote-device-settings-dialog{max-height:85dvh;overflow:auto;max-width:calc(100vw - 24px)}
 @media(max-width:850px){.head-actions button,#direct-form button{min-height:42px}#direct-form input{font-size:16px}}
 @media(prefers-reduced-motion:reduce){.act-dot.busy{animation:none}}
 
@@ -188,15 +191,18 @@ body:not(.agents-hidden){grid-template-columns:clamp(170px,18vw,230px) minmax(0,
 #reply-suggestions button{flex:none;white-space:nowrap;padding:5px 10px;border:1px solid var(--line);border-radius:999px;background:var(--panel);color:var(--text);font-size:12px}
 #reply-suggestions button:hover{border-color:var(--accent)}
 .remote-delivery{font-size:11px;color:var(--muted);overflow-wrap:anywhere}.remote-delivery>summary{cursor:pointer}.remote-delivery.own>summary{text-align:right}.remote-delivery-log{display:grid;gap:2px;margin-top:4px;text-align:left}
+@media(max-width:850px){#close-rooms,#close-agents{position:absolute;top:8px;right:8px;width:40px;height:40px;min-height:40px;padding:0;border:0;background:transparent;font-size:20px;z-index:2}aside .brand,#agent-panel>h3{padding-right:44px}}
+#agent-panel.compact-view .act-meta,#agent-panel.compact-view .act-step{display:none}
 </style>
 <aside>
- <button id="close-rooms" type="button">방 목록 닫기</button>
+ <button id="close-rooms" type="button" aria-label="방 목록 닫기" title="방 목록 닫기">✕</button>
  <div class="brand"><h1>Agent Room <span class="remote-badge">원격</span></h1></div>
  <button id="install-app" type="button" hidden>앱 설치</button>
  <form id="new-room" autocomplete="off"><input name="name" placeholder="새 채팅방 이름" maxlength="70" required><button type="submit" aria-label="방 만들기">+</button></form>
  <nav id="rooms" aria-label="채팅방 목록"></nav>
  <button id="remote-notify-toggle" type="button" style="margin-top:auto;font-size:12px;color:var(--muted);background:transparent">알림: 꺼짐</button>
  <button id="remote-theme-toggle" type="button" style="font-size:12px;color:var(--muted);background:transparent">테마: 다크</button>
+ <button id="remote-device-settings-btn" type="button" aria-haspopup="dialog" aria-controls="remote-device-settings-dialog">기기 설정</button>
 </aside>
 <main>
  <header>
@@ -220,7 +226,8 @@ body:not(.agents-hidden){grid-template-columns:clamp(170px,18vw,230px) minmax(0,
   <div id="reply-suggestions" role="group" aria-label="답변 추천" hidden></div><form id="compose" autocomplete="off"><input id="remote-attach" type="file" multiple hidden><button id="remote-attach-btn" type="button" title="파일·이미지 첨부 (드래그·붙여넣기 가능)" style="flex:none;background:var(--raised);border:1px solid var(--line);color:var(--text)" aria-label="파일 첨부"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5l-8.4 8.4a5 5 0 0 1-7.1-7.1l9-9a3.5 3.5 0 0 1 5 5l-9 9a2 2 0 0 1-2.8-2.8l8.4-8.4"/></svg></button><textarea id="draft" rows="1" aria-label="메시지" placeholder="메시지 입력" title="/ 빠른 명령 · Shift+Enter 줄바꿈" maxlength="8000"></textarea><button type="submit" title="보내기" aria-label="보내기"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button></form>
   <p id="status" role="status"></p><p id="remote-update-status" role="status" hidden></p>
  </div>
- <dialog id="remote-settings-dialog"><div class="rhelp-head"><h2>방 설정</h2><button id="remote-settings-close" type="button" aria-label="닫기">✕</button></div><h3 class="rset-h">PC 설정</h3><p class="rset-note">이 방의 설정이에요. PC로 전달되며 PC가 켜져 있어야 적용됩니다.</p><div class="rset-body"><form id="remote-room-name-form"><label>방 이름<input name="name" required maxlength="70"></label><button type="submit">이름 저장</button></form><label id="mode-sel-wrap">응답 방식 (구조 모드)<select id="mode-sel" aria-label="구조 모드"><option value="broadcast">자유 · 동시 응답</option><option value="ranking">자동 · 순위 판정</option><option value="hierarchy">계층형 · 메인→하위</option></select></label><label id="main-sel-wrap" hidden>메인 에이전트<select id="main-sel" aria-label="메인 에이전트"></select></label><label id="work-wrap" hidden>작업 방식<select id="work-sel" aria-label="작업 방식"><option value="chat">대화 · 파일을 고치지 않음</option><option value="dev">개발 · 파일 수정 허용</option></select></label></div><h3 class="rset-h">이 기기 설정</h3><p class="rset-note">이 휴대폰에만 저장되고 PC로는 보내지 않아요.</p><div class="rset-body" id="device-settings"><label>테마<select id="dev-theme"><option value="dark">다크</option><option value="midnight">블랙</option><option value="light">라이트</option></select></label><label>글자 크기<select id="dev-font"><option value="small">작게</option><option value="normal">보통</option><option value="large">크게</option></select></label><label class="rset-check"><input type="checkbox" id="dev-enter"> 엔터 키로 보내기 (줄바꿈은 Shift+엔터)</label><label class="rset-check"><input type="checkbox" id="dev-vibrate"> 알림이 올 때 진동</label><button id="dev-notify" type="button">알림: 꺼짐</button><button id="dev-notify-test" type="button">시험 알림 보내기</button></div><form id="direct-form"><h3>PC 직접 연결</h3><p>같은 네트워크에서는 PC에 직접 연결하고, 외부에서는 Site를 경유합니다.</p><label for="direct-url">PC에서 발급한 LAN 링크</label><input id="direct-url" type="password" autocomplete="off" spellcheck="false" required placeholder="접속 키가 포함된 링크 붙여넣기"><div class="actions"><button type="submit">링크 저장</button><button type="button" id="direct-remove">연결 해제</button></div><p id="direct-feedback" role="status"></p></form><details id="net-log-box"><summary>연결 기록 (인터넷이 바뀔 때 · 직결 성공/실패)</summary><p class="rset-note">이 휴대폰에만 최근 100건을 저장해요. 직결이 자주 끊기면 복사해서 개발자에게 보여 주세요. 접속 키는 기록하지 않습니다.</p><pre id="net-log" style="max-height:30vh;overflow:auto;font-size:11px;white-space:pre-wrap;margin:6px 0"></pre><div class="actions"><button type="button" id="net-log-copy">복사</button><button type="button" id="net-log-clear">지우기</button></div></details></dialog>
+ <dialog id="remote-settings-dialog"><div class="rhelp-head"><h2>방 설정</h2><button id="remote-settings-close" type="button" aria-label="닫기">✕</button></div><h3 class="rset-h">PC 설정</h3><p class="rset-note">이 방의 설정이에요. PC로 전달되며 PC가 켜져 있어야 적용됩니다.</p><div class="rset-body"><form id="remote-room-name-form"><label>방 이름<input name="name" required maxlength="70"></label><button type="submit">이름 저장</button></form><label id="mode-sel-wrap">응답 방식 (구조 모드)<select id="mode-sel" aria-label="구조 모드"><option value="broadcast">자유 · 동시 응답</option><option value="ranking">자동 · 순위 판정</option><option value="hierarchy">계층형 · 메인→하위</option></select></label><label id="main-sel-wrap" hidden>메인 에이전트<select id="main-sel" aria-label="메인 에이전트"></select></label><label id="work-wrap" hidden>작업 방식<select id="work-sel" aria-label="작업 방식"><option value="chat">대화 · 파일을 고치지 않음</option><option value="dev">개발 · 파일 수정 허용</option></select></label></div></dialog>
+ <dialog id="remote-device-settings-dialog" aria-labelledby="remote-device-settings-title"><div class="rhelp-head"><h2 id="remote-device-settings-title">기기 설정</h2><button id="remote-device-settings-close" type="button" aria-label="닫기">✕</button></div><p class="rset-note">설정은 이 브라우저에만 저장돼요.</p><div class="rset-body" id="device-settings"><label>테마<select id="dev-theme"><option value="dark">다크</option><option value="midnight">블랙</option><option value="light">라이트</option></select></label><label>글자 크기<select id="dev-font"><option value="small">작게</option><option value="normal">보통</option><option value="large">크게</option></select></label><label class="rset-check"><input type="checkbox" id="dev-enter"> 엔터 키로 보내기 (줄바꿈은 Shift+엔터)</label><label class="rset-check"><input type="checkbox" id="dev-vibrate"> 알림이 올 때 진동</label><button id="dev-notify" type="button">알림: 꺼짐</button><button id="dev-notify-test" type="button">시험 알림 보내기</button></div><form id="direct-form"><h3>PC 직접 연결</h3><p>같은 네트워크에서는 PC에 직접 연결하고, 외부에서는 Site를 경유합니다.</p><label for="direct-url">PC에서 발급한 LAN 링크</label><input id="direct-url" type="password" autocomplete="off" spellcheck="false" required placeholder="접속 키가 포함된 링크 붙여넣기"><div class="actions"><button type="submit">링크 저장</button><button type="button" id="direct-remove">연결 해제</button></div><p id="direct-feedback" role="status"></p></form><details id="net-log-box"><summary>연결 기록 (인터넷이 바뀔 때 · 직결 성공/실패)</summary><p class="rset-note">이 휴대폰에만 최근 100건을 저장해요. 직결이 자주 끊기면 복사해서 개발자에게 보여 주세요. 접속 키는 기록하지 않습니다.</p><pre id="net-log" style="max-height:30vh;overflow:auto;font-size:11px;white-space:pre-wrap;margin:6px 0"></pre><div class="actions"><button type="button" id="net-log-copy">복사</button><button type="button" id="net-log-clear">지우기</button></div></details></dialog>
  <dialog id="remote-agent-dialog"><form id="remote-agent-form"><div class="rhelp-head"><h2>에이전트 설정</h2><button id="remote-agent-close" type="button" aria-label="닫기">✕</button></div><label>이름<input name="name" maxlength="120" required></label><label>모델<input name="model" maxlength="120" placeholder="비우면 제공자 기본 모델"></label><label>추론 강도<select name="effort"><option value="">기본</option><option value="low">낮음</option><option value="medium">보통</option><option value="high">높음</option><option value="xhigh">매우 높음</option><option value="max">최대</option></select></label><label>역할<input name="role" maxlength="120"></label><button type="submit">저장</button></form></dialog>
  <dialog id="remote-help-dialog"><div class="rhelp-head"><h2>원격 1분 사용법</h2><button id="remote-help-close" type="button" aria-label="닫기">✕</button></div><div class="rhelp-list"><div class="rhelp-item"><strong>1. 좌우 슬라이드 제스처</strong>채팅 화면에서 <b>오른쪽으로 밀면 방 목록</b>, <b>왼쪽으로 밀면 에이전트 패널</b>이 열립니다. 상단 <b>에이전트</b> 버튼으로도 열 수 있어요.</div><div class="rhelp-item"><strong>2. PC와 자동 동기화 · 오프라인 대기</strong>PC가 켜져 있으면 바로 전달되고, 꺼져 있어도 이전 대화는 캐시로 바로 보이며 보낸 메시지는 PC가 켜질 때 처리됩니다.</div><div class="rhelp-item"><strong>3. 빠른 명령어 (/)</strong>입력창에 <b>/방목록</b>, <b>/에이전트</b>, <b>/테마</b>, <b>/새로고침</b>, <b>/도움말</b>을 입력해 바로 실행할 수 있습니다.</div><div class="rhelp-item"><strong>4. 앱처럼 쓰기</strong>브라우저 메뉴에서 <b>홈 화면에 추가</b>를 누르면 모바일 앱처럼 전체 화면으로 쓸 수 있습니다.</div></div></dialog>
  <nav id="mobile-nav" aria-label="화면 전환">
@@ -230,8 +237,9 @@ body:not(.agents-hidden){grid-template-columns:clamp(170px,18vw,230px) minmax(0,
 </main>
 <button id="panel-scrim" type="button" aria-label="패널 닫기" hidden></button>
 <section id="agent-panel" aria-label="에이전트 패널">
- <button id="close-agents" type="button">닫기</button>
+ <button id="close-agents" type="button" aria-label="에이전트 목록 닫기" title="에이전트 목록 닫기">✕</button>
  <h3>에이전트</h3>
+ <label>보기 <select id="agent-view"><option value="normal">자세히</option><option value="compact">간결하게</option></select></label>
  <section id="desktop-status" hidden></section>
  <section id="activity" aria-label="에이전트 작업 현황"></section>
 </section>
@@ -241,6 +249,10 @@ const reloadRemote=document.createElement('button');reloadRemote.type='button';r
 reloadRemote.onclick=async()=>{reloadRemote.disabled=true;try{if('caches' in window)for(const key of await caches.keys())await caches.delete(key);if(navigator.serviceWorker)for(const registration of await navigator.serviceWorker.getRegistrations())await registration.update();}catch{}const url=new URL(location.href);url.searchParams.set('_r',String(Date.now()));location.replace(url.href);};
 document.querySelector('#device-settings').append(reloadRemote);
 const conn=document.querySelector('#conn'),roomsNav=document.querySelector('#rooms'),actBox=document.querySelector('#activity'),appBox=document.querySelector('#approvals');
+const agentView=document.querySelector('#agent-view');
+try{agentView.value=localStorage.getItem('agentRoomRemoteAgentView')||'normal';}catch{}
+function applyAgentView(){document.querySelector('#agent-panel').classList.toggle('compact-view',agentView.value==='compact');try{localStorage.setItem('agentRoomRemoteAgentView',agentView.value);}catch{}}
+agentView.onchange=applyAgentView;applyAgentView();
 const modeSel=document.querySelector('#mode-sel'),mainSel=document.querySelector('#main-sel'),toggleAct=document.querySelector('#toggle-act'),titleEl=document.querySelector('#title');
 let cursor='',pending,selected='',request=0,lastSnap=null,lastRooms=[],showAct=!matchMedia('(max-width:850px)').matches;
 const remoteDraftPrefix='agentRoomRemoteDraft:';
@@ -268,6 +280,7 @@ function selectDraftRoom(room){
 }
 let refreshInFlight=0;
 const controlRequests=new Map();
+let lastLoggedUpdatePhase='';
 const sentWatch=new Map(); // message id → {at,text} until the PC's reply event (commandId) shows up
 function el(tag,text){const e=document.createElement(tag);e.textContent=text;return e;}
 function agentCls(name,provider){
@@ -773,6 +786,8 @@ async function refresh(){
   lastRooms=rooms;lastSnap=snapshot||null;
   const updateBanner=document.querySelector('#remote-update-status');
   const updateRecent=snapshot?.updateProgress?.phase==='running'&&Number.isFinite(snapshot.syncedAt)&&Date.now()-snapshot.syncedAt<120000;
+  const updatePhase=updateRecent?'running':'';
+  if(updatePhase!==lastLoggedUpdatePhase){netLog(updatePhase?'PC 업데이트 진행 확인':'PC 업데이트 진행 표시 종료');lastLoggedUpdatePhase=updatePhase;}
   updateBanner.hidden=!updateRecent;
   updateBanner.textContent=updateRecent?'PC 업데이트 진행 중으로 마지막 확인됐어요. 연결이 잠시 끊길 수 있습니다.':'';
   // Messages stored on the Site but never picked up by the PC are surfaced instead of waiting silently.
@@ -849,7 +864,7 @@ function openMobilePane(pane,{gesture=false}={}){
  showAgentPanel(pane==='agents');
  document.querySelector('#panel-scrim').hidden=pane==='chat';
  for(const name of ['rooms','chat','agents'])document.querySelector('#mobile-'+name).setAttribute('aria-pressed',String(name===pane));
- if(pane!=='chat')document.querySelector('#close-'+pane).focus();
+ if(pane!=='chat')document.querySelector('#close-'+pane).focus({preventScroll:true});
 }
 for(const pane of ['rooms','chat','agents'])document.querySelector('#mobile-'+pane).onclick=()=>openMobilePane(document.querySelector('#mobile-'+pane).getAttribute('aria-pressed')==='true'?'chat':pane);
 document.querySelector('#close-rooms').onclick=()=>{openMobilePane('chat');document.querySelector('#mobile-rooms').focus();};
@@ -1018,7 +1033,10 @@ async function tryDirectLink(link,qs,options,signal){
  try{
   const response=await fetch(directUrl,{
    ...options,headers:{...options.headers,Authorization:'Bearer '+link.searchParams.get('key')},
-   credentials:'omit',redirect:'error',targetAddressSpace:'local',signal:AbortSignal.any([signal,probe])
+   credentials:'omit',redirect:'error',
+   // targetAddressSpace:'local' tells Chrome the target is a private address; for the public HTTPS tunnel
+   // that mismatch makes fetch fail instantly (logged as 'PC 직결에 닿지 않음'), so only LAN links set it.
+   ...(link.protocol==='http:'?{targetAddressSpace:'local'}:{}),signal:AbortSignal.any([signal,probe])
   });
   if(response.ok){
    resetDirectRetry();
@@ -1164,10 +1182,16 @@ document.querySelector('#remote-settings-btn').onclick=()=>{
  roomNameForm.hidden=!room;
  roomNameForm.elements.name.value=room?.name||'';
  {const wm=lastSnap?.workModes?.find(item=>item.room===selected);const wrap=document.querySelector('#work-wrap');wrap.hidden=!room||!wm;if(wm)document.querySelector('#work-sel').value=wm.workMode;}
- window.syncDeviceSettings?.();
- showDirectSettings();remoteSettingsDialog.showModal();
+ remoteSettingsDialog.showModal();
 };
-remoteSettingsDialog.addEventListener('close',()=>{directInput.value='';});
+const remoteDeviceSettingsDialog=document.querySelector('#remote-device-settings-dialog');
+document.querySelector('#remote-device-settings-btn').onclick=()=>{
+ window.syncDeviceSettings?.();
+ showDirectSettings();
+ remoteDeviceSettingsDialog.showModal();
+};
+document.querySelector('#remote-device-settings-close').onclick=()=>remoteDeviceSettingsDialog.close();
+remoteDeviceSettingsDialog.addEventListener('close',()=>{directInput.value='';});
 document.querySelector('#remote-settings-close')?.addEventListener('click',()=>remoteSettingsDialog?.close());
 document.querySelector('#fab-agents')?.addEventListener('click',()=>openMobilePane('agents'));
 // 1:1 interactive finger-tracking swipe with strict direction lock
@@ -1175,8 +1199,9 @@ document.querySelector('#fab-agents')?.addEventListener('click',()=>openMobilePa
  let sx=0,sy=0,st=0,lock=null,drag=null,panel=null,w=280,lastDx=0,tracking=false,settling=false;
  const scrim=document.querySelector('#panel-scrim');
  const clearDrag=()=>{
-  if(panel){panel.style.transition='';panel.style.transform='';panel.style.animation='';}
+  if(panel){panel.style.transition='';panel.style.transform='';panel.style.animation='';panel.inert=false;}
   if(scrim){scrim.style.transition='';scrim.style.opacity='';scrim.style.animation='';}
+  document.body.classList.remove('drawer-preview','drawer-gesture');
   lock=null;drag=null;panel=null;lastDx=0;
  };
  document.addEventListener('touchstart',e=>{
@@ -1199,13 +1224,18 @@ document.querySelector('#fab-agents')?.addEventListener('click',()=>openMobilePa
    const agentsOpen=!document.body.classList.contains('agents-hidden');
    if(dx>0){
     if(agentsOpen){drag='close-agents';panel=document.querySelector('#agent-panel');}
-    else if(!roomsOpen){drag='open-rooms';openMobilePane('rooms',{gesture:true});panel=document.querySelector('body>aside');}
+    else if(!roomsOpen){drag='open-rooms';panel=document.querySelector('body>aside');}
    }else{
     if(roomsOpen){drag='close-rooms';panel=document.querySelector('body>aside');}
-    else if(!agentsOpen){drag='open-agents';openMobilePane('agents',{gesture:true});panel=document.querySelector('#agent-panel');}
+    else if(!agentsOpen){drag='open-agents';panel=document.querySelector('#agent-panel');}
    }
    if(!drag||!panel){lock='v';return;}
    document.body.classList.add('drawer-gesture');
+   if(drag.startsWith('open-')){
+    panel.inert=true;
+    panel.classList.add('drawer-preview-panel');
+    document.body.classList.add('drawer-preview');
+   }
    w=Math.max(200,panel.getBoundingClientRect().width||280);
    panel.style.transition='none';panel.style.animation='none';
    if(scrim){scrim.style.transition='none';scrim.style.animation='none';}
@@ -1239,7 +1269,9 @@ document.querySelector('#fab-agents')?.addEventListener('click',()=>openMobilePa
   const commit=!cancelled&&(distance/w>0.28||distance/Math.max(1,Date.now()-st)>0.45);
   const keepOpen=opening?commit:!commit;
   const finish=()=>{
-   if(!keepOpen)openMobilePane('chat',{gesture:true});
+   panel.inert=false;
+   panel.classList.remove('drawer-preview-panel');
+   if(commit&&mobileView())openMobilePane(opening?(rooms?'rooms':'agents'):'chat',{gesture:true});
    clearDrag();settling=false;
   };
   if(matchMedia('(prefers-reduced-motion: reduce)').matches){finish();return;}
