@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.0.57
+- 원격 질문 카드: 보기를 누르면 먼저 선택만 되고, 보내기나 같은 보기 다시 누르기로 전송(실수로 바로 보내지는 문제 방지)
+
 ## v1.0.56
 - Continue room agent setup when local/cli.json is unreadable. Read and write CLI paths as UTF-8 JSON and back up existing settings before replacing them.
 

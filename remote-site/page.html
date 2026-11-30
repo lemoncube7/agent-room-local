@@ -88,6 +88,7 @@ article.typing small{display:block;margin-top:4px;color:#ffcf90;font-size:11px}
 .remote-question strong,.remote-question p{overflow-wrap:anywhere}
 .remote-question p{margin:0;white-space:pre-wrap}
 .remote-question-options{display:flex;flex-wrap:wrap;gap:6px}
+.remote-question-options button[aria-pressed="true"]{border-color:var(--accent);color:var(--accent);background:var(--hover)}
 .remote-question button{max-width:100%;overflow-wrap:anywhere}
 .remote-question>.remote-question-write{justify-self:start}
 @media(max-width:720px){.remote-question button{min-height:42px}}
@@ -335,8 +336,10 @@ function syncQuestionControls(){
  for(const form of questionList.children){
   const disabled=isWaiting(form.dataset.questionId);
   for(const button of form.querySelectorAll('button'))button.disabled=disabled;
+  for(const button of form.querySelectorAll('.remote-question-options button'))button.setAttribute('aria-pressed',String(activeQuestion?.id===form.dataset.questionId&&draft.value===button.dataset.answer));
  }
 }
+draft.addEventListener('input',syncQuestionControls);
 async function decideRemoteQuestion(item,control,text){
  if(questionSending.has(item.id)||[...controlRequests.values()].some(request=>request.target===item.id))return;
  questionSending.add(item.id);syncQuestionControls();
@@ -375,7 +378,12 @@ function renderRemoteQuestions(){
    if(typeof options==='string')try{options=JSON.parse(options);}catch{options=[];}
    if(Array.isArray(options))for(const value of options){
     if(typeof value!=='string'||!value.trim())continue;
-    const choice=el('button',value);choice.type='button';choice.onclick=()=>void decideRemoteQuestion(target,'answer_question',value.trim());
+    const answer=value.trim(),choice=el('button',value);choice.type='button';choice.dataset.answer=answer;choice.setAttribute('aria-pressed','false');
+    choice.onclick=()=>{
+     if(activeQuestion?.id===target.id&&draft.value===answer){void decideRemoteQuestion(target,'answer_question',answer);return;}
+     if(activeQuestion?.id!==target.id)setRemoteQuestion(target);
+     setRemoteDraft(answer);questionDrafts.set(target.id,answer);syncQuestionControls();
+    };
     choices.append(choice);
    }
    const write=el('button','입력창에서 답변');write.type='button';write.className='remote-question-write';
