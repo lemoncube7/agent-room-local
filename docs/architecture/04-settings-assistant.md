@@ -1,7 +1,8 @@
 # 사용 길잡이 방 (`index.html`, `hub.cjs`)
 
 - 도움말(`?`)의 **사용 길잡이 열기**, 우측 하단 `💬`, `Alt+클릭`(터치 길게 누르기)은 `assistant_room` 액션으로 같은 대화 모드 방을 엽니다. 기존 기본 이름은 처음 다시 열 때 **사용 길잡이**로 바꾸고, 사용자가 정한 이름은 유지합니다.
-- 방 공통 지침(`memo`)은 💬를 누를 때마다 `ensureAssistantRoom()`이 새로 만든다(앱 사용법 + 허용 동작 목록 + 상태 요약 1300자, 전체 3990자 이내). 방 설정 창에서 지침을 저장하면 맨 앞 표시가 지워져 카드가 안 뜰 수 있으니, 그땐 💬를 다시 누르면 복구된다. 상태 요약은 방을 열 때 찍은 것이라 오래 대화했다면 💬로 갱신한다.
+- 방 공통 지침(`memo`)은 💬를 누를 때마다 `ensureAssistantRoom()`이 새로 만든다(앱 사용법 + 허용 동작 목록 + 상태 요약 1300자, 전체 3990자 이내). 방 설정 창에서 지침을 저장하면 맨 앞 표시가 지워져 카드가 안 뜰 수 있으니, 그땐 길잡이를 다시 열면 복구된다. **상태 요약은 매 턴 새로 찍는다:** `cliTurn`이 방 지침이 `ASSISTANT_ROOM_MARK`로 시작하면 `assistantRoomMemo()`로 지침을 다시 만들어 저장하고 그것을 프롬프트에 넣는다.
+- **매 턴 갱신하는 이유 (오퍼스, 사용자 지적):** 예전에는 방을 열 때 한 번만 찍어서, Cloudflare 설정 [실행] 직후 "확인해줘"라고 하면 길잡이가 "아직 확인할 수 없어요, 💬로 방을 다시 열어 주세요"라고 답했다. 💬 버튼은 이미 없앤 뒤라 따라 할 수도 없었다. 지금은 지침에 "다시 열라고 하지 말 것, 진행 중이면 잠시 뒤 다시 물어보라고 할 것"을 넣었다. 대가로 길잡이 방의 지침 블록은 턴마다 바뀌어 프롬프트 캐시를 덜 탄다. 길잡이 방은 대화가 짧아 감수한다.
 - 방 공통 지침(`memo`) 맨 앞의 `ASSISTANT_ROOM_MARK` (`'[설정 도우미 방]'`)로 식별합니다. (`index.html`에서 `ASSISTANT_ROOM_MARK`와 `isAssistantRoom`은 초기화 순서 오류(TDZ) 방지를 위해 `<script>` 상단에 선언합니다.)
 - 도우미 에이전트 응답의 ```` ```agent-room-action {...}``` ```` 블록은 `splitAssistantActions()`가 허용 목록(`create`, `rename_room`, `set_work_mode`, `new_agent`, `apply_update`, `cloudflare_setup_start`, `report_issue` 등)만 파싱해 `[실행]`/`[취소]` 카드로 렌더링합니다.
 - **허용 목록은 두 곳에 있다:** `hub.cjs`의 `ASSISTANT_ACTIONS`(+`report_issue`)와 `index.html`의 `splitAssistantActions`. 동작을 추가할 때 둘을 함께 고쳐야 한다. 전체: `create`, `rename_room`, `set_work_mode`, `room_memo`, `room_ranking`, `new_agent`, `edit_agent`, `pause_agent`, `disconnect`, `login_cli`, `retry_agent`, `refresh_limits`, `remote_share`, `check_update`, `apply_update`, `cloudflare_setup_start`, `report_issue`.
@@ -20,6 +21,7 @@
 - **카드 실행 결과를 `localStorage`에 저장하는 이유:** 메시지는 바뀌지 않고 화면은 자주 다시 그려진다. 저장하지 않으면 새로고침 때 이미 실행한 카드의 버튼이 되살아나 같은 동작을 두 번 실행할 수 있다.
 - **Alt+클릭은 질문을 입력창에 채우기만 하는 이유:** 화면의 요소 이름이 개인 정보를 담을 수 있어서, 전송은 사용자가 내용을 확인하고 직접 누르게 했다.
 - **이슈 주소를 허브가 만드는 이유:** 이메일, 사용자 폴더 경로, 긴 토큰 모양 문자열을 가리는 처리를 서버 한 곳(`issueUrl`)에 모아서, 에이전트가 쓴 본문이 그대로 GitHub에 올라가는 일을 막는다.
+- **빈 길잡이 방에 일반 시작 안내를 띄우지 않는 이유 (오퍼스):** 대화가 없는 방에 뜨는 카드(환경 점검, 일반 예시, 방 종류 버튼, 작업 폴더)는 처음 쓰는 사람을 위한 것이다. 길잡이 방은 그 자체가 안내라서 같은 카드가 뜨면 중복이고, 방 종류 버튼은 엉뚱한 방을 만들게 한다(사용자 지적). 그래서 `isAssistantRoom(selected)`이면 사용법 질문 예시 3개만 있는 짧은 카드를 대신 보여 준다. 예시는 일반 방 예시와 똑같이 누르면 바로 보낸다.
 - **CLI 버전은 기록만 하는 이유 (`cli-versions.cjs`):** `readVersions(cli.json)`이 각 CLI의 `--version`을 10분 캐시로 읽어 자가 진단과 이슈 제보에 남긴다. CLI는 자동 업데이트가 잦아서 "검증한 범위 밖" 경고를 띄우면 문제가 없을 때도 비개발자를 불안하게 만든다. 그래서 경고는 CLI가 인자를 거부하는 것 같은 알려진 불일치 증상(`looksLikeVersionMismatch`)이 나올 때만 띄운다. v1.0.38의 `--sandbox` 거부와 읽기 전용 문제가 계기다.
 
 > 상위 목차: [ARCHITECTURE.md](../../ARCHITECTURE.md)

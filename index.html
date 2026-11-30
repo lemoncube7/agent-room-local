@@ -2103,6 +2103,19 @@ function renderHistory(view,messages,roomChanged){
    nodes.push(b);
   }
  }
+ if(!nodes.length&&isAssistantRoom(selected)){
+  // 사용 길잡이 방은 그 자체가 안내라서, 일반 방의 시작 안내(환경 점검·예시·방 종류 버튼·작업 폴더)를 띄우지 않는다.
+  const card=document.createElement('div');card.className='onboard-card';
+  card.append(el('h3','Agent Room 사용법을 물어보세요'),el('p','설정, 원격 연결, 에이전트 추가처럼 궁금한 걸 그냥 적으면 길잡이가 안내해요.'));
+  const steps=document.createElement('div');steps.className='onboard-steps';
+  for(const q of ['에이전트는 어떻게 추가해?','휴대폰에서 원격으로 쓰려면?','자동 순위가 뭐야?']){
+   const b=el('button',q);b.type='button';b.className='onboard-step';b.style.cursor='pointer';b.style.textAlign='left';
+   b.onclick=()=>{const d=byId('draft');d.value=q;fitDraft();byId('compose').requestSubmit();};
+   steps.append(b);
+  }
+  card.append(steps);
+  nodes.push(card);
+ }
  if(!nodes.length){
   const roomObj=snapshot.rooms.find(r=>r.id===selected);
   const activeMembers=snapshot.members.filter(m=>m.room===selected&&m.state!=='disconnected');
