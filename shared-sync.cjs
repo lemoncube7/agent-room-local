@@ -47,7 +47,12 @@ function createClient(origin, fetchImpl=fetch) {
   async function request(route, {method='GET',key,body}={}) {
     const response=await fetchImpl(base+route,{method,redirect:'error',signal:AbortSignal.timeout(10000),headers:{...(key?{Authorization:'Bearer '+key}:{}),...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});
     const data=await response.json();
-    if(!response.ok) { const error=Error(data?.error?.message || 'Shared room request failed'); error.status=response.status; throw error; }
+    if(!response.ok) {
+      const error=Error(data?.error?.message || 'Shared room request failed');
+      error.status=response.status;
+      error.code=data?.error?.code;
+      throw error;
+    }
     return data;
   }
   return {
@@ -56,6 +61,12 @@ function createClient(origin, fetchImpl=fetch) {
     join:(room,info)=>request(path(room)+'/join',{method:'POST',body:info}),
     events:(room,key,after)=>request(path(room)+'/events?after='+encodeURIComponent(after)+'&limit=100',{key}),
     send:(room,key,message)=>request(path(room)+'/events',{method:'POST',key,body:message}),
+    host:(room,key)=>request(path(room)+'/host',{key}),
+    publishHost:(room,key,host)=>request(path(room)+'/host',{method:'PUT',key,body:host}),
+    roster:(room,key)=>request(path(room)+'/roster',{key}),
+    pending:(room,key)=>request(path(room)+'/queue',{key}),
+    queue:(room,key,message)=>request(path(room)+'/queue',{method:'POST',key,body:message}),
+    acknowledge:(room,key,queueId)=>request(path(room)+'/queue/'+encodeURIComponent(queueId),{method:'DELETE',key}),
     revoke:(room,key,participant)=>request(path(room)+'/participants/'+encodeURIComponent(participant),{method:'DELETE',key}),
     leave:(room,key,device)=>request(path(room)+'/devices/'+encodeURIComponent(device),{method:'DELETE',key})
   };

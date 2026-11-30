@@ -61,6 +61,51 @@ assert.equal((await shared(sharedPath+'/participants/'+joined.participantId,{met
 assert.equal((await shared(sharedPath+'/events',{key:joined.deviceKey})).status,403);
 assert.equal((await shared(sharedPath+'/events',message)).status,403);
 console.log('Passed: shared room invite race, authenticated authorship, idempotent writes, cursor and revocation.');
+// Host-mode transition races Site appends; exactly one side may win, and a
+// losing transition must import the newly committed legacy cursor and retry.
+{
+ const hostOwner=await (await shared('',{method:'POST',owner:true,body:{name:'Host race',displayName:'Owner',deviceName:'Owner PC'}})).json();
+ const hostPath='/'+hostOwner.roomId;
+ const hostInvite=await (await shared(hostPath+'/invites',{method:'POST',key:hostOwner.deviceKey,body:{expiresInSeconds:60}})).json();
+ const hostGuest=await (await shared(hostPath+'/join',{method:'POST',body:{inviteToken:hostInvite.inviteToken,displayName:'Guest',deviceName:'Guest PC'}})).json();
+ const legacyMessage={method:'POST',key:hostGuest.deviceKey,body:{kind:'message',requestId:'before-host',text:'Legacy history'}};
+ assert.equal((await shared(hostPath+'/events',legacyMessage)).status,201);
+ const concurrent=await Promise.all(Array.from({length:12},(_,index)=>shared(hostPath+'/events',{
+   method:'POST',key:hostGuest.deviceKey,body:{kind:'message',requestId:'parallel-'+index,text:'Parallel '+index}
+ })));
+ assert.ok(concurrent.every(response=>response.status===201),'concurrent Site appends all receive a sequence');
+ const beforeTransition=await (await shared(hostPath+'/events?after=0',{key:hostOwner.deviceKey})).json();
+ assert.deepEqual(beforeTransition.events.map(event=>event.seq),Array.from({length:13},(_,index)=>index+1));
+ const publish={method:'PUT',key:hostOwner.deviceKey,body:{fingerprint:'a'.repeat(64),candidates:[{kind:'lan',origin:'https://192.168.1.2'}],legacyEnd:13}};
+ const racingMessage={method:'POST',key:hostGuest.deviceKey,body:{kind:'message',requestId:'transition-race',text:'Race message'}};
+ const [published,raced]=await Promise.all([shared(hostPath+'/host',publish),shared(hostPath+'/events',racingMessage)]);
+ assert.ok([200,409].includes(published.status));
+ assert.ok([201,409].includes(raced.status));
+ if(published.status===409){
+   assert.equal(raced.status,201,'Site append wins before the transition barrier');
+   publish.body.legacyEnd=14;
+   assert.equal((await shared(hostPath+'/host',publish)).status,200,'host can activate at the imported latest cursor');
+ }else{
+   assert.equal(raced.status,409,'legacy appends are rejected after host mode activates');
+   assert.equal((await raced.json()).error.code,'host_mode_required');
+ }
+ const active=(await (await shared(hostPath+'/host',{key:hostGuest.deviceKey})).json()).host;
+ assert.equal(active.legacyEnd,published.status===200?13:14);
+ const accepted=await shared(hostPath+'/queue',{method:'POST',key:hostGuest.deviceKey,body:{kind:'message',requestId:'retry-me',text:'Temporary receipt'}});
+ assert.equal(accepted.status,202);
+ const firstQueue=await accepted.json();
+ const retried=await (await shared(hostPath+'/queue',{method:'POST',key:hostGuest.deviceKey,body:{kind:'message',requestId:'retry-me',text:'Temporary receipt'}})).json();
+ assert.equal(retried.queueId,firstQueue.queueId,'retry preserves the durable receipt ID');
+ assert.equal((await shared(hostPath+'/queue',{method:'POST',key:hostGuest.deviceKey,body:{kind:'message',requestId:'retry-me',text:'Changed payload'}})).status,409);
+ assert.equal((await shared(hostPath+'/queue',{key:hostGuest.deviceKey})).status,403,'participants cannot drain the temporary queue');
+ assert.equal((await shared(hostPath+'/host',{method:'PUT',key:hostGuest.deviceKey,body:publish.body})).status,403,'participants cannot become the room host');
+ const pending=await (await shared(hostPath+'/queue',{key:hostOwner.deviceKey})).json();
+ assert.deepEqual(pending.items.map(item=>item.requestId),['retry-me']);
+ assert.equal((await shared('/different-room/queue',{key:hostOwner.deviceKey})).status,403,'queue credentials are isolated by room');
+ const history=await (await shared(hostPath+'/events?after=0',{key:hostOwner.deviceKey})).json();
+ assert.deepEqual(history.events.map(event=>event.seq),Array.from({length:published.status===200?13:14},(_,index)=>index+1));
+ console.log('Passed: concurrent sequence assignment, host transition barrier, cursor retry, room-scoped permissions, and durable idempotent temporary receipts.');
+}
 }
 const browser={'oai-authenticated-user-id':'owner',origin};
 const device={'x-agent-room-key':key};

@@ -50,6 +50,11 @@ const sharedJobs=new Map();
 const sharedHealth=new Map();
 const sharedCreating=new Set();
 const sharedAccessDenied=new Set();
+const {createRoutes:createSharedRoutes,packFiles:packSharedFiles}=require('./shared-route.cjs');
+const sharedRoutes=createSharedRoutes({db,local,uploads,tunnelExecutable:()=>noBackgroundWork?null:findCloudflaredExe(),notify(room){
+  setImmediate(()=>{if(!draining)void syncSharedRoom(room);});
+}});
+process.once('exit',()=>{void sharedRoutes.close().catch(()=>{});});
 
 function installSharedLink(room,origin,credential,displayName,role,name){
   if(!credential||![credential.roomId,credential.participantId,credential.deviceId,credential.deviceKey].every(value=>typeof value==='string'&&/^[\w-]{1,120}$/.test(value)))
@@ -90,7 +95,7 @@ function projectSharedEvents(link){
       run("INSERT INTO members(id,room,name,state) VALUES(?,?,?,'human') ON CONFLICT(id) DO UPDATE SET name=excluded.name",
         author,link.room,event.displayName);
       const seq=Number(run('INSERT INTO messages(room,author,request,body,created) VALUES(?,?,?,?,?)',
-        link.room,author,'shared-event:'+event.eventId,event.text,event.createdAt).lastInsertRowid);
+        link.room,author,'shared-event:'+event.eventId,sharedRoutes.attachmentText(link,event),event.createdAt).lastInsertRowid);
       for(const agent of all("SELECT m.id,m.paused FROM members m JOIN cli_sessions c ON c.member=m.id WHERE m.room=? AND m.state='approved'",link.room)){
         const wake=link.hydrated&&!agent.paused&&sharedPermissions.gate(db,{room:link.room,member:agent.id,selfId:link.participant,event}).run;
         run('INSERT INTO deliveries(seq,member,state,priority) VALUES(?,?,?,?)',seq,agent.id,wake?'queued':'context_only',wake?1:0);
@@ -110,26 +115,32 @@ function syncSharedRoom(room){
   const job=(async()=>{
     const client=sharedSync.createClient(link.origin);
     try{
-      if(link.hydrated)changed=Boolean(await sharedSync.flushOutbox(db,link.server_room,link.device_key,client));
-      let page;
-      do{
-        await sharedSync.syncOnce(db,link.server_room,async(id,after)=>{
-          page=await client.events(id,link.device_key,after);
-          return page;
-        });
-      }while(page.hasMore);
+      const direct=await sharedRoutes.run(link,client);
+      if(direct)changed=Boolean(direct.sent);
+      else{
+        if(link.hydrated)changed=Boolean(await sharedSync.flushOutbox(db,link.server_room,link.device_key,client));
+        let page;
+        do{
+          await sharedSync.syncOnce(db,link.server_room,async(id,after)=>{
+            page=await client.events(id,link.device_key,after);
+            return page;
+          });
+        }while(page.hasMore);
+      }
       const current=one('SELECT * FROM shared_room_links WHERE room=?',room);
       if(current?.device_key!==link.device_key)return;
       if(!current.hydrated||current.applied<sharedSync.cursor(db,link.server_room)){
         projectSharedEvents(current);
         changed=true;
       }
-      changed ||= sharedHealth.get(room)?.status!=='ok';
+      const connection=direct?.path||'site';
+      changed ||= sharedHealth.get(room)?.status!=='ok'||sharedHealth.get(room)?.connection!==connection;
       sharedAccessDenied.delete(room);
-      sharedHealth.set(room,{status:'ok',lastSync:new Date().toISOString()});
+      sharedHealth.set(room,{status:'ok',connection,lastSync:new Date().toISOString()});
     }catch(error){
       if(error.status===401||error.status===403)sharedAccessDenied.add(room);
-      const detail=error.status?'공유 서버 요청 실패 (HTTP '+error.status+')':'공유 방을 동기화하지 못했어요.';
+      const detail=error.code==='host_mode_required'?'방장 PC의 직접 연결을 사용하려면 앱을 업데이트해 주세요.':
+        error.status?'공유 서버 요청 실패 (HTTP '+error.status+')':'공유 방을 동기화하지 못했어요.';
       changed ||= sharedHealth.get(room)?.error!==detail;
       sharedHealth.set(room,{status:'error',error:detail});
     }
@@ -198,13 +209,13 @@ async function controlSharedRoom(args){
     if(action==='shared_allow')sharedPermissions.setAllowed(db,room,memberId,args.participant,args.allowed===true);
     if(action==='shared_call_policy')sharedPermissions.setCallPolicy(db,room,memberId,args.participant,args.policy);
     if(action==='shared_revoke'){
-      await client.revoke(link.server_room,link.device_key,args.participant);
+      await sharedRoutes.revoke(link,client,args.participant);
       run('DELETE FROM shared_allow WHERE room=? AND participant=?',room,args.participant);
     }
   }else if(action==='shared_leave'){
     if(link.role==='owner')throw Error('방 소유자는 이 동작으로 나갈 수 없어요.');
     await sharedJobs.get(room);
-    await client.leave(link.server_room,link.device_key,link.device);
+    await sharedRoutes.leave(link,client);
     run("UPDATE shared_room_links SET device_key='' WHERE room=?",room);
     sharedAccessDenied.delete(room);
     sharedHealth.delete(room);
@@ -220,13 +231,14 @@ async function controlSharedRoom(args){
 async function sendSharedMessage(room,args){
   await sharedJobs.get(room);
   if(!one("SELECT 1 FROM shared_room_links WHERE room=? AND device_key<>''",room))throw Error('이 공유 방에는 더 이상 글을 보낼 수 없어요.');
-  if(args.attachments?.length)throw Error('공유 방에서는 아직 텍스트만 보낼 수 있어요.');
   const {server_room:serverRoom}=one('SELECT server_room FROM shared_room_links WHERE room=?',room);
+  const files=args.attachments?.length?packSharedFiles(args.attachments):[];
+  if(files.length&&!sharedRoutes.active(serverRoom))throw Error('공유 방에서 파일을 보내려면 방장 PC의 직접 연결이 활성화돼야 해요.');
   const text=typeof args.text==='string'?args.text.trim():'';
-  if(!text||text.length>8000)throw Error('메시지를 1~8000자로 입력해 주세요.');
+  if((!text&&!files.length)||text.length>8000)throw Error('메시지를 1~8000자로 입력하거나 파일을 첨부해 주세요.');
   const requestId=args.request??randomUUID();
   if(typeof requestId!=='string'||!/^[\w-]{1,80}$/.test(requestId))throw Error('올바르지 않은 전송 ID예요.');
-  sharedSync.enqueue(db,serverRoom,{kind:'message',requestId,text});
+  sharedSync.enqueue(db,serverRoom,{kind:'message',requestId,text,...(files.length?{files}:{})});
   await syncSharedRoom(room);
 }
 let directDiagnosticAt=0;
@@ -2313,7 +2325,10 @@ async function cliTurn(participant, prompt, inputSeq){
     const turnPriority=inputSeq?one('SELECT priority FROM deliveries WHERE seq=? AND member=?',inputSeq,participant)?.priority:null;
     const hasLaterPeer=turnPriority>=1&&peerDeliveries.some(p=>p.priority>turnPriority&&p.state==='queued');
     const discussPolicy=turnPriority>=2&&!alert?(' You are responding sequentially (priority '+turnPriority+') after earlier peers. Build on, contrast with, or refine their points—do not repeat what was already said.'+(hasLaterPeer?'':' You are the final speaker in this sequence; briefly synthesize the consensus and any open disagreements if helpful.')):'';
-    const tasksBlock=activeTasks.length?'\nActive room tasks: '+JSON.stringify(activeTasks.map(t=>({id:t.id,title:t.title,status:t.status,owner:t.owner_name||'unassigned',revision:t.revision,...(t.owner_node?{ownerPC:getMeshStatus().nodes.find(n=>n.node_id===t.owner_node)?.label||t.owner_node}:{}),...(t.verifier_name?{verifier:t.verifier_name}:{}),...(t.offered_name?{offeredTo:t.offered_name}:{}),...(t.done_when?{doneWhen:t.done_when}:{}),...(t.files?{files:t.files}:{}),next:t.next}))):'';
+    // 에이전트가 스스로 만든 작업 카드는 이후 턴에서 아무도 상기시켜 주지 않아 열린 채 남았다. 내가 맡은 열린 작업이 있으면 매 턴 닫는 방법을 알려 준다.
+    const ownOpenTasks=activeTasks.filter(t=>t.owner===participant&&t.status==='open');
+    const closeTasksHint=ownOpenTasks.length?'\nYou own open task'+(ownOpenTasks.length>1?'s':'')+' '+ownOpenTasks.map(t=>'#'+t.id).join(', ')+'. If this reply finishes a task or it is no longer needed, write [[HANDOFF_COMPLETE:<id>]] on its own line in the same reply (a verifier, if set, is asked automatically). Do not leave a task open that you will not finish.':'';
+    const tasksBlock=activeTasks.length?'\nActive room tasks: '+JSON.stringify(activeTasks.map(t=>({id:t.id,title:t.title,status:t.status,owner:t.owner_name||'unassigned',revision:t.revision,...(t.owner_node?{ownerPC:getMeshStatus().nodes.find(n=>n.node_id===t.owner_node)?.label||t.owner_node}:{}),...(t.verifier_name?{verifier:t.verifier_name}:{}),...(t.offered_name?{offeredTo:t.offered_name}:{}),...(t.done_when?{doneWhen:t.done_when}:{}),...(t.files?{files:t.files}:{}),next:t.next})))+closeTasksHint:'';
     const policyHash=[...replyPolicy].reduce((h,ch)=>(Math.imul(h,31)+ch.charCodeAt(0))|0,7)>>>0;
     const compact=Boolean(session.thread);
     const policyOutdated=compact&&Number(session.policy_version||0)!==policyHash;
@@ -2413,7 +2428,7 @@ async function cliTurn(participant, prompt, inputSeq){
     {const stripped=stripParentTags(replyText);replyText=stripped.text;notCallParent=stripped.notCall&&Boolean(row.parent);}
     const initialEndTag=replyText.match(leadingEndTag);
     if(initialEndTag)replyText=replyText.slice(initialEndTag[0].length).trimStart();
-    const called=new Set(), forwarded=new Set(), afterTargets=[];
+    const called=new Set(), forwarded=new Set(), afterTargets=[], completedTaskIds=new Set();
     for(let ctrl=replyText.match(/^\[\[(CALL|FORWARD|NEXT|AFTER|HANDOFF_OFFER|HANDOFF_COMPLETE|SPAWN):([^\]\r\n]+)\]\]\s*/);ctrl;ctrl=replyText.match(/^\[\[(CALL|FORWARD|NEXT|AFTER|HANDOFF_OFFER|HANDOFF_COMPLETE|SPAWN):([^\]\r\n]+)\]\]\s*/)){
       const tag=ctrl[1], arg=ctrl[2].trim();
       if(tag==='SPAWN'){
@@ -2429,6 +2444,9 @@ async function cliTurn(participant, prompt, inputSeq){
         }
       }else if(tag==='HANDOFF_COMPLETE'){
         const taskId=Number(arg);
+        // 같은 답에 같은 작업의 완료 태그가 여러 번 있어도 한 번만 처리한다(두 번째는 이미 끝난 작업이라 실패 메시지만 남는다).
+        if(completedTaskIds.has(taskId)){replyText=replyText.slice(ctrl[0].length);continue;}
+        completedTaskIds.add(taskId);
         const curTask=Number.isInteger(taskId)?one('SELECT revision FROM handoff_tasks WHERE id=? AND room=?',taskId,row.room):null;
         if(!curTask)storeMessage(row.room,participant,'작업 제어 태그 HANDOFF_COMPLETE를 처리하지 못했어요: 이 방에 없는 작업이에요.');
         else{
@@ -4458,9 +4476,13 @@ function onHubListening(){
     if(proj)prewarmJudge(r.room,proj,r.judge_provider||'codex',r.judge_model||null,r.judge_effort||'low');
   }
   setInterval(()=>{if(!draining){drainOutbox();dispatchRankings();dispatchEventWaits();dispatchQueuedTurns();dispatchDesktop();mirrorSessionReplies();}},1000).unref();
+  let sharedTicks=0;
   setInterval(()=>{
-    if(!draining)for(const {room} of all("SELECT room FROM shared_room_links WHERE device_key<>''"))void syncSharedRoom(room);
-  },5000).unref();
+    const pollLegacy=++sharedTicks%5===0;
+    if(!draining)for(const {room} of all("SELECT room FROM shared_room_links WHERE device_key<>''")){
+      if(pollLegacy||['lan','tailscale','tunnel'].includes(sharedHealth.get(room)?.connection))void syncSharedRoom(room);
+    }
+  },1000).unref();
   const refreshAllLimits=()=>{if(!draining){void refreshCodexLimits();void refreshAgyLimits(true);}};
   setTimeout(refreshAllLimits,2000).unref();
   setInterval(refreshAllLimits,20*60*1000).unref();

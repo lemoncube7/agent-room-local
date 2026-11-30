@@ -1028,6 +1028,7 @@ const collabNameKey='agentRoomCollabName';
 const collabName=()=>{try{return localStorage.getItem(collabNameKey)||'';}catch{return '';}};
 const collabPolicyLabels={allow:'호출 허용',deny:'호출 거부',ask:'매번 확인'};
 const collabStatusLabels={ok:'동기화 정상',offline:'오프라인 · 연결되면 자동으로 이어받아요',error:'오류'};
+const collabRouteLabels={host:'이 PC가 방장',lan:'직접 LAN',tailscale:'Tailscale',tunnel:'터널',site:'Site 경유',queued:'방장 PC에 연결할 수 없음 · Site 대기'};
 function collabFriendlyError(error){
  const text=String(error?.message||error||'');
  if(/Unsupported|unknown action|지원하지|알 수 없는 동작|Unsupported action/i.test(text))return '이 앱 버전에는 함께 쓰는 방 기능이 아직 연결되지 않았어요(개발 중).';
@@ -1066,7 +1067,8 @@ function renderCollab(){
   row.append(name,go);currentCard.append(row,pw,collabNode('small','처음 함께 쓰는 방을 만들 때 원격 Site에 방을 등록하려고 한 번만 보냅니다. 이 앱은 비밀번호를 저장하지 않고, 이후 초대는 방 전용 기기 키로 처리합니다.'));
  }else{
   const isOwner=info.role==='owner';
-  currentCard.append(collabNode('p',(isOwner?'내가 방장이에요. ':'참여 중이에요. ')+'내 이름: '+(info.self?.displayName||'나')+' · '+(collabStatusLabels[info.status]||info.status||'')+(info.pending?' · 전송 대기 '+info.pending+'건':'')));
+  const route=collabRouteLabels[info.connection]||collabStatusLabels[info.status]||info.status||'';
+  currentCard.append(collabNode('p',(isOwner?'내가 방장이에요. ':'참여 중이에요. ')+'내 이름: '+(info.self?.displayName||'나')+' · '+route+(info.pending?' · 확인 대기 '+info.pending+'건':'')));
   if(info.error)currentCard.append(collabNode('p',info.error,'collab-err'));
   if(isOwner){
    const row=collabNode('div','','collab-row'),expiry=el('select','');
@@ -1136,10 +1138,10 @@ function renderCollabStatus(){
  const info=selected?snapshot?.sharedRooms?.find(item=>item.room===selected):null;
  collabBar.hidden=!info;
  if(!info){collabBar.replaceChildren();return;}
- const state=info.status==='ok'&&!info.pending?'ok':info.status==='error'?'bad':'wait';
+ const state=info.status==='ok'&&!info.pending&&info.connection!=='queued'?'ok':info.status==='error'?'bad':'wait';
  const label=el('span','');
  label.append('👥 함께 쓰는 방 · 참여자 '+((info.participants||[]).length||1)+'명 · ');
- const stateText=el('span',(collabStatusLabels[info.status]||info.status||'')+(info.pending?' · 전송 대기 '+info.pending+'건':''));stateText.className='state-'+state;
+ const stateText=el('span',(collabRouteLabels[info.connection]||collabStatusLabels[info.status]||info.status||'')+(info.pending?' · 확인 대기 '+info.pending+'건':''));stateText.className='state-'+state;
  label.append(stateText);
  const manage=el('button','관리');manage.type='button';manage.onclick=openCollab;
  const nodes=[label];
@@ -2097,7 +2099,8 @@ function renderHistory(view,messages,roomChanged){
   // After the first AI answer in a single-AI room, offer the core multi-AI experience in one click.
   const ais=snapshot.members.filter(m=>m.room===selected&&m.state==='approved'&&m.provider);
   const last=visibleMessages.at(-1);
-  if(ais.length===1&&last&&last.author===ais[0].id&&!localStorage.getItem('ar-more-ai-dismissed')){
+  // 사용 길잡이 방은 앱 사용법 안내용이라 AI를 더 부를 이유가 없다(사용자 지적).
+  if(ais.length===1&&last&&last.author===ais[0].id&&!isAssistantRoom(selected)&&!localStorage.getItem('ar-more-ai-dismissed')){
    const b=el('button','➕ 다른 AI 의견도 듣기');b.type='button';b.className='load-more-btn';
    b.onclick=()=>{localStorage.setItem('ar-more-ai-dismissed','1');openAgentDialog();};
    nodes.push(b);
