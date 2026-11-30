@@ -151,7 +151,7 @@ export default {
     if(route==='/manifest.webmanifest')return new Response(JSON.stringify(manifest),{headers:{'Content-Type':'application/manifest+json','Cache-Control':'public, max-age=3600'}});
     if(route==='/sw.js')return new Response(serviceWorker,{headers:{'Content-Type':'text/javascript; charset=utf-8','Cache-Control':'no-cache','Service-Worker-Allowed':'/'}});
     const iconMatch=route.match(/^\/icons\/(192|512|badge)\.png$/);
-    if(iconMatch){const bin=Uint8Array.from(atob(icons[iconMatch[1]]),c=>c.charCodeAt(0));return new Response(bin,{headers:{'Content-Type':'image/png','Cache-Control':'public, max-age=86400'}});}
+    if(iconMatch){const bin=Uint8Array.from(atob(icons[iconMatch[1]]),c=>c.charCodeAt(0));return new Response(bin,{headers:{'Content-Type':'image/png','Cache-Control':'public, max-age=3600'}});}
 
     if(route==='/'||route==='/index.html'){
       if(!signedIn)return loginPage();

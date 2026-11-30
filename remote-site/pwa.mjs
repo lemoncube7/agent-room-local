@@ -1,3 +1,6 @@
+// 아이콘을 바꿀 때 이 값을 올리면 매니페스트·알림 아이콘 주소가 달라져 폰이 새 파일을 받는다(설치된 홈 화면 앱은 재설치가 필요).
+export const iconVersion = '2';
+
 export const manifest = {
   id: '/',
   name: 'Agent Room 원격',
@@ -9,7 +12,7 @@ export const manifest = {
   background_color: '#0f1117',
   theme_color: '#0f1117',
   icons: [192, 512].map(size => ({
-    src: '/icons/' + size + '.png',
+    src: '/icons/' + size + '.png?v=' + iconVersion,
     sizes: size + 'x' + size,
     type: 'image/png',
     purpose: 'any maskable'
@@ -26,7 +29,7 @@ self.addEventListener('push', event => {
   // tag를 방별로 둬서 같은 방 알림은 최신 것으로 교체하고, 다른 방 알림은 따로 쌓인다.
   event.waitUntil(self.registration.showNotification(data?.title || 'Agent Room', {
     body: data?.body || '새 답변이 도착했어요.',
-    icon: '/icons/192.png', badge: '/icons/badge.png',
+    icon: '/icons/192.png?v=${iconVersion}', badge: '/icons/badge.png?v=${iconVersion}',
     tag: 'agent-room-' + (data?.room || 'reply'), renotify: true, timestamp: Date.now()
   }));
 });

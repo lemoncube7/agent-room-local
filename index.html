@@ -36,8 +36,11 @@ header{padding:12px 22px;border-color:var(--line);background:var(--bg)}header h2
 .act-card.codex .act-name{color:var(--brand-codex)}.act-card.claude .act-name{color:var(--brand-claude)}.act-card.agy .act-name{color:var(--brand-agy)}.act-card .act-name.name-codex{color:var(--brand-codex)}.act-card .act-name.name-claude{color:var(--brand-claude)}
 .act-limit-age{font-size:10px;color:var(--muted);text-align:right;margin-top:2px;opacity:.8}#agent-panel.compact .act-limit-age{display:none}
 .act-head{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:12px}.panel-tools{display:inline-flex;align-items:center;gap:4px}#limits-refresh.spinning{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}#limits-split[aria-pressed=true],#agents-compact[aria-pressed=true]{color:var(--accent);border-color:var(--accent)}#agent-panel.compact .act-step,#agent-panel.compact .act-parent,#agent-panel.compact .act-inline-actions>:not(.act-pause):not(.act-more-btn),#agent-panel.compact .act-limit-row{display:none}.act-inline-actions .ico{display:none}#agent-panel.compact .act-inline-actions .ico{display:inline}#agent-panel.compact .act-inline-actions .lbl{display:none}#agent-panel.compact .act-card{padding:5px 8px}#agent-panel.compact .act-limits-wrap{border-top:0;margin-top:2px;padding-top:0}#agent-panel.compact .act-limits{grid-template-columns:1fr;gap:3px;margin-top:2px}#agent-panel.compact #activity{gap:5px}
-#agent-panel.compact .limit-strip .act-limit-row{display:flex}
-#agent-panel.compact .limit-strip .act-limit-age{display:block}
+#agent-panel.compact .limit-strip .act-limit-row{display:none}
+#agent-panel.compact .limit-strip .act-limit-age{display:block;font-size:9px;margin-top:0;line-height:1.1}
+.compact-limit-detail{display:none}
+#agent-panel.compact .limit-strip .compact-limit-detail{display:inline}
+#agent-panel.compact .limit-strip .pool{padding:4px 4px;gap:2px}
 .act-name{display:inline-flex;align-items:center;gap:6px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .chat-quota{display:none;font-size:11px;font-weight:500;margin-left:6px;color:var(--muted);font-variant-numeric:tabular-nums}.chat-quota.low{color:#f5c451}.chat-quota.critical{color:#ff7b72}.chat-quota .q.low{color:#f5c451}.chat-quota .q.critical{color:#ff7b72}body.mobile-ui .chat-quota{display:inline}
 .act-dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--muted)}
@@ -192,7 +195,7 @@ mark.chat-mark{background:#665218;color:#fff2b2;border-radius:3px;padding:0 1px}
 #ranking-dialog{max-height:calc(100dvh - 24px);overflow:auto}
 #ranking-form select,#ranking-form textarea,#ranking-form input{min-width:0;width:100%}
 #ranking-form .dlg-sec summary{margin-bottom:10px}#ranking-form #project-btn{margin-bottom:10px;max-width:100%}
-#dm-target{flex:none;max-width:150px;padding:8px 6px;border-radius:10px}#dm-target.on{border-color:#f5c451;color:#f5c451}#compose.dm textarea{border-color:#f5c451}
+#dm-target{display:none!important}#compose.dm textarea{border-color:#f5c451}
 #collab-dialog{width:min(560px,94vw);max-height:88dvh;overflow:auto}.collab-body{display:grid;gap:14px}.collab-body h3{margin:0 0 6px;font-size:12.5px;color:var(--muted);font-weight:600}
 .collab-card{border:1px solid var(--line);border-radius:12px;background:var(--raised);padding:12px 14px;display:grid;gap:10px}.collab-card p{margin:0;font-size:13px}.collab-card small{color:var(--muted)}
 .collab-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.collab-row>input,.collab-row>select{flex:1;min-width:120px}.collab-row>button{flex:none}
@@ -1569,7 +1572,7 @@ function renderActivity(members,messages,mainMember){
    for(const [key,w] of entries){
     const raw=w.resets_at??w.resetsAt, ms=typeof raw==='number'?(raw<1e12?raw*1000:raw):Date.parse(raw);
     const expired=Number.isFinite(ms)&&ms<=Date.now();
-    const rem=expired?100:Math.max(0,Math.min(100,Math.round(100-(Number(w.utilization)||0)*100)));
+    const rem=expired?100:Math.max(0,Math.min(100,Math.round((100-(Number(w.utilization)||0)*100)*10)/10));
     const reset=expired?'초기화됨':formatResetTime(raw).replace(/\s*초기화$/,'').replace(/^(\d+)\.\s*(\d+)\.\s*/,'$1/$2 ');
     const hoursLeft=!expired&&Number.isFinite(ms)?(ms-Date.now())/3600000:0;
     const isWeekly=/seven_day|secondary|weekly/i.test(key);
@@ -1588,14 +1591,15 @@ function renderActivity(members,messages,mainMember){
     }
     const row=document.createElement('div');row.className='act-limit';
     const top=document.createElement('div');top.className='act-limit-row';
-    const label=(windowLabels[key]||key)+' '+rem+'%';
+    const label=(windowLabels[key]||key)+' '+rem.toFixed(1)+'%';
     const amount=el('strong',label);amount.className=rem<=10?'critical':rem<=25?'low':'';
     top.append(amount,el('span',reset));
     const bar=document.createElement('div');bar.className='act-bar';bar.title=label+' · '+reset+' 초기화';
     const fill=document.createElement('i');fill.style.width=rem+'%';
     if(rem<=10)fill.className='critical';else if(rem<=25)fill.className='low';
     bar.append(fill);row.append(top,bar);
-    const detail=(rateTxt+paceTxt).replace(/^ · /,'');if(detail)row.append(el('small',detail));
+    const detail=(rateTxt+paceTxt).replace(/^ · /,'');
+    const detailLine=el('small','');const compactDetail=el('span',label+' · '+reset+(detail?' · ':''));compactDetail.className='compact-limit-detail';detailLine.append(compactDetail,document.createTextNode(detail));row.append(detailLine);
     limitsBox.append(row);
    }
    wrap.append(limitsBox);
@@ -1940,8 +1944,8 @@ function renderHistory(view,messages,roomChanged){
    const es=author.provider==='agy'?allE.filter(([k])=>is3p?k.startsWith('3p'):k.startsWith('gemini')):allE;
    if(!es.length)return null;
    const wl={five_hour:'5h',seven_day:'7d','gemini-5h':'5h','gemini-weekly':'7d','3p-5h':'5h','3p-weekly':'7d'};
-   const rems=es.map(([k,w])=>{const raw=w.resets_at??w.resetsAt,ms=typeof raw==='number'?(raw<1e12?raw*1000:raw):Date.parse(raw);return {k,rem:Number.isFinite(ms)&&ms<=Date.now()?100:Math.max(0,Math.min(100,Math.round(100-(Number(w.utilization)||0)*100)))};});
-   return {text:rems.map(x=>(wl[x.k]||x.k)+' '+x.rem+'%').join(' · '),parts:rems.map(x=>({text:(wl[x.k]||x.k)+' '+x.rem+'%',rem:x.rem})),min:Math.min(...rems.map(x=>x.rem))};
+   const rems=es.map(([k,w])=>{const raw=w.resets_at??w.resetsAt,ms=typeof raw==='number'?(raw<1e12?raw*1000:raw):Date.parse(raw);return {k,rem:Number.isFinite(ms)&&ms<=Date.now()?100:Math.max(0,Math.min(100,Math.round((100-(Number(w.utilization)||0)*100)*10)/10))};});
+   return {text:rems.map(x=>(wl[x.k]||x.k)+' '+x.rem.toFixed(1)+'%').join(' · '),parts:rems.map(x=>({text:(wl[x.k]||x.k)+' '+x.rem.toFixed(1)+'%',rem:x.rem})),min:Math.min(...rems.map(x=>x.rem))};
   })();
   const sig=JSON.stringify([remoteHistory,m.retracted?1:0,delivery,target?.name||'',author?.provider||'',nameBrand,authorQuota?.text||'',m.relay_root||0,coordLabel,plan?.instructions,progressMsg?1:0,remoteLabel,replies.map(reply=>[reply.seq,reply.retracted]),handoffs.map(({source,target})=>[source.seq,target.member,target.name,target.state])]);
   const key='message:'+m.seq, prev=existing.get(key);
@@ -2618,7 +2622,6 @@ function renderSlashMenu(){
  }));
  menu.hidden=false;
 }
-byId('draft').addEventListener('input',renderSlashMenu);
 byId('diagnose-btn').onclick=async()=>{
  const btn=byId('diagnose-btn'), out=byId('diag-result');
  btn.disabled=true;out.textContent='진단 중…';
@@ -2635,20 +2638,48 @@ byId('diagnose-btn').onclick=async()=>{
  finally{btn.disabled=false;}
 };
 // 지정 전송: 고른 에이전트에게만 보낸다. 글과 그 에이전트의 답이 다른 에이전트에게 전달·표시되지 않는다(허브 recordDirectUserMessage).
-const dmTarget=el('select','');dmTarget.id='dm-target';dmTarget.title='받는 사람: 방 전체, 또는 한 에이전트에게만(비공개)';dmTarget.setAttribute('aria-label','받는 사람');
-byId('draft').before(dmTarget);
-let dmRoom='';
+let dmRoom='',dmTargetId='';
+function roomDmAgents(){return (snapshot?.members||[]).filter(m=>m.room===selected&&m.state==='approved'&&!String(m.id).startsWith('human:'));}
 function renderDmTarget(){
- const agents=(snapshot?.members||[]).filter(m=>m.room===selected&&m.state==='approved'&&!String(m.id).startsWith('human:'));
- const keep=dmRoom===selected?dmTarget.value:'';
- dmRoom=selected;
- dmTarget.replaceChildren(new Option('방 전체',''),...agents.map(m=>new Option('🔒 '+m.name+'에게만',m.id)));
- dmTarget.value=agents.some(m=>m.id===keep)?keep:'';
- dmTarget.hidden=agents.length<1;
+ const agents=roomDmAgents();
+ if(dmRoom!==selected){dmTargetId='';dmRoom=selected;}
+ if(!agents.some(m=>m.id===dmTargetId))dmTargetId='';
  syncDmStyle();
 }
-function syncDmStyle(){dmTarget.classList.toggle('on',Boolean(dmTarget.value));byId('compose').classList.toggle('dm',Boolean(dmTarget.value));byId('draft').placeholder=dmTarget.value?'🔒 '+(dmTarget.selectedOptions[0]?.text||'').replace(/^🔒 /,'')+' — 다른 에이전트에게는 보이지 않아요':'방 전체에 메시지 보내기 (Shift+Enter 줄바꿈, 파일 드래그/붙여넣기)';}
-dmTarget.onchange=syncDmStyle;
+function syncDmStyle(){
+ const agent=roomDmAgents().find(m=>m.id===dmTargetId);
+ byId('compose').classList.toggle('dm',Boolean(agent));
+ byId('draft').placeholder=agent?'🔒 '+agent.name+'에게만 — 다른 에이전트에게는 보이지 않아요':'방 전체에 메시지 보내기 (Shift+Enter 줄바꿈, 파일 드래그/붙여넣기)';
+}
+let mentionMatch=null,mentionCaret=0;
+function renderComposeMenu(){
+ const menu=byId('slash-menu'),draft=byId('draft'),caret=draft.selectionStart??draft.value.length;
+ const before=draft.value.slice(0,caret),match=before.match(/(^|\s)@([^\s@]*)$/);
+ if(!match||fallbackMode||!selected){mentionMatch=null;renderSlashMenu();return;}
+ mentionMatch=match;mentionCaret=caret;
+ const query=match[2].toLocaleLowerCase(),agents=roomDmAgents().filter(m=>String(m.name||'').toLocaleLowerCase().includes(query));
+ if(!agents.length){menu.hidden=true;return;}
+ menu.replaceChildren(...agents.slice(0,8).map(agent=>{
+  const b=el('button','@'+agent.name+' · 비공개로 보내기');b.type='button';
+  b.onmousedown=e=>e.preventDefault();
+  b.onclick=()=>{
+   const start=mentionCaret-mentionMatch[0].length+mentionMatch[1].length,end=mentionCaret;
+   draft.setRangeText('@'+agent.name+' ',start,end,'end');dmTargetId=agent.id;dmRoom=selected;syncDmStyle();
+   draft.dispatchEvent(new Event('input',{bubbles:true}));draft.focus();renderComposeMenu();
+  };
+  return b;
+ }));menu.hidden=false;
+}
+function chooseMention(button){if(button&&!byId('slash-menu').hidden)button.click();}
+byId('draft').addEventListener('input',renderComposeMenu);
+byId('draft').addEventListener('keydown',event=>{
+ const menu=byId('slash-menu');if(menu.hidden||!menu.querySelector('button')||!draftMentionsActive())return;
+ const buttons=[...menu.querySelectorAll('button')],active=buttons.indexOf(document.activeElement);
+ if(event.key==='ArrowDown'||event.key==='ArrowUp'){
+  event.preventDefault();const next=event.key==='ArrowDown'?Math.min(active+1,buttons.length-1):Math.max(active<0?buttons.length:active-1,0);buttons[next].focus();
+ }else if(event.key==='Escape'){event.preventDefault();menu.hidden=true;}
+});
+function draftMentionsActive(){const d=byId('draft');return /(^|\s)@([^\s@]*)$/.test(d.value.slice(0,d.selectionStart??d.value.length));}
 byId('compose').onsubmit=async event=>{
  event.preventDefault();
  const button=event.submitter||byId('compose').querySelector('button[type=submit]'), draft=byId('draft'), text=draft.value, room=selected;
@@ -2662,7 +2693,8 @@ byId('compose').onsubmit=async event=>{
  try{
   const attachments=pendingFiles.map(({name,type,data})=>({name,type,data}));
   const hasApproved=room&&snapshot?.members?.some(m=>m.room===room&&m.state==='approved');
-  const dmTo=hasApproved&&dmRoom===room?dmTarget.value:'';
+  const mentionedIds=hasApproved?roomDmAgents().filter(m=>text.includes('@'+m.name)).map(m=>m.id):[];
+  const dmTo=hasApproved&&dmRoom===room&&mentionedIds.includes(dmTargetId)?dmTargetId:'';
   if(dmTo&&fallbackMode){err('지정 전송은 PC에 직접 연결된 화면에서만 쓸 수 있어요.');return;}
   const payload=hasApproved?{action:'user_message',room,text,attachments,...(dmTo?{to:dmTo}:{})}:{action:'quick_start',room:room||undefined,text,attachments};
   if(await control(payload)){
@@ -2721,6 +2753,11 @@ document.addEventListener('keydown',event=>{
  draft.dispatchEvent(new Event('input',{bubbles:true}));
 });
 byId('draft').onkeydown=event=>{
+ const menu=byId('slash-menu');
+ if(draftMentionsActive()&&!menu.hidden&&menu.querySelector('button')){
+  const buttons=[...menu.querySelectorAll('button')],active=buttons.indexOf(document.activeElement);
+  if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing&&event.keyCode!==229){event.preventDefault();chooseMention(active>=0?buttons[active]:buttons[0]);return;}
+ }
  if(event.key!=='Enter'||event.shiftKey||event.isComposing||event.keyCode===229||matchMedia('(pointer:coarse)').matches)return;
  event.preventDefault();
  const button=byId('compose').querySelector('button[type=submit]');
