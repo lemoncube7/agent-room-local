@@ -1,5 +1,8 @@
 # Changelog
 
+## v1.0.56
+- Continue room agent setup when local/cli.json is unreadable. Read and write CLI paths as UTF-8 JSON and back up existing settings before replacing them.
+
 ## 1.0.55
 - 작업 보드: 방의 작업을 열림·진행·검증 중·완료로 보고, 카드에서 담당자 보고로 이동
 - 사용자 메시지 아래 처리 상태 한 줄(원격 접수·PC 수신·에이전트별 상태, 여러 명이면 병렬 표시)

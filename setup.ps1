@@ -121,15 +121,25 @@ if ($Apply) {
   $existingCodex = Sync-CodexMcp $codexPath $true
 }
 $cliSettings = @{codex=(Find-AgentCli 'codex');claude=(Find-AgentCli 'claude');agy=(Find-AgentCli 'agy')}
+$roomLocal = Join-Path $PSScriptRoot 'local'
+$savedCliPath = Join-Path $roomLocal 'cli.json'
+$savedCli = $null
+if ((-not $CodexCli -or (($Connect -or $SelectProject) -and -not $CodexSandbox)) -and
+    (Test-Path -LiteralPath $savedCliPath -PathType Leaf)) {
+  try {
+    $savedCli = Get-Content -LiteralPath $savedCliPath -Raw -Encoding utf8 | ConvertFrom-Json
+    if ($savedCli -isnot [pscustomobject]) { throw 'Expected a JSON object.' }
+  } catch {
+    $savedCli = $null
+    Write-Warning 'Could not read local/cli.json. Using automatically detected CLI paths.'
+  }
+}
 if ($CodexCli) {
   $cliSettings.codex=(Resolve-Path -LiteralPath $CodexCli).Path
   if(-not (Test-Path -LiteralPath $cliSettings.codex -PathType Leaf)){throw 'Codex CLI must be a file.'}
-} else {
-  $savedCliPath=Join-Path $PSScriptRoot 'local/cli.json'
-  if(Test-Path -LiteralPath $savedCliPath){
-    $savedCli=Get-Content -LiteralPath $savedCliPath -Raw | ConvertFrom-Json
-    if($savedCli.codex -and (Test-Path -LiteralPath $savedCli.codex -PathType Leaf)){$cliSettings.codex=$savedCli.codex}
-  }
+} elseif ($savedCli.codex -is [string] -and $savedCli.codex -and
+          (Test-Path -LiteralPath $savedCli.codex -PathType Leaf)) {
+  $cliSettings.codex = $savedCli.codex
 }
 if ($Apply -and $Global) {
   $globalCodexPath = Join-Path $env:USERPROFILE '.codex/config.toml'
@@ -146,15 +156,10 @@ if ($Apply -and $Global) {
   }
 }
 if ($Connect -or $SelectProject) {
-  $roomLocal = Join-Path $PSScriptRoot 'local'
-  $savedSettingsPath=Join-Path $roomLocal 'cli.json'
   if($CodexSandbox){$cliSettings.codexSandbox=$CodexSandbox}
-  elseif(Test-Path -LiteralPath $savedSettingsPath){
-    $previous=Get-Content -LiteralPath $savedSettingsPath -Raw|ConvertFrom-Json
-    if($previous.codexSandbox -eq 'mxc'){$cliSettings.codexSandbox='mxc'}
-  }
-  [void][IO.Directory]::CreateDirectory($roomLocal)
-  [IO.File]::WriteAllText((Join-Path $roomLocal 'cli.json'), ($cliSettings | ConvertTo-Json -Compress))
+  elseif($savedCli.codexSandbox -eq 'mxc'){$cliSettings.codexSandbox='mxc'}
+  $cliJson = ConvertTo-Json -InputObject $cliSettings -Compress
+  Save-Config $savedCliPath $cliJson
   [IO.File]::WriteAllText((Join-Path $roomLocal 'project.txt'), $projectPath)
 }
 function Get-VerifiedHub {
