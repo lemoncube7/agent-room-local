@@ -56,6 +56,9 @@ exports.runCodex=async (...args)=>{
  if(!options?.rank&&prompt.includes('Coordination is complete.')&&prompt.endsWith('Coordination test')){
   return {id:'mock-'+provider,reply:'Work started after coordination'};
  }
+ if(!options?.rank&&prompt.includes('[Independent opinion phase]')&&prompt.includes('Agent-origin review topic')){
+  return {id:'mock-'+provider,reply:'Opinion from '+provider};
+ }
  if(!options?.rank&&prompt.endsWith('Wait offline test')){
   return {id:'mock-'+provider,reply:'Waiting for Codex CLI\\n[[WAIT:AGENT Codex CLI]]'};
  }
@@ -466,6 +469,11 @@ async function main(){
   await until(async()=>(await sync()).messages.find(m=>m.author===managed.id&&m.body==='Text room tool returned the sample'));
   await rpc('/control',{action:'user_message',room:room.id,text:'Tag [[TOOL:read_messages {"room":"different-room"}]]'});
   await until(async()=>(await sync()).messages.find(m=>m.author===managed.id&&m.body==='Cross-room tool read refused'));
+  await rpc('/control',{action:'user_message',room:room.id,text:'Tag /회의 Agent-origin review topic'});
+  const agentMeeting=await until(async()=>(await sync()).messages.find(m=>m.author===managed.id&&m.body.endsWith('Agent-origin review topic')&&m.request.startsWith('agent-flow:discuss:')));
+  assert.equal(agentMeeting.relay_root,null);
+  await until(async()=>(await sync()).replyPlans.some(p=>p.seq===agentMeeting.seq&&p.coordinate_mode==='discuss'&&p.state!=='pending'));
+  await rpc('/control',{action:'user_message',room:room.id,text:'/회의중단'});
   const assignmentRequest=await rpc('/control',{action:'user_message',room:room.id,text:'Rank assignments test'});
   const assignmentSeq=assignmentRequest.messages.find(m=>m.body==='Rank assignments test').seq;
   const assignmentState=await until(async()=>{

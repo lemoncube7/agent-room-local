@@ -38,7 +38,12 @@ function cliCommand(provider) {
 }
 
 function sumUsage(target,source,fallbackTurns=0){
-  const input=Number(source?.input_tokens??source?.inputTokens??0)+(Number(source?.cache_read_input_tokens??source?.cache_read_tokens??source?.cached_input_tokens??0))+(Number(source?.cache_creation_input_tokens??0));
+  // Claude: input_tokens excludes cache reads/writes, so add them. Codex: input_tokens already includes
+  // cached_input_tokens (a subset), so adding it again would double count.
+  const cached=Number(source?.cache_read_input_tokens??source?.cache_read_tokens??source?.cached_input_tokens??0);
+  const codexStyle=source?.cached_input_tokens!=null&&source?.cache_read_input_tokens==null;
+  const input=Number(source?.input_tokens??source?.inputTokens??0)+(codexStyle?0:cached+Number(source?.cache_creation_input_tokens??0));
+  target.cachedInputTokens=(target.cachedInputTokens||0)+(Number.isFinite(cached)?cached:0);
   const output=Number(source?.output_tokens??source?.outputTokens??0);
   const cost=Number(source?.total_cost_usd??source?.cost_usd??0);
   const turns=Number(source?.num_turns??fallbackTurns);
@@ -681,9 +686,20 @@ function closeAllWarm(){
   for(const participant of [...warmPool.keys()])invalidateWarm(participant);
   for(const room of [...warmJudgePool.keys()])invalidateWarmJudge(room);
 }
-function ensureWarmJudge(room,project,provider='codex',model=null,effort=null){
+// 순위 판정은 도구가 필요 없다. Codex CLI가 기본으로 붙이는 도구·플러그인·메모리·스킬·기본 지침(약 15k 토큰)을 꺼서
+// 판정 입력을 줄인다(측정: 약 25k → 10k). 지침 파일 내용은 고정이라 판정마다 앞부분이 같아 서비스 캐시에도 유리하다.
+const codexJudgeFeaturesOff=['plugins','apps','skills','shell_tool','memories','multi_agent','sleep_tool','goals','unified_exec','code_mode_host','skill_search','hooks','image_generation','guardian_approval','browser_use','computer_use','in_app_browser','tool_suggest','view_image','shell_snapshot'];
+function codexJudgeConfig(){
+  const file=path.join(__dirname,'local','judge-instructions.md');
+  try{if(!fs.existsSync(file))fs.writeFileSync(file,'You are a routing judge for a multi-agent chat room. Do not use tools. Output only the JSON the request asks for.\n');}catch{return [];}
+  const out=['-c','mcp_servers={}','-c','tools.web_search=false','-c','include_apply_patch_tool=false','-c','tools.view_image=false','-c','memories.use_memories=false','-c','model_instructions_file='+JSON.stringify(file.split(path.sep).join('/'))];
+  for(const f of codexJudgeFeaturesOff)out.push('-c','features.'+f+'=false');
+  return out;
+}
+function ensureWarmJudge(room,project,provider='codex',model=null,effort=null,rulesKey=''){
   if(module.exports.runCodex!==runCodex||!project||!fs.existsSync(project))return null;
-  const cfgKey=JSON.stringify([project,provider,model||'',effort||'']);
+  // rulesKey(방별 판정 규칙 해시)가 바뀌면 호스트를 새로 만들어 스레드에 쌓인 옛 규칙을 버린다.
+  const cfgKey=JSON.stringify([project,provider,model||'',effort||'',rulesKey||'']);
   let entry=warmJudgePool.get(room);
   if(entry&&(!entry.host.alive||entry.cfgKey!==cfgKey)){
     invalidateWarmJudge(room);
@@ -701,7 +717,7 @@ function ensureWarmJudge(room,project,provider='codex',model=null,effort=null){
     };
     let host;
     if(provider==='codex'){
-      const args=[...prefix,'-c','sandbox_mode="read-only"'];
+      const args=[...prefix,'-c','sandbox_mode="read-only"',...codexJudgeConfig()];
       if(process.platform==='win32'&&(process.env.AGENT_ROOM_CODEX_SANDBOX||cliSettings().codexSandbox)==='mxc')args.push('-c','windows.sandbox="mxc"');
       host=require('./codex-app-server.cjs').createWarmJudgeHost({file,args,project,env:cliEnv(),model,effort,onClosed});
     }else if(provider==='claude'||provider==='agy'){
@@ -718,32 +734,56 @@ function ensureWarmJudge(room,project,provider='codex',model=null,effort=null){
 function prewarmJudge(room,project,provider='codex',model=null,effort=null){
   try{ensureWarmJudge(room,project,provider,model,effort);}catch{}
 }
-async function runWarmJudge(room,project,prompt,provider='codex',model=null,effort=null){
+const JUDGE_MAX_TURNS_ON_THREAD=30,JUDGE_MAX_INPUT_TOKENS=40000;
+// 마지막 판정 뒤 이 시간이 지나면 서비스 캐시가 식었다고 보고 새 대화에 전체 입력을 보낸다(실측은 docs 03 '판정 세션 이어 쓰기').
+// 실측(docs 03): Codex는 10분, Claude Haiku는 6분 간격에서도 캐시가 유지됐다. 측정한 범위까지만 이어 쓴다.
+let JUDGE_MAX_GAP_MS=null; // 테스트용 덮어쓰기. null이면 회사별 기본값
+const judgeGapMs=provider=>JUDGE_MAX_GAP_MS??(provider==='codex'?10*60*1000:6*60*1000);
+// Claude 판정도 같은 대화(stream host)에 새 메시지만 이어 보낼지. 실측 결과로 정한다.
+let JUDGE_CLAUDE_REUSE=true;
+// opts.deltaPrompt: 같은 대화에 이어 보낼 짧은 입력(새 메시지만). 대기 호스트가 대화를 갖고 있고 너무 길거나 오래되지 않았을 때만 쓴다.
+// opts.rulesKey: 방별 규칙 해시(바뀌면 호스트를 새로 만든다). opts.forceFull: 새 대화에 전체 입력을 보낸다.
+async function runWarmJudge(room,project,prompt,provider='codex',model=null,effort=null,opts={}){
   if(module.exports.runCodex!==runCodex){
     return module.exports.runCodex(project,prompt,null,provider,model,effort,{rank:true});
   }
-  const entry=ensureWarmJudge(room,project,provider,model,effort);
+  const reusable=provider==='codex'||(provider==='claude'&&JUDGE_CLAUDE_REUSE);
+  let entry=ensureWarmJudge(room,project,provider,model,effort,opts.rulesKey);
   if(entry&&entry.host.alive&&!entry.host.busy){
     try{
-      const result=await entry.host.runTurn(prompt,{rank:true});
-      if(provider!=='codex'){
-        // Claude/agy stream hosts keep one conversation, so every judgement would pile up in
-        // the same context. Retire the used host and start a clean spare for the next request.
+      let host=entry.host;
+      const hasThread=provider==='codex'?Boolean(host.threadId):host.turnsCompleted>0;
+      const turns=entry.turns||0, lastInput=entry.lastInput||0, age=Date.now()-(entry.lastAt||0);
+      const canDelta=reusable&&!opts.forceFull&&typeof opts.deltaPrompt==='string'&&Boolean(opts.deltaPrompt)&&hasThread
+        &&turns<JUDGE_MAX_TURNS_ON_THREAD&&lastInput<JUDGE_MAX_INPUT_TOKENS&&age<judgeGapMs(provider);
+      // Claude 호스트는 한 대화를 계속 쌓으므로, 전체 입력을 보낼 때 이미 쓴 호스트면 새로 띄운다.
+      if(!canDelta&&provider!=='codex'&&hasThread){
+        invalidateWarmJudge(room);
+        entry=ensureWarmJudge(room,project,provider,model,effort,opts.rulesKey);
+        if(!entry||!entry.host.alive)throw Error('Judge host unavailable.');
+        host=entry.host;
+      }
+      const result=await host.runTurn(canDelta?opts.deltaPrompt:prompt,{rank:true,reuse:canDelta});
+      entry.turns=canDelta?turns+1:1;
+      entry.lastInput=result.usage?.inputTokens||0;
+      entry.lastAt=Date.now();
+      if(provider!=='codex'&&!reusable){
+        // 이어 쓰지 않는 구성: 쓴 호스트를 버리고 깨끗한 예비를 띄운다.
         invalidateWarmJudge(room);
         setImmediate(()=>prewarmJudge(room,project,provider,model,effort));
-        return result;
+        return {...result,mode:'full'};
       }
       if(entry.host.alive){
         clearTimeout(entry.idleTimer);
         entry.idleTimer=setTimeout(()=>invalidateWarmJudge(room),warmIdleMs);
         entry.idleTimer.unref?.();
       }
-      return result;
+      return {...result,mode:canDelta?'delta':'full'};
     }catch{
       invalidateWarmJudge(room);
     }
   }
-  return module.exports.runCodex(project,prompt,null,provider,model,effort,{rank:true});
+  return {...(await module.exports.runCodex(project,prompt,null,provider,model,effort,{rank:true})),mode:'exec'};
 }
 async function runWarmTurn(participant,project,prompt,session,provider,model=null,effort=null,options={}){
   if((provider!=='claude'&&provider!=='agy')||options.rank)return runCodex(project,prompt,session,provider,model,effort,options);
@@ -753,6 +793,7 @@ async function runWarmTurn(participant,project,prompt,session,provider,model=nul
   if(entry&&(!entry.host.alive||entry.host.busy||entry.cfgKey!==cfgKey||(session&&entry.host.session&&entry.host.session!==session))){
     invalidateWarm(participant);
     entry=null;
+    if(options.renewApproval)options={...options,...options.renewApproval()};
   }
   if(!entry){
     const [file,...prefix]=cliCommand(provider);
@@ -781,7 +822,12 @@ async function runWarmTurn(participant,project,prompt,session,provider,model=nul
   }catch(error){
     const wasReused=Boolean(error?.warmReused);
     invalidateWarm(participant);
-    if(wasReused)return runCodex(project,prompt,session,provider,model,effort,options);
+    if(wasReused){
+      if(!options.renewApproval)return runCodex(project,prompt,session,provider,model,effort,options);
+      const approval=options.renewApproval();
+      try{return await runCodex(project,prompt,session,provider,model,effort,{...options,...approval});}
+      finally{approval.cleanupApproval();}
+    }
     throw error;
   }
 }
@@ -795,6 +841,7 @@ async function runCodex(project, prompt, session, provider='codex',model=null,ef
   const permission=options.permission||'dev';
   // `codex exec resume` rejects --sandbox ("unexpected argument"), so resumed read-only turns use a config override.
   if(options.rank||permission==='chat'){if(session)codexArgs.unshift('-c','sandbox_mode="read-only"');else codexArgs.splice(-1,0,'--sandbox','read-only');}
+  if(options.rank&&provider==='codex')codexArgs.unshift(...codexJudgeConfig());
   // Resumed dev turns must restore write access explicitly; the thread otherwise keeps a prior read-only mode.
   else if(session&&provider==='codex')codexArgs.unshift('-c','sandbox_mode='+JSON.stringify(permission==='full'?'danger-full-access':'workspace-write'));
   const claudeArgs=['--print','--output-format','json','--permission-mode',(options.rank||permission==='chat')?'plan':permission==='full'?'bypassPermissions':'acceptEdits',...(session?['--resume',session]:[])];
@@ -988,4 +1035,4 @@ function discoverModels(project,provider){
   });
 }
 
-module.exports={runCodex,runWarmTurn,prewarmJudge,runWarmJudge,invalidateWarm,invalidateWarmJudge,closeAllWarm,refreshCodexLimits,refreshAgyLimits,discoverModels,diagnoseCliFailure,cliCommand};
+module.exports={_judgeTuning:o=>{if(o.gapMs!==undefined)JUDGE_MAX_GAP_MS=o.gapMs;if(o.claudeReuse!==undefined)JUDGE_CLAUDE_REUSE=o.claudeReuse;},runCodex,runWarmTurn,prewarmJudge,runWarmJudge,invalidateWarm,invalidateWarmJudge,closeAllWarm,refreshCodexLimits,refreshAgyLimits,discoverModels,diagnoseCliFailure,cliCommand};

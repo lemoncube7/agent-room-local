@@ -100,7 +100,7 @@ async function runAppServer(options){
     fs.writeFileSync(inbox+'.steer','',{mode:0o600});
     poll=setInterval(pull,180);
     await finished;
-    return {id:threadId,reply,usage:{turns:1,inputTokens:usage?.inputTokens||0,outputTokens:usage?.outputTokens||0,costUsd:0}};
+    return {id:threadId,reply,usage:{turns:1,inputTokens:usage?.inputTokens||0,cachedInputTokens:usage?.cachedInputTokens??usage?.cached_input_tokens??0,outputTokens:usage?.outputTokens||0,costUsd:0}};
   }catch(error){
     error.beforeTurn=!started;
     throw error;
@@ -118,6 +118,9 @@ function createWarmJudgeHost({file,args,project,env,model,effort,onClosed}){
     cwd:project,env,windowsHide:true,stdio:['pipe','pipe','pipe']
   });
   let nextId=0,stderr='',closing=false,active=null;
+  // 판정 스레드 이어 쓰기: 같은 스레드에 새 메시지만 turn/start로 추가하면 앞부분(규칙·이전 판정)이 서비스 캐시에 적중한다.
+  let threadId=null,turnsOnThread=0,lastInputTokens=0;
+  const resetThread=()=>{threadId=null;turnsOnThread=0;lastInputTokens=0;};
   const pending=new Map();
   const send=message=>{if(!closing&&child.stdin.writable)child.stdin.write(JSON.stringify(message)+'\n');};
   const call=(method,params)=>new Promise((resolve,reject)=>{
@@ -166,7 +169,7 @@ function createWarmJudgeHost({file,args,project,env,model,effort,onClosed}){
       const cur=active;
       active=null;
       clearTimeout(cur.timer);
-      if(data.turn?.status==='completed')cur.resolve({id:cur.threadId,reply:cur.reply,usage:{turns:1,inputTokens:cur.usage?.inputTokens||0,outputTokens:cur.usage?.outputTokens||0,costUsd:0}});
+      if(data.turn?.status==='completed')cur.resolve({id:cur.threadId,reply:cur.reply,usage:{turns:1,inputTokens:cur.usage?.inputTokens||0,cachedInputTokens:cur.usage?.cachedInputTokens??cur.usage?.cached_input_tokens??0,outputTokens:cur.usage?.outputTokens||0,costUsd:0}});
       else cur.reject(Error(data.turn?.error?.message||'Codex turn '+(data.turn?.status||'failed')));
     }
   });
@@ -178,20 +181,30 @@ function createWarmJudgeHost({file,args,project,env,model,effort,onClosed}){
   return {
     get alive(){return !closing&&child.exitCode===null;},
     get busy(){return Boolean(active);},
-    async runTurn(prompt){
+    get threadId(){return threadId;},
+    get turnsOnThread(){return turnsOnThread;},
+    get lastInputTokens(){return lastInputTokens;},
+    resetThread,
+    // opts.reuse가 true이고 스레드가 있으면 같은 스레드에 이어서(mode:'delta'), 아니면 새 스레드를 열어 전체 입력을 보낸다(mode:'full').
+    async runTurn(prompt,opts={}){
       if(closing)throw Error('Codex warm judge closed.');
       if(active)throw Error('Codex warm judge busy.');
       await ready;
-      const thread=await call('thread/start',{cwd:project,...(model?{model}:{})});
-      const threadId=thread.thread.id;
-      return await new Promise((resolve,reject)=>{
-        const cur={threadId,turnId:null,reply:'',usage:null,resolve,reject,timer:null};
+      const reused=Boolean(opts.reuse&&threadId);
+      if(!reused){
+        resetThread();
+        const thread=await call('thread/start',{cwd:project,...(model?{model}:{})});
+        threadId=thread.thread.id;
+      }
+      const turnThread=threadId;
+      const result=await new Promise((resolve,reject)=>{
+        const cur={threadId:turnThread,turnId:null,reply:'',usage:null,resolve,reject,timer:null};
         cur.timer=setTimeout(()=>{
           if(active===cur){active=null;reject(Error('Codex judge turn timed out.'));}
         },25000);
         active=cur;
         call('turn/start',{
-          threadId,input:[{type:'text',text:prompt}],...(model?{model}:{}),...(effort?{effort}:{})
+          threadId:turnThread,input:[{type:'text',text:prompt}],...(model?{model}:{}),...(effort?{effort}:{})
         }).then(t=>{
           if(active===cur)cur.turnId=t.turn.id;
         },err=>{
@@ -199,7 +212,10 @@ function createWarmJudgeHost({file,args,project,env,model,effort,onClosed}){
           if(active===cur)active=null;
           reject(err);
         });
-      });
+      }).catch(error=>{resetThread();throw error;});
+      turnsOnThread+=1;
+      lastInputTokens=result.usage?.inputTokens||0;
+      return {...result,mode:reused?'delta':'full'};
     },
     close
   };
