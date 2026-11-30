@@ -36,6 +36,8 @@ header{padding:12px 22px;border-color:var(--line);background:var(--bg)}header h2
 .act-card.codex .act-name{color:var(--brand-codex)}.act-card.claude .act-name{color:var(--brand-claude)}.act-card.agy .act-name{color:var(--brand-agy)}.act-card .act-name.name-codex{color:var(--brand-codex)}.act-card .act-name.name-claude{color:var(--brand-claude)}
 .act-limit-age{font-size:10px;color:var(--muted);text-align:right;margin-top:2px;opacity:.8}#agent-panel.compact .act-limit-age{display:none}
 .act-head{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:12px}.panel-tools{display:inline-flex;align-items:center;gap:4px}#limits-refresh.spinning{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}#limits-split[aria-pressed=true],#agents-compact[aria-pressed=true]{color:var(--accent);border-color:var(--accent)}#agent-panel.compact .act-step,#agent-panel.compact .act-parent,#agent-panel.compact .act-inline-actions>:not(.act-pause):not(.act-more-btn),#agent-panel.compact .act-limit-row{display:none}.act-inline-actions .ico{display:none}#agent-panel.compact .act-inline-actions .ico{display:inline}#agent-panel.compact .act-inline-actions .lbl{display:none}#agent-panel.compact .act-card{padding:5px 8px}#agent-panel.compact .act-limits-wrap{border-top:0;margin-top:2px;padding-top:0}#agent-panel.compact .act-limits{grid-template-columns:1fr;gap:3px;margin-top:2px}#agent-panel.compact #activity{gap:5px}
+#agent-panel.compact .limit-strip .act-limit-row{display:flex}
+#agent-panel.compact .limit-strip .act-limit-age{display:block}
 .act-name{display:inline-flex;align-items:center;gap:6px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .chat-quota{display:none;font-size:11px;font-weight:500;margin-left:6px;color:var(--muted);font-variant-numeric:tabular-nums}.chat-quota.low{color:#f5c451}.chat-quota.critical{color:#ff7b72}.chat-quota .q.low{color:#f5c451}.chat-quota .q.critical{color:#ff7b72}body.mobile-ui .chat-quota{display:inline}
 .act-dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--muted)}
@@ -190,6 +192,16 @@ mark.chat-mark{background:#665218;color:#fff2b2;border-radius:3px;padding:0 1px}
 #ranking-dialog{max-height:calc(100dvh - 24px);overflow:auto}
 #ranking-form select,#ranking-form textarea,#ranking-form input{min-width:0;width:100%}
 #ranking-form .dlg-sec summary{margin-bottom:10px}#ranking-form #project-btn{margin-bottom:10px;max-width:100%}
+#dm-target{flex:none;max-width:150px;padding:8px 6px;border-radius:10px}#dm-target.on{border-color:#f5c451;color:#f5c451}#compose.dm textarea{border-color:#f5c451}
+#collab-dialog{width:min(560px,94vw);max-height:88dvh;overflow:auto}.collab-body{display:grid;gap:14px}.collab-body h3{margin:0 0 6px;font-size:12.5px;color:var(--muted);font-weight:600}
+.collab-card{border:1px solid var(--line);border-radius:12px;background:var(--raised);padding:12px 14px;display:grid;gap:10px}.collab-card p{margin:0;font-size:13px}.collab-card small{color:var(--muted)}
+.collab-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.collab-row>input,.collab-row>select{flex:1;min-width:120px}.collab-row>button{flex:none}
+.collab-code{width:100%;min-height:64px;font:12px/1.4 ui-monospace,Consolas,monospace;word-break:break-all;resize:none}
+.collab-people{display:grid;gap:0}.collab-person{display:grid;grid-template-columns:1fr auto auto auto;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--line);font-size:13px}.collab-person:first-child{border-top:0}
+.collab-person .who{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.collab-person label{display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--muted)}
+.collab-err{color:#ff7b72;font-size:12.5px;margin:0}.collab-err:empty{display:none}.collab-ok{color:#7de2c4;font-size:12.5px;margin:0}.collab-ok:empty{display:none}
+#collab-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:4px 12px;padding:6px 10px;border:1px solid var(--line);border-radius:10px;background:var(--panel);font-size:12.5px}#collab-bar[hidden]{display:none}#collab-bar .state-ok{color:#7de2c4}#collab-bar .state-bad{color:#ff7b72}#collab-bar .state-wait{color:#f5c451}#collab-bar>span{flex:1;min-width:0}
+.room-badge-collab{background:var(--hover);color:var(--text)}
 #question-inbox{margin:6px 12px;flex:none;max-height:48vh;overflow:auto}.q-list{display:grid;gap:8px}
 .q-card{display:grid;gap:8px;padding:12px 16px 12px;border:1px solid var(--line);border-radius:18px;background:var(--raised);box-shadow:0 8px 24px #0006}
 .q-head{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12.5px}.q-label{font-weight:600}.q-who{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -363,6 +375,7 @@ function renderRoomList(){
   if(unconfirmed){
    const badge=el('span','승인 '+unconfirmed);badge.className='room-badge room-badge-approval';badge.title='미확인 승인 요청 '+unconfirmed+'개';badges.append(badge);
   }
+  if(snapshot.sharedRooms?.some(item=>item.room===room.id)){const badge=el('span','👥');badge.className='room-badge room-badge-collab';badge.title='함께 쓰는 방';badges.append(badge);}
   button.append(label,badges);
   button.onclick=()=>{
    selected=room.id;
@@ -446,7 +459,7 @@ byId('rooms').addEventListener('scroll',()=>{
   roomListLimit+=40;renderRoomList();
  }
 },{passive:true});
-let notifyEnabled=localStorage.getItem('agentRoomNotify')!=='0', prevBusy=new Map(), prevApprovals=new Set(), seenQuotaNotices=new Set(), quotaNoticesInit=false, titleTimer=null;
+let notifyEnabled=localStorage.getItem('agentRoomNotify')!=='0', prevBusy=new Map(), prevApprovals=new Set(), prevQuestions=new Set(), seenQuotaNotices=new Set(), quotaNoticesInit=false, titleTimer=null;
 function syncNotifyButton(){
  const btn=byId('notify-toggle');
  if(!btn)return;
@@ -775,6 +788,13 @@ function update(next){
  const newApprovals=curApprovals.filter(a=>!prevApprovals.has(a.id));
  prevApprovals=new Set(curApprovals.map(a=>a.id));
  if(previous&&newApprovals.length)notifyApprovals(newApprovals);
+ const curQuestions=next.questions||[];
+ const newQuestions=curQuestions.filter(q=>!prevQuestions.has(q.id));
+ prevQuestions=new Set(curQuestions.map(q=>q.id));
+ if(previous&&newQuestions.length){
+  const q=newQuestions.at(-1), room=(next.rooms||[]).find(r=>r.id===q.room);
+  notifyEvent('Agent Room · 답변 대기',[(room?.name||'채팅방'),(q.name||'에이전트'),q.question].filter(Boolean).join(' · '),'[질문]',659.25,987.77);
+ }
  // Quota-recovered notices from the hub notify without adding chat messages.
  const quotaList=next.quotaNotices||[];
  const newQuota=quotaList.filter(n=>!seenQuotaNotices.has(n.id));
@@ -885,7 +905,8 @@ byId('pair').title='이미 열려 있는 외부 CLI 대화를 MCP로 이 방에 
 byId('external-say').title='외부 터미널이나 스크립트에서 이 방으로 메시지를 보낼 10분짜리 코드를 발급합니다';
 const handoffRoomBtn=el('button','작업 인계');
 handoffRoomBtn.type='button';handoffRoomBtn.onclick=()=>{byId('ranking-dialog').close();byId('open-handoff').click();};
-roomToolsBox.append(byId('pair'),byId('external-say'),deleteRoomButton);
+const collabButton=el('button','👥 함께 쓰는 방');collabButton.type='button';collabButton.title='초대 코드로 다른 사람과 각자 PC·에이전트를 들고 한 방에서 협업합니다';
+roomToolsBox.append(collabButton,byId('pair'),byId('external-say'),deleteRoomButton);
 const roomAdvanced=byId('ranking-form').querySelector('details.dlg-sec');
 roomAdvanced.append(roomToolsBox,byId('pair-guide'));
 roomAdvanced.before(publicShareButton);
@@ -970,6 +991,146 @@ remoteShareButton.onclick=()=>{
  const shared=snapshot.remoteRooms?.some(item=>item.room===room.id);
  void control({action:'remote_share',room:room.id,shared:!shared});
 };
+// ===== 함께 쓰는 방: 여러 사람이 각자 PC·CLI 계정·에이전트를 들고 한 방에서 협업 =====
+// 허브가 아직 이 동작들을 연결하지 않았으면(개발 중) 오류를 친절한 안내로 바꿔 보여 준다.
+// 허브↔화면 약속(상세: docs/architecture/06-ui-update.md):
+//  상태 snapshot.sharedRooms[]: {room,role:'owner'|'member',status:'ok'|'offline'|'error',error,pending,lastSync,self:{participantId,displayName},participants:[{id,displayName,role,allowed,callPolicy}]}
+//  동작 shared_room_create{room,displayName,deviceName} · shared_invite_create{room,expiresInSeconds}→{sharedInvite:{inviteCode,expiresAt}} · shared_invite_accept{inviteCode,displayName,deviceName}
+//       shared_allow{room,participant,allowed} · shared_call_policy{room,participant,policy:'allow'|'deny'|'ask'} · shared_revoke{room,participant} · shared_leave{room} · shared_retry{room}
+const collabDialog=el('dialog'),collabBody=el('div',''),collabBar=el('div','');
+collabDialog.id='collab-dialog';collabDialog.setAttribute('aria-label','함께 쓰는 방');collabBody.className='collab-body';
+collabBar.id='collab-bar';collabBar.hidden=true;collabBar.setAttribute('role','status');
+byId('approvals').before(collabBar);
+{
+ const head=el('div','');head.className='dlg-head';
+ const title=el('h2','👥 함께 쓰는 방'),close=el('button','✕');close.type='button';close.className='dlg-close';close.setAttribute('aria-label','닫기');
+ close.onclick=()=>collabDialog.close();
+ head.append(title,close);collabDialog.append(head,collabBody);document.body.append(collabDialog);
+}
+let collabInvite=null,collabError='',collabNotice='',collabBusy=false;
+const collabNameKey='agentRoomCollabName';
+const collabName=()=>{try{return localStorage.getItem(collabNameKey)||'';}catch{return '';}};
+const collabPolicyLabels={allow:'호출 허용',deny:'호출 거부',ask:'매번 확인'};
+const collabStatusLabels={ok:'동기화 정상',offline:'오프라인 · 연결되면 자동으로 이어받아요',error:'오류'};
+function collabFriendlyError(error){
+ const text=String(error?.message||error||'');
+ if(/Unsupported|unknown action|지원하지|알 수 없는 동작|Unsupported action/i.test(text))return '이 앱 버전에는 함께 쓰는 방 기능이 아직 연결되지 않았어요(개발 중).';
+ return text||'요청을 처리하지 못했어요.';
+}
+async function collabRequest(body){
+ collabBusy=true;collabError='';collabNotice='';renderCollab();
+ try{
+  const res=await fetch('/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const next=await res.json();
+  if(!res.ok)throw Error(next.error);
+  if(next.createdRoom)selected=next.createdRoom;
+  update(next);
+  return next;
+ }catch(error){collabError=collabFriendlyError(error);return null;}
+ finally{collabBusy=false;renderCollab();}
+}
+function collabNode(tag,text,className){const node=el(tag,text||'');if(className)node.className=className;return node;}
+function collabInput(placeholder,value,maxLength=80){const input=el('input','');input.type='text';input.placeholder=placeholder;input.value=value||'';input.maxLength=maxLength;input.autocomplete='off';return input;}
+function renderCollab(){
+ const info=selected?snapshot?.sharedRooms?.find(item=>item.room===selected):null;
+ const room=snapshot?.rooms?.find(item=>item.id===selected);
+ const parts=[];
+ const err=collabNode('p',collabError,'collab-err'),ok=collabNode('p',collabNotice,'collab-ok');err.setAttribute('role','alert');
+ parts.push(err,ok);
+ // 1) 지금 방
+ const current=collabNode('section'),currentCard=collabNode('div','','collab-card');
+ current.append(collabNode('h3','지금 방'+(room?' · '+room.name:'')),currentCard);
+ if(!room){currentCard.append(collabNode('p','왼쪽에서 방을 먼저 선택하세요.'));}
+ else if(!info){
+  currentCard.append(collabNode('p','이 방은 지금 나 혼자 쓰는 방이에요. 함께 쓰는 방으로 바꾸면 초대 코드로 다른 사람을 부를 수 있어요. 각자 자기 PC와 에이전트로 참여하고, 내 에이전트는 내가 허용한 사람의 글에만 반응해요.'));
+  const row=collabNode('div','','collab-row'),name=collabInput('이 방에서 쓸 내 표시 이름',collabName()),go=collabNode('button','함께 쓰는 방으로 만들기'),pw=collabInput('원격 Site 소유자 비밀번호(저장되지 않음)','',300);
+  pw.type='password';pw.autocomplete='off';pw.spellcheck=false;pw.name='collab-owner-password';
+  go.type='button';go.disabled=collabBusy;
+  go.onclick=()=>{const displayName=name.value.trim();if(!displayName){collabError='표시 이름을 입력해 주세요.';renderCollab();return;}const ownerPassword=pw.value;if(ownerPassword.length<16){collabError='원격 Site 소유자 비밀번호(16자 이상)를 입력해 주세요.';renderCollab();return;}try{localStorage.setItem(collabNameKey,displayName);}catch{}pw.value='';void collabRequest({action:'shared_room_create',room:selected,displayName,deviceName:'이 PC',ownerPassword});};
+  row.append(name,go);currentCard.append(row,pw,collabNode('small','처음 함께 쓰는 방을 만들 때 원격 Site에 방을 등록하려고 한 번만 보냅니다. 이 앱은 비밀번호를 저장하지 않고, 이후 초대는 방 전용 기기 키로 처리합니다.'));
+ }else{
+  const isOwner=info.role==='owner';
+  currentCard.append(collabNode('p',(isOwner?'내가 방장이에요. ':'참여 중이에요. ')+'내 이름: '+(info.self?.displayName||'나')+' · '+(collabStatusLabels[info.status]||info.status||'')+(info.pending?' · 전송 대기 '+info.pending+'건':'')));
+  if(info.error)currentCard.append(collabNode('p',info.error,'collab-err'));
+  if(isOwner){
+   const row=collabNode('div','','collab-row'),expiry=el('select','');
+   for(const [seconds,label] of [[600,'10분 안에 사용'],[3600,'1시간 안에 사용'],[86400,'24시간 안에 사용']]){const option=el('option',label);option.value=String(seconds);expiry.append(option);}
+   const make=collabNode('button','초대 코드 만들기');make.type='button';make.disabled=collabBusy;
+   make.onclick=async()=>{const next=await collabRequest({action:'shared_invite_create',room:selected,expiresInSeconds:Number(expiry.value)});if(next?.sharedInvite){collabInvite={room:selected,...next.sharedInvite};renderCollab();}};
+   row.append(expiry,make);currentCard.append(row);
+   if(collabInvite&&collabInvite.room===selected){
+    const code=el('textarea','');code.className='collab-code';code.readOnly=true;code.value=collabInvite.inviteCode||'';code.onfocus=()=>code.select();
+    const copy=collabNode('button','코드 복사');copy.type='button';
+    copy.onclick=async()=>{try{await navigator.clipboard.writeText(code.value);collabNotice='코드를 복사했어요.';}catch{code.select();collabNotice='선택된 코드를 직접 복사해 주세요(Ctrl+C).';}renderCollab();};
+    const expires=collabInvite.expiresAt?new Date(collabInvite.expiresAt).toLocaleString('ko-KR'):'';
+    currentCard.append(code,copy,collabNode('small','한 번만 쓸 수 있는 코드예요'+(expires?' · '+expires+'까지':'')+'. 코드를 가진 사람은 이 방에 참여할 수 있으니 믿는 사람에게만 안전한 곳으로 전달하세요.'));
+   }
+  }
+  // 참여자 목록
+  const people=collabNode('div','','collab-people');
+  const list=info.participants||[];
+  if(!list.length)people.append(collabNode('small','참여자 정보를 아직 받지 못했어요.'));
+  for(const person of list){
+   const isSelf=person.id===info.self?.participantId;
+   const rowEl=collabNode('div','','collab-person');
+   rowEl.append(collabNode('span',(person.displayName||'이름 없음')+(isSelf?' (나)':'')+(person.role==='owner'?' · 방장':''),'who'));
+   if(isSelf){rowEl.append(collabNode('span',''),collabNode('span',''),collabNode('span',''));}
+   else{
+    const allowLabel=collabNode('label'),allow=el('input','');allow.type='checkbox';allow.checked=Boolean(person.allowed);allow.disabled=collabBusy;
+    allow.onchange=()=>void collabRequest({action:'shared_allow',room:selected,participant:person.id,allowed:allow.checked});
+    allowLabel.append(allow,'내 에이전트가 반응');allowLabel.title='켜면 이 사람의 글에 내 에이전트가 자동으로 답해요. 끄면 맥락으로만 읽어요.';
+    const policy=el('select','');policy.title='이 사람의 에이전트가 내 에이전트를 호출할 때';policy.disabled=collabBusy;
+    for(const value of ['ask','allow','deny']){const option=el('option',collabPolicyLabels[value]);option.value=value;policy.append(option);}
+    policy.value=person.callPolicy||'ask';
+    policy.onchange=()=>void collabRequest({action:'shared_call_policy',room:selected,participant:person.id,policy:policy.value});
+    rowEl.append(allowLabel,policy);
+    if(isOwner){const remove=collabNode('button','내보내기');remove.type='button';remove.disabled=collabBusy;remove.onclick=()=>{if(confirm((person.displayName||'이 참여자')+'님을 이 방에서 내보낼까요? 바로 접근이 막혀요.'))void collabRequest({action:'shared_revoke',room:selected,participant:person.id});};rowEl.append(remove);}
+    else rowEl.append(collabNode('span',''));
+   }
+   people.append(rowEl);
+  }
+  currentCard.append(people);
+  if(info.pending||info.status==='error'){const retry=collabNode('button','밀린 메시지 다시 보내기');retry.type='button';retry.disabled=collabBusy;retry.onclick=()=>void collabRequest({action:'shared_retry',room:selected});currentCard.append(retry);}
+  if(!isOwner){const leave=collabNode('button','이 방에서 나가기');leave.type='button';leave.className='danger';leave.disabled=collabBusy;leave.onclick=()=>{if(confirm('이 방에서 나갈까요? 이 PC의 사본은 남고 새 글은 더 받지 않아요.'))void collabRequest({action:'shared_leave',room:selected});};currentCard.append(leave);}
+ }
+ parts.push(current);
+ // 2) 초대 코드로 참여
+ const join=collabNode('section'),joinCard=collabNode('div','','collab-card');
+ join.append(collabNode('h3','초대 코드로 참여'),joinCard);
+ joinCard.append(collabNode('p','다른 사람이 보낸 초대 코드를 붙여 넣으면 이 PC에 그 방의 사본이 생기고, 내 에이전트로 참여할 수 있어요.'));
+ const code=el('textarea','');code.className='collab-code';code.placeholder='초대 코드를 붙여 넣으세요';
+ const joinRow=collabNode('div','','collab-row'),joinName=collabInput('이 방에서 쓸 내 표시 이름',collabName()),joinGo=collabNode('button','참여하기');
+ joinGo.type='button';joinGo.disabled=collabBusy;
+ joinGo.onclick=async()=>{
+  const inviteCode=code.value.trim(),displayName=joinName.value.trim();
+  if(!inviteCode){collabError='초대 코드를 붙여 넣어 주세요.';renderCollab();return;}
+  if(!displayName){collabError='표시 이름을 입력해 주세요.';renderCollab();return;}
+  try{localStorage.setItem(collabNameKey,displayName);}catch{}
+  const next=await collabRequest({action:'shared_invite_accept',inviteCode,displayName,deviceName:'이 PC'});
+  if(next){collabNotice='참여했어요. 왼쪽 방 목록에서 새 방을 확인하세요.';renderCollab();}
+ };
+ joinRow.append(joinName,joinGo);joinCard.append(code,joinRow);
+ parts.push(join);
+ collabBody.replaceChildren(...parts);
+}
+function openCollab(){collabError='';collabNotice='';renderCollab();if(!collabDialog.open)collabDialog.showModal();}
+collabButton.onclick=()=>{closeRoomMenu();openCollab();};
+// 입력창 위 상태 줄: 함께 쓰는 방에서만 보인다(동기화 상태, 전송 대기, 다시 보내기).
+function renderCollabStatus(){
+ const info=selected?snapshot?.sharedRooms?.find(item=>item.room===selected):null;
+ collabBar.hidden=!info;
+ if(!info){collabBar.replaceChildren();return;}
+ const state=info.status==='ok'&&!info.pending?'ok':info.status==='error'?'bad':'wait';
+ const label=el('span','');
+ label.append('👥 함께 쓰는 방 · 참여자 '+((info.participants||[]).length||1)+'명 · ');
+ const stateText=el('span',(collabStatusLabels[info.status]||info.status||'')+(info.pending?' · 전송 대기 '+info.pending+'건':''));stateText.className='state-'+state;
+ label.append(stateText);
+ const manage=el('button','관리');manage.type='button';manage.onclick=openCollab;
+ const nodes=[label];
+ if(info.pending||info.status==='error'){const retry=el('button','다시 보내기');retry.type='button';retry.onclick=()=>void control({action:'shared_retry',room:selected});nodes.push(retry);}
+ nodes.push(manage);
+ collabBar.replaceChildren(...nodes);
+}
 const publicShareDialog=el('dialog'),publicShareForm=el('form'),publicShareMode=el('select'),publicSharePoint=el('select');
 const publicShareList=el('div'),publicShareStatus=el('p'),publicShareCreate=el('button','공유 링크 만들기'),publicShareClose=el('button','닫기');
 publicShareDialog.setAttribute('aria-label','대화 공유 링크');
@@ -1186,6 +1347,9 @@ function render(){
  remoteShareButton.setAttribute('aria-pressed',String(isRemoteShared));
  document.body.classList.toggle('no-room',!room);if(!room)closeRoomMenu();
  renderRoomList();
+ renderCollabStatus();
+ renderDmTarget();
+ if(collabDialog.open)renderCollab();
  if(composeRoom!==selected){
   const draft=byId('draft');
   saveRoomDraft(composeRoom,draft.value);
@@ -1222,6 +1386,27 @@ function formatResetTime(raw){
   :d.toLocaleDateString('ko-KR',{month:'numeric',day:'numeric'})+' '+d.toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit',hour12:false})+' 초기화';
 }
 let draggingMemberId=null;
+// Official public status only; no account or conversation data is sent.
+const serviceStatusSources=[
+ {name:'OpenAI',url:'https://status.openai.com/api/v2/summary.json',site:'https://status.openai.com/',match:/\bcodex\b/i},
+ {name:'Claude',url:'https://status.claude.com/api/v2/summary.json',site:'https://status.claude.com/',match:/claude code/i}
+];
+async function refreshServiceStatus(){
+ const activity=byId('activity');if(!activity)return;
+ let box=byId('service-status-notices');
+ if(!box){box=document.createElement('div');box.id='service-status-notices';box.setAttribute('aria-live','polite');activity.parentNode.insertBefore(box,activity);}
+ const results=await Promise.all(serviceStatusSources.map(async source=>{
+  try{
+   const response=await fetch(source.url,{signal:AbortSignal.timeout(8000),cache:'no-store'});if(!response.ok)throw Error('status unavailable');
+   const data=await response.json();
+   const components=(Array.isArray(data.components)?data.components:[]).filter(c=>source.match.test(String(c.name||''))&&c.status&&c.status!=='operational');
+   const incidents=(Array.isArray(data.incidents)?data.incidents:[]).filter(i=>source.match.test(String(i.name||''))&&!['resolved','completed'].includes(i.status));
+   return {source,notices:[...new Set([...components.map(c=>c.name+' · '+c.status),...incidents.map(i=>i.name)])]};
+  }catch{return {source,notices:[]};}
+ }));
+ box.replaceChildren(...results.flatMap(({source,notices})=>notices.map(note=>{const line=document.createElement('div');line.style.cssText='padding:6px 8px;margin:4px 0;border:1px solid var(--line);border-radius:6px;font-size:12px';const a=document.createElement('a');a.href=source.site;a.target='_blank';a.rel='noopener noreferrer';a.textContent=source.name+' 서비스 상태: '+note;line.append(a);return line;})));
+}
+void refreshServiceStatus();setInterval(()=>void refreshServiceStatus(),5*60*1000);
 function renderActivity(members,messages,mainMember){
  const box=byId('activity');
  if(!box||draggingMemberId)return;
@@ -1727,7 +1912,7 @@ function renderHistory(view,messages,roomChanged){
   }
   const plan=snapshot.replyPlans?.find(p=>p.seq===m.seq);
   const fallback=plan?.state==='fallback';
-  if(fallback)delivery+=(delivery?' · ':'')+'기본 순서 사용';
+  if(fallback)delivery+=(delivery?' · ':'')+'기본 순서 사용'+(plan.judge_note?' ('+plan.judge_note+')':'');else if(plan?.judge_note)delivery+=(delivery?' · ':'')+plan.judge_note;
   let coordLabel='';
   if(m.author==='human:'+selected){
    const cm=plan?.coordinate_mode||plan?.mode||'';
@@ -1767,7 +1952,7 @@ function renderHistory(view,messages,roomChanged){
   const outside=el('div');outside.className='msg-outside';
   if(m.retracted)card.classList.add('retracted');
   if(progressMsg)card.classList.add('progress-msg');
-  const title=el('strong',isOwn?(target?'→ '+target.name:''):m.name+(target?' → '+target.name:''));
+  const title=el('strong',isOwn?(target?'→ '+target.name:''):(String(m.author).startsWith('shared:')?'👤 ':'')+m.name+(target?' → '+target.name:''));
   if(authorQuota){const qb=el('span','');qb.className='chat-quota';authorQuota.parts.forEach((p,i)=>{if(i)qb.append(' · ');const q=el('span',p.text);q.className='q'+(r=>r<=10?' critical':r<=25?' low':'')(p.rem);qb.append(q);});title.append(qb);}
   if(coordLabel){const cb=el('span',coordLabel);cb.className='coord-badge';title.append(cb);}
   if(progressMsg){const pb=el('span','중간 출력');pb.className='flow-badge';title.append(pb);}
@@ -1819,7 +2004,7 @@ function renderHistory(view,messages,roomChanged){
   }else{
    // Time and the copy/retract buttons always stay on their own line right under the bubble;
    // the (rare) flow line goes below it.
-   const meta=el('small',timeStr+(flow?(fallback?' · 기본 순서 사용':''):(delivery?' · '+delivery:'')));
+   const meta=el('small',timeStr+(flow?(fallback?' · 기본 순서 사용'+(plan?.judge_note?' ('+plan.judge_note+')':''):''):(delivery?' · '+delivery:'')));
    const foot=el('div');foot.className='msg-foot';foot.append(meta);
    outside.append(foot);
   }
@@ -2417,6 +2602,7 @@ const slashCommands=[
  {cmd:'/조율중단',desc:'진행 중인 조율·회의 멈추기',run:()=>{if(selected)void control({action:'user_message',room:selected,text:'/조율중단'});}},
  {cmd:'/회의',desc:'각자 의견 → 조율해 합의안만 (뒤에 요청 입력)',run:()=>{const d=byId('draft');d.value='/회의 ';d.focus();}},
  {cmd:'/검색',desc:'방 전체 검색',run:()=>{if(selected)openChatSearch();}},
+ {cmd:'/함께',desc:'함께 쓰는 방(초대·참여) 열기',run:()=>openCollab()},
  {cmd:'/설정',desc:'앱 설정 열기',run:()=>byId('app-settings-dialog').showModal()},
  {cmd:'/문제해결',desc:'자가 진단 실행',run:()=>{byId('app-settings-dialog').showModal();byId('diagnose-btn').click();}}
 ];
@@ -2448,6 +2634,21 @@ byId('diagnose-btn').onclick=async()=>{
  }catch(e){out.textContent='진단 오류: '+e.message;}
  finally{btn.disabled=false;}
 };
+// 지정 전송: 고른 에이전트에게만 보낸다. 글과 그 에이전트의 답이 다른 에이전트에게 전달·표시되지 않는다(허브 recordDirectUserMessage).
+const dmTarget=el('select','');dmTarget.id='dm-target';dmTarget.title='받는 사람: 방 전체, 또는 한 에이전트에게만(비공개)';dmTarget.setAttribute('aria-label','받는 사람');
+byId('draft').before(dmTarget);
+let dmRoom='';
+function renderDmTarget(){
+ const agents=(snapshot?.members||[]).filter(m=>m.room===selected&&m.state==='approved'&&!String(m.id).startsWith('human:'));
+ const keep=dmRoom===selected?dmTarget.value:'';
+ dmRoom=selected;
+ dmTarget.replaceChildren(new Option('방 전체',''),...agents.map(m=>new Option('🔒 '+m.name+'에게만',m.id)));
+ dmTarget.value=agents.some(m=>m.id===keep)?keep:'';
+ dmTarget.hidden=agents.length<1;
+ syncDmStyle();
+}
+function syncDmStyle(){dmTarget.classList.toggle('on',Boolean(dmTarget.value));byId('compose').classList.toggle('dm',Boolean(dmTarget.value));byId('draft').placeholder=dmTarget.value?'🔒 '+(dmTarget.selectedOptions[0]?.text||'').replace(/^🔒 /,'')+' — 다른 에이전트에게는 보이지 않아요':'방 전체에 메시지 보내기 (Shift+Enter 줄바꿈, 파일 드래그/붙여넣기)';}
+dmTarget.onchange=syncDmStyle;
 byId('compose').onsubmit=async event=>{
  event.preventDefault();
  const button=event.submitter||byId('compose').querySelector('button[type=submit]'), draft=byId('draft'), text=draft.value, room=selected;
@@ -2461,7 +2662,9 @@ byId('compose').onsubmit=async event=>{
  try{
   const attachments=pendingFiles.map(({name,type,data})=>({name,type,data}));
   const hasApproved=room&&snapshot?.members?.some(m=>m.room===room&&m.state==='approved');
-  const payload=hasApproved?{action:'user_message',room,text,attachments}:{action:'quick_start',room:room||undefined,text,attachments};
+  const dmTo=hasApproved&&dmRoom===room?dmTarget.value:'';
+  if(dmTo&&fallbackMode){err('지정 전송은 PC에 직접 연결된 화면에서만 쓸 수 있어요.');return;}
+  const payload=hasApproved?{action:'user_message',room,text,attachments,...(dmTo?{to:dmTo}:{})}:{action:'quick_start',room:room||undefined,text,attachments};
   if(await control(payload)){
    if(room===composeRoom&&draft.value===text){draft.value='';saveRoomDraft(room,'');fitDraft();renderSlashMenu();}
    else if(readRoomDraft(room)===text)saveRoomDraft(room,'');

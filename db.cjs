@@ -31,6 +31,9 @@ function initDb(rootDir) {
   const db = new DatabaseSync(path.join(local, 'rooms.db'));
   db.exec(`
     PRAGMA journal_mode=WAL;
+    CREATE TABLE IF NOT EXISTS shared_room_cursors(room TEXT PRIMARY KEY, cursor INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS shared_room_events(room TEXT NOT NULL, seq INTEGER NOT NULL, event_id TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(room,seq), UNIQUE(room,event_id));
+    CREATE TABLE IF NOT EXISTS shared_room_outbox(room TEXT NOT NULL, request_id TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(room,request_id));
     CREATE TABLE IF NOT EXISTS rooms(id TEXT PRIMARY KEY,name TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS members(id TEXT PRIMARY KEY,room TEXT NOT NULL,name TEXT NOT NULL,state TEXT NOT NULL,since INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS messages(seq INTEGER PRIMARY KEY, room TEXT NOT NULL,author TEXT NOT NULL,request TEXT NOT NULL,body TEXT NOT NULL,created TEXT NOT NULL, UNIQUE(author,request));
@@ -109,6 +112,7 @@ function initDb(rootDir) {
   if (!replyPlanColumns.has('max_rounds')) db.exec('ALTER TABLE reply_plans ADD COLUMN max_rounds INTEGER NOT NULL DEFAULT 3');
   if (!replyPlanColumns.has('judge_ms')) db.exec('ALTER TABLE reply_plans ADD COLUMN judge_ms INTEGER');
   if (!replyPlanColumns.has('wrap_up')) db.exec('ALTER TABLE reply_plans ADD COLUMN wrap_up INTEGER NOT NULL DEFAULT 1');
+  if (!replyPlanColumns.has('judge_note')) db.exec('ALTER TABLE reply_plans ADD COLUMN judge_note TEXT');
   if (!replyPlanColumns.has('instructions')) db.exec("ALTER TABLE reply_plans ADD COLUMN instructions TEXT NOT NULL DEFAULT '[]'");
   db.exec(`CREATE TABLE IF NOT EXISTS coordination_turns (
     seq INTEGER NOT NULL, member TEXT NOT NULL, position INTEGER NOT NULL,

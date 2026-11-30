@@ -3,6 +3,7 @@ import pageHtml from '../page.html';
 import {manifest,serviceWorker} from '../pwa.mjs';
 import {icons} from '../icons.mjs';
 import {pushSettings,sendReplyPush} from './push.mjs';
+import {handleSharedRoom} from '../shared-room.mjs';
 
 const COOKIE_NAME='ar_owner';
 
@@ -69,6 +70,12 @@ export default {
   async fetch(request,env,ctx){
     const url=new URL(request.url);
     const route=url.pathname;
+    if(route.startsWith('/api/shared/v1/')){
+      const origin=request.headers.get('origin');
+      if(origin&&origin!==url.origin)return new Response(null,{status:403});
+      const creating=route==='/api/shared/v1/rooms'&&request.method==='POST';
+      return handleSharedRoom(request,env.DB,creating&&await isOwnerSignedIn(request,env));
+    }
     if(route.startsWith('/share/'))return handlePublicShare(request,env);
     if(route==='/api/room/device/share')return handleRoom(request,env);
 

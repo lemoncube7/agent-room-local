@@ -20,3 +20,6 @@
 | `smoke-test.cjs`, `remote-site/smoke-test.mjs`, `cloudflare-setup-test.cjs` | 핵심 통합/회귀 스모크 테스트 |
 
 > 상위 목차: [ARCHITECTURE.md](../../ARCHITECTURE.md)
+- `remote-site/shared-room.mjs`는 다인 협업용 Worker API를 담당한다. 방 범위의 기기 인증, 일회 초대, 메시지 원장과 재전송 중복 방지를 기존 개인 원격 연결 API와 별도 경로에서 처리한다. PC 동기화 계약은 [다중 PC 설계서](../../MULTI-NODE-DESIGN.md)의 P1 ↔ P2 ↔ P3 절을 따른다.
+- `hub.cjs`와 `shared-sync.cjs`는 PC 화면의 공유 방을 Worker에 연결한다. `shared_room_create`는 현재 방, 표시 이름, 기기 이름과 Site 소유자 비밀번호(`ownerPassword`)를 받아 서버 방을 만든다. 이후 비밀번호는 저장하지 않고 방 전용 키를 로컬 DB에 보관한다. `shared_invite_create`는 일회용 코드와 만료 시각을, `shared_invite_accept`는 참여한 로컬 방 ID(`createdRoom`)와 상태를 돌려준다. PC 화면은 `sharedRooms`에서 역할·작성자·전송 대기·동기화 상태를 읽는다. 참여자 목록은 인증된 메시지를 수신한 작성자로 채운다.
+- 일반 채팅 전송은 연결된 방에서 Worker에 텍스트를 보내고, Worker가 발급한 이벤트를 PC가 다시 읽어 대화에 표시한다. 연결 실패 후에는 저장한 요청 ID와 커서로 재개한다. 처음 불러온 대화는 실행 대기열에 넣지 않는다. 이후 메시지는 Worker가 인증한 작성자 ID를 `shared-permissions.cjs`에 넘겨 허용된 작성자의 글만 로컬 에이전트를 깨운다. 개인 원격 동기화와 새 공개 링크에서 협업 방을 제외한다. 현재 Worker 원장에는 사람이 보낸 텍스트가 기록되며 에이전트 답변은 로컬 방에 남는다.

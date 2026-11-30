@@ -1,0 +1,37 @@
+'use strict';
+const assert = require('node:assert/strict');
+const {DatabaseSync} = require('node:sqlite');
+const {cursor, applyPage, syncOnce, createClient, enqueue, flushOutbox} = require('./shared-sync.cjs');
+async function main() {
+  const db = new DatabaseSync(':memory:');
+  db.exec('CREATE TABLE shared_room_cursors(room TEXT PRIMARY KEY,cursor INTEGER NOT NULL DEFAULT 0); CREATE TABLE shared_room_events(room TEXT NOT NULL,seq INTEGER NOT NULL,event_id TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(room,seq),UNIQUE(room,event_id))');
+  db.exec('CREATE TABLE shared_room_outbox(room TEXT NOT NULL,request_id TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(room,request_id))');
+  const a={id:'a',seq:1,text:'first'}, b={id:'b',seq:2,text:'second'};
+  assert.equal(applyPage(db,'room',[a,b]),2);
+  assert.equal(applyPage(db,'room',[a,b]),2);
+  assert.throws(()=>applyPage(db,'room',[{id:'c',seq:3},{id:'x',seq:2}]));
+  assert.equal(cursor(db,'room'),2);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM shared_room_events WHERE room=?').get('room').n,2);
+  await assert.rejects(syncOnce(db,'room',async()=>{throw Error('offline');}));
+  assert.equal(await syncOnce(db,'room',async(room,after)=>{assert.equal(after,2);return [{id:'c',seq:3}];}),3);
+  assert.equal(cursor(db,'other'),0);
+  const calls=[];
+  const client=createClient('https://example.com',async(url,options)=>{calls.push({url,options});return {ok:true,json:async()=>url.includes('/join')?{roomId:'room',deviceKey:'secret'}:{events:[{roomId:'room',eventId:'d',seq:4}],nextAfter:4,hasMore:false}};});
+  assert.equal((await client.join('room',{inviteToken:'invite',displayName:'A',deviceName:'PC'})).roomId,'room');
+  assert.equal(await syncOnce(db,'room',(room,after)=>client.events(room,'secret',after)),4);
+  assert.match(calls[1].url,/after=3/);
+  assert.equal(calls[1].options.headers.Authorization,'Bearer secret');
+  assert.throws(()=>applyPage(db,'room',[{roomId:'room',eventId:'e',seq:5}],6));
+  assert.equal(cursor(db,'room'),4);
+  assert.throws(()=>createClient('http://example.com'));
+  const message={requestId:'req-1',kind:'message',text:'hello'};
+  enqueue(db,'room',message); enqueue(db,'room',message);
+  assert.throws(()=>enqueue(db,'room',{...message,text:'different'}));
+  await assert.rejects(flushOutbox(db,'room','key',{send:async()=>{throw Error('offline');}}));
+  assert.equal(db.prepare('SELECT count(*) AS n FROM shared_room_outbox').get().n,1);
+  await flushOutbox(db,'room','key',{send:async(room,key,body)=>{assert.deepEqual(body,message);return {event:{roomId:room,requestId:body.requestId}};}});
+  assert.equal(db.prepare('SELECT count(*) AS n FROM shared_room_outbox').get().n,0);
+  db.close();
+  console.log('Passed: shared cursor, duplicate replay, rollback, room isolation and reconnect.');
+}
+main().catch(error=>{console.error(error);process.exitCode=1;});

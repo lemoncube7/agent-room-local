@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {handleRoom,handlePublicShare,handleHostedShare} from './handler.mjs';
+import {handleSharedRoom} from './shared-room.mjs';
 import relay from '../remote-sync.cjs';
 
 const db=new DatabaseSync(':memory:');
@@ -18,6 +19,49 @@ const make=(sql,args=[])=>({
 const key='test-only-device-key-with-32-characters';
 const env={REMOTE_DEVICE_KEY:key,REMOTE_OWNER_ID:'owner',DB:{prepare:make,batch:ops=>Promise.all(ops.map(op=>op.run()))}};
 const origin='https://agent-room.test';
+{
+const sharedPrepared=(sql,args=[])=>{
+ const stmt=db.prepare(sql);
+ const runSync=()=>({meta:stmt.run(...args)});
+ return {bind:(...values)=>sharedPrepared(sql,values),runSync,run:async()=>runSync(),first:async()=>stmt.get(...args),all:async()=>({results:stmt.all(...args)})};
+};
+const sharedDb={prepare:sharedPrepared,batch:async ops=>{
+ db.exec('BEGIN');
+ try{const results=ops.map(op=>op.runSync());db.exec('COMMIT');return results;}
+ catch(error){db.exec('ROLLBACK');throw error;}
+}};
+const shared=(path,{method='GET',key,body,owner=false}={})=>handleSharedRoom(new Request(origin+'/api/shared/v1/rooms'+path,{
+ method,headers:key?{Authorization:'Bearer '+key}:{},body:body===undefined?undefined:JSON.stringify(body)
+}),sharedDb,owner);
+const createShared={method:'POST',body:{name:'Shared',displayName:'Owner',deviceName:'Owner PC'}};
+assert.equal((await shared('',createShared)).status,403);
+const sharedOwner=await (await shared('',{...createShared,owner:true})).json();
+const sharedPath='/'+sharedOwner.roomId;
+const invite=await (await shared(sharedPath+'/invites',{method:'POST',key:sharedOwner.deviceKey,body:{expiresInSeconds:60}})).json();
+const claim={method:'POST',body:{inviteToken:invite.inviteToken,displayName:'Guest',deviceName:'Guest PC'}};
+const claims=await Promise.all([shared(sharedPath+'/join',claim),shared(sharedPath+'/join',claim)]);
+assert.deepEqual(claims.map(r=>r.status).sort(),[201,409]);
+const joined=await claims.find(r=>r.status===201).json();
+assert.equal(db.prepare('SELECT count(*) n FROM shared_devices').get().n,2);
+assert.notEqual(db.prepare('SELECT key_hash FROM shared_devices WHERE id=?').get(joined.deviceId).key_hash,joined.deviceKey);
+const message={method:'POST',key:joined.deviceKey,body:{requestId:'same',kind:'message',text:'Hello',authorId:sharedOwner.participantId}};
+const first=await shared(sharedPath+'/events',message);
+assert.equal(first.status,201);
+const accepted=(await first.json()).event;
+assert.equal(accepted.authorId,joined.participantId);
+assert.equal(accepted.deviceId,joined.deviceId);
+assert.equal(accepted.seq,1);
+assert.deepEqual((await (await shared(sharedPath+'/events',message)).json()).event,accepted);
+assert.equal((await shared(sharedPath+'/events',{...message,body:{...message.body,text:'Different'}})).status,409);
+assert.equal((await shared(sharedPath+'/events',{...message,body:{...message.body,kind:'call'}})).status,400);
+assert.equal((await shared('/other/events',{key:joined.deviceKey})).status,403);
+assert.deepEqual(await (await shared(sharedPath+'/events?after=1',{key:sharedOwner.deviceKey})).json(),{events:[],nextAfter:1,hasMore:false});
+assert.equal((await shared(sharedPath+'/participants/'+joined.participantId,{method:'DELETE',key:joined.deviceKey})).status,403);
+assert.equal((await shared(sharedPath+'/participants/'+joined.participantId,{method:'DELETE',key:sharedOwner.deviceKey})).status,200);
+assert.equal((await shared(sharedPath+'/events',{key:joined.deviceKey})).status,403);
+assert.equal((await shared(sharedPath+'/events',message)).status,403);
+console.log('Passed: shared room invite race, authenticated authorship, idempotent writes, cursor and revocation.');
+}
 const browser={'oai-authenticated-user-id':'owner',origin};
 const device={'x-agent-room-key':key};
 const call=(route,headers,body)=>handleRoom(new Request(origin+'/api/room/'+route,{

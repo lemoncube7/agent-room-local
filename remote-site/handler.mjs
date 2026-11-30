@@ -1,4 +1,4 @@
-export const siteVersion='1.0.18';
+export const siteVersion='1.0.19';
 const json=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'private, no-store'}});
 async function sameSecret(a,b){
   if(typeof a!=='string'||typeof b!=='string'||b.length<32)return false;

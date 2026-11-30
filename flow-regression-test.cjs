@@ -49,7 +49,7 @@ const cleanup=[];
 function makeRoot(prefix='agent-room-flow-'){
   const root=fs.mkdtempSync(path.join(os.tmpdir(),prefix));
   cleanup.push(root);
-  for(const name of ['hub.cjs','db.cjs','limits.cjs','updater.cjs','bridge.cjs','handoff.cjs','managed-codex.cjs','codex-app-server.cjs','codex-ipc.cjs','cli-versions.cjs','index.html','VERSION']){
+  for(const name of ['hub.cjs','shared-sync.cjs','shared-permissions.cjs','db.cjs','limits.cjs','updater.cjs','bridge.cjs','handoff.cjs','managed-codex.cjs','codex-app-server.cjs','codex-ipc.cjs','cli-versions.cjs','index.html','VERSION']){
     const from=path.join(__dirname,name);
     if(fs.existsSync(from))fs.copyFileSync(from,path.join(root,name));
   }
@@ -59,7 +59,7 @@ function makeRoot(prefix='agent-room-flow-'){
   return root;
 }
 function startHub(root,extraEnv={}){
-  const child=spawn(process.execPath,[path.join(root,'hub.cjs')],{
+  const child=spawn(process.execPath,[...(extraEnv.SHARED_TEST_RELAY?['--require',path.join(root,'shared-test-preload.cjs')]:[]),path.join(root,'hub.cjs')],{
     env:{...process.env,ROOM_PORT:'0',AGENT_ROOM_PROJECT:root,...extraEnv},stdio:['ignore','pipe','pipe']
   });
   procs.push(child);
@@ -323,7 +323,105 @@ function remoteShareDefaults(){
   assert.ok(!d.one("SELECT room FROM remote_rooms WHERE room='old-hidden'"));
   d.db.close();
 }
+async function sharedRoomRoundTrip(){
+  const {DatabaseSync}=require('node:sqlite');
+  const {handleSharedRoom}=await import('./remote-site/shared-room.mjs');
+  const db=new DatabaseSync(':memory:');
+  function prepare(sql,args=[]){
+    const stmt=db.prepare(sql);
+    const run=()=>({meta:stmt.run(...args)});
+    return {bind:(...values)=>prepare(sql,values),run,first:()=>stmt.get(...args),all:()=>({results:stmt.all(...args)})};
+  }
+  const adapter={prepare,async batch(ops){
+    db.exec('BEGIN');
+    try{const result=ops.map(op=>op.run());db.exec('COMMIT');return result;}
+    catch(error){db.exec('ROLLBACK');throw error;}
+  }};
+  const origin='https://shared-room.test';
+  const ownerPassword='test-only-owner-password';
+  let dropAcknowledgement=false;
+  const http=require('node:http');
+  const server=http.createServer(async(req,res)=>{
+    try{
+      const chunks=[];
+      for await(const piece of req)chunks.push(piece);
+      const response=await handleSharedRoom(new Request(origin+req.url,{
+        method:req.method,headers:req.headers,body:chunks.length?Buffer.concat(chunks):undefined
+      }),adapter,req.headers.authorization==='Bearer '+ownerPassword);
+      if(dropAcknowledgement&&req.method==='POST'&&req.url.endsWith('/events')){
+        dropAcknowledgement=false;
+        res.writeHead(503,{'Content-Type':'application/json'}).end('{}');
+        return;
+      }
+      res.writeHead(response.status,Object.fromEntries(response.headers)).end(await response.text());
+    }catch(error){res.writeHead(500).end(String(error));}
+  });
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const relay='http://127.0.0.1:'+server.address().port;
+  async function side(){
+    const root=makeRoot();
+    fs.writeFileSync(path.join(root,'shared-test-preload.cjs'),`
+      const nativeFetch=global.fetch;
+      global.fetch=(url,args)=>{
+        const target=new URL(url);
+        if(target.origin==='https://shared-room.test')return nativeFetch(process.env.SHARED_TEST_RELAY+target.pathname+target.search,args);
+        return nativeFetch(url,args);
+      };
+    `);
+    fs.writeFileSync(path.join(root,'local','remote-config.json'),JSON.stringify({site:origin,remoteMode:'off'}));
+    startHub(root,{SHARED_TEST_RELAY:relay});
+    const cfg=await waitHubJson(root);
+    const control=async(action,params={})=>{
+      const response=await fetch(cfg.url+'/control',{method:'POST',headers:{
+        Origin:cfg.url,Cookie:'agent_room='+new URL(cfg.browserUrl).searchParams.get('key'),'Content-Type':'application/json'
+      },body:JSON.stringify({action,...params})});
+      const data=await response.json();
+      assert.ok(response.ok,data.error||String(response.status));
+      return data;
+    };
+    return {control,root};
+  }
+  try{
+    const {control:owner,root:ownerRoot}=await side();
+    const {control:guest}=await side();
+    const created=await owner('create',{name:'Test shared room'});
+    const room=created.createdRoom||created.rooms.find(r=>r.name==='Test shared room').id;
+    await owner('shared_room_create',{room,ownerPassword,displayName:'Owner'});
+    const localDb=new DatabaseSync(path.join(ownerRoot,'local','rooms.db'));
+    try{
+      localDb.prepare("INSERT INTO members(id,room,name,state,paused) VALUES(?,?,?,'approved',0)").run('test-agent',room,'Test Agent');
+      localDb.prepare("INSERT INTO cli_sessions(member,project,provider) VALUES(?,?,'codex')").run('test-agent',ownerRoot);
+    }finally{localDb.close();}
+    const {sharedInvite}=await owner('shared_invite_create',{room});
+    const {joinedRoom}=await guest('shared_invite_accept',{inviteCode:sharedInvite.inviteCode,displayName:'Guest'});
+    dropAcknowledgement=true;
+    const pending=await guest('shared_room_send',{room:joinedRoom,text:'Guest message',request:'shared-test-retry'});
+    assert.equal(pending.sharedRoom.pending,1);
+    const recovered=await guest('shared_retry',{room:joinedRoom});
+    assert.equal(recovered.sharedRoom.pending,0);
+    const received=await owner('shared_retry',{room});
+    const inbound=received.messages.filter(m=>m.body==='Guest message'&&m.name==='Guest');
+    assert.equal(inbound.length,1);
+    assert.ok(received.deliveries.some(d=>d.seq===inbound[0].seq&&d.member==='test-agent'&&d.state==='context_only'));
+    assert.equal(received.sharedRoom.participants[0].allowed,false);
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM shared_events').get().n,1);
+    const pauseDb=new DatabaseSync(path.join(ownerRoot,'local','rooms.db'));
+    try{pauseDb.prepare("UPDATE members SET paused=1 WHERE id='test-agent'").run();}
+    finally{pauseDb.close();}
+    await owner('user_message',{room,text:'Owner reply'});
+    const reply=await guest('shared_retry',{room:joinedRoom});
+    assert.equal(reply.messages.filter(m=>m.body==='Owner reply'&&m.name==='Owner').length,1);
+    await owner('shared_revoke',{room,participant:received.sharedRoom.participants[0].id});
+    assert.equal((await guest('shared_retry',{room:joinedRoom})).sharedRoom.status,'error');
+  }finally{
+    server.closeAllConnections();
+    server.close();
+    db.close();
+  }
+}
 async function main(){
+  await sharedRoomRoundTrip();
+  console.log('Passed: shared room two-hub invite, message exchange, lost acknowledgement recovery, default agent deny, and revocation.');
   subagentParentCallRules();
   remoteShareDefaults();
   const corruptRoot=makeRoot();

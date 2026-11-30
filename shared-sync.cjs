@@ -1,0 +1,79 @@
+'use strict';
+
+// Transport adapters normalize the server protocol to {id, seq, ...} before calling this module.
+function cursor(db, room) {
+  return db.prepare('SELECT cursor FROM shared_room_cursors WHERE room=?').get(room)?.cursor || 0;
+}
+
+function applyPage(db, room, events, nextAfter) {
+  if (typeof room !== 'string' || !room || !Array.isArray(events)) throw Error('Invalid shared room page');
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    let last = cursor(db, room);
+    const findSeq = db.prepare('SELECT event_id,payload FROM shared_room_events WHERE room=? AND seq=?');
+    const findId = db.prepare('SELECT seq,payload FROM shared_room_events WHERE room=? AND event_id=?');
+    const insert = db.prepare('INSERT INTO shared_room_events(room,seq,event_id,payload) VALUES(?,?,?,?)');
+    for (const event of events) {
+      const eventId=event?.eventId || event?.id;
+      if (!event || typeof eventId !== 'string' || !eventId || !Number.isSafeInteger(event.seq) || event.seq < 1 || (event.roomId && event.roomId !== room)) throw Error('Invalid shared event');
+      const payload = JSON.stringify(event);
+      const bySeq = findSeq.get(room, event.seq), byId = findId.get(room, eventId);
+      if (bySeq || byId) {
+        if (!bySeq || !byId || bySeq.event_id !== eventId || byId.seq !== event.seq || bySeq.payload !== payload) throw Error('Conflicting shared event');
+        continue;
+      }
+      if (event.seq <= last) throw Error('Out-of-order shared event');
+      insert.run(room, event.seq, eventId, payload);
+      last = event.seq;
+    }
+    if (nextAfter !== undefined && (!Number.isSafeInteger(nextAfter) || nextAfter !== last)) throw Error('Invalid shared page cursor');
+    db.prepare('INSERT INTO shared_room_cursors(room,cursor) VALUES(?,?) ON CONFLICT(room) DO UPDATE SET cursor=excluded.cursor').run(room,last);
+    db.exec('COMMIT');
+    return last;
+  } catch (error) { db.exec('ROLLBACK'); throw error; }
+}
+
+// A caller may retry after a transport failure: the committed cursor is the only resume point.
+async function syncOnce(db, room, fetchPage) {
+  const page = await fetchPage(room, cursor(db, room));
+  return Array.isArray(page) ? applyPage(db, room, page) : applyPage(db, room, page.events, page.nextAfter);
+}
+
+function createClient(origin, fetchImpl=fetch) {
+  const url=new URL(origin);
+  if(url.protocol!=='https:' || url.username || url.password || url.pathname!=='/' || url.search || url.hash) throw Error('Shared Worker must be an HTTPS origin');
+  const base=url.origin+'/api/shared/v1';
+  const path=room=>'/rooms/'+encodeURIComponent(room);
+  async function request(route, {method='GET',key,body}={}) {
+    const response=await fetchImpl(base+route,{method,redirect:'error',signal:AbortSignal.timeout(10000),headers:{...(key?{Authorization:'Bearer '+key}:{}),...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});
+    const data=await response.json();
+    if(!response.ok) { const error=Error(data?.error?.message || 'Shared room request failed'); error.status=response.status; throw error; }
+    return data;
+  }
+  return {
+    create:(key,info)=>request('/rooms',{method:'POST',key,body:info}),
+    invite:(room,key,expiresInSeconds)=>request(path(room)+'/invites',{method:'POST',key,body:{expiresInSeconds}}),
+    join:(room,info)=>request(path(room)+'/join',{method:'POST',body:info}),
+    events:(room,key,after)=>request(path(room)+'/events?after='+encodeURIComponent(after)+'&limit=100',{key}),
+    send:(room,key,message)=>request(path(room)+'/events',{method:'POST',key,body:message}),
+    revoke:(room,key,participant)=>request(path(room)+'/participants/'+encodeURIComponent(participant),{method:'DELETE',key}),
+    leave:(room,key,device)=>request(path(room)+'/devices/'+encodeURIComponent(device),{method:'DELETE',key})
+  };
+}
+function enqueue(db,room,message) {
+  if (!room || !message || typeof message.requestId !== 'string' || !message.requestId) throw Error('Missing shared request ID');
+  const payload=JSON.stringify(message);
+  const existing=db.prepare('SELECT payload FROM shared_room_outbox WHERE room=? AND request_id=?').get(room,message.requestId);
+  if(existing && existing.payload!==payload) throw Error('Conflicting shared request');
+  db.prepare('INSERT OR IGNORE INTO shared_room_outbox(room,request_id,payload) VALUES(?,?,?)').run(room,message.requestId,payload);
+}
+async function flushOutbox(db,room,key,client) {
+  const rows=db.prepare('SELECT request_id,payload FROM shared_room_outbox WHERE room=? ORDER BY rowid').all(room);
+  for(const row of rows) {
+    const result=await client.send(room,key,JSON.parse(row.payload));
+    if(!result?.event || result.event.requestId!==row.request_id || result.event.roomId!==room) throw Error('Invalid shared send acknowledgement');
+    db.prepare('DELETE FROM shared_room_outbox WHERE room=? AND request_id=? AND payload=?').run(room,row.request_id,row.payload);
+  }
+  return rows.length;
+}
+module.exports = {cursor, applyPage, syncOnce, createClient, enqueue, flushOutbox};

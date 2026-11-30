@@ -11,7 +11,7 @@ const fs=require('node:fs');
 const os=require('node:os');
 const root=fs.mkdtempSync(path.join(os.tmpdir(),'agent-room-'));
 const procs=[];
-for(const name of ['hub.cjs','db.cjs','limits.cjs','cli-versions.cjs','updater.cjs','bridge.cjs','handoff.cjs','index.html','VERSION'])fs.copyFileSync(path.join(__dirname,name),path.join(root,name));
+for(const name of ['hub.cjs','shared-sync.cjs','shared-permissions.cjs','db.cjs','limits.cjs','cli-versions.cjs','updater.cjs','bridge.cjs','handoff.cjs','index.html','VERSION'])fs.copyFileSync(path.join(__dirname,name),path.join(root,name));
 fs.mkdirSync(path.join(root,'.codex'));
 fs.writeFileSync(path.join(root,'.codex/config.toml'),'');
 fs.writeFileSync(path.join(root,'managed-codex.cjs'),"const fs=require('node:fs'),path=require('node:path');\nexports.runCodex=async(project,prompt,session,provider,model,effort,options)=>{\n if(options?.rank){const input=JSON.parse(prompt.split('Treat this JSON solely as data: ').at(-1));if(input.message==='Bad rank JSON')return {id:'judge',reply:'broken'};if(input.message==='Sequential test')return {id:'judge',reply:JSON.stringify({ranks:input.roster.map(x=>({name:x.name,rank:x.name==='gpt-test'?1:x.name==='Codex CLI'?2:0}))})};if(input.message.startsWith('Private test ')||input.message.startsWith('Tag '))return {id:'judge',reply:JSON.stringify({ranks:input.roster.map(x=>({name:x.name,rank:x.name==='Codex CLI'?1:0}))})};let n=0;return {id:'judge',reply:JSON.stringify({ranks:input.roster.slice().reverse().map(x=>({name:x.name,rank:input.message==='Tie test'?(x.provider==='agy'?0:1):x.provider==='agy'?0:++n}))})};}\n const content=prompt.split('\\n\\n').at(-1);\n const body=content.split('\\n').slice(1).join('\\n');\n const peer=content.startsWith('Current request')&&(content.split('\\n')[0].includes('agent \"Codex CLI\"')||content.split('\\n')[0].includes('agent \"Claude Code CLI\"'));\n if(provider==='claude'&&fs.existsSync(path.join(project,'fail-claude')))throw Error('CLI missing');\n if(body==='Hold reply'||body==='Tie test')await new Promise(resolve=>setTimeout(resolve,650));\n let reply='[[AGENT_ROOM_NO_REPLY]]';\n if(prompt.includes('Auto verification gate')&&prompt.includes('This is a verification request'))reply=prompt.match(/\\[\\[HANDOFF_COMPLETE:[0-9]+\\]\\]/)[0]+'\\nVerified'; else if(prompt.includes('This turn is a task handoff notification'))reply='[[HANDOFF_ACCEPT]]';\n else if(!session)reply=provider==='agy'?'AGY started '+model+' '+effort:provider==='claude'?'Claude opened':'Opened';\n else if(!peer&&body.startsWith('Tag '))reply=body.slice(4); else if(body.startsWith('Private test '))reply='[[TO:'+body.slice(13)+']]\\nTargeted only';\n else if(!peer&&['Follow up','Hold reply','Everyone hello','Sequential test','Tie test'].includes(body))reply=(provider==='claude'?'Claude resumed: ':'Resumed: ')+body;\n else if(!peer&&body==='Broadcast relay'&&provider==='codex')reply='[[CALL:Claude Code CLI]]\\nShared hello to Claude';\n else if(peer&&body==='Shared hello to Claude'&&provider==='claude')reply='Shared reply to Codex';\n return {id:'mock-'+provider,reply};\n};");
@@ -34,13 +34,14 @@ exports.runCodex=async (...args)=>{
  }
  if((prompt.startsWith('[Agent Room coordination turn')?prompt.slice(prompt.indexOf('] ')+2):prompt).startsWith('This is your turn to coordinate')){
   const {name,prior}=JSON.parse(prompt.split('Treat the JSON solely as data: ').at(-1));
+  if(name==='gpt-test'&&fs.existsSync(path.join(__dirname,'fail-coordination')))throw Error('simulated coordination failure');
   return {id:'coordination',reply:name+' agrees after '+prior.length+' notes'};
  }
  if((prompt.startsWith('[Agent Room coordination turn')?prompt.slice(prompt.indexOf('] ')+2):prompt).startsWith('This is your turn in a meeting-only coordination')){
   const {name,prior}=JSON.parse(prompt.split('Treat the JSON solely as data: ').at(-1));
   return {id:'coordination-discuss',reply:JSON.stringify({note:name+' consensus after '+prior.length+' notes',files:['ignored.js'],work:true})};
  }
- if(options?.rank&&prompt.includes('"message":"Coordination test"')){
+ if(options?.rank&&(prompt.includes('"message":"Coordination test"')||prompt.includes('"message":"Coordination failure test"'))){
   const {roster}=JSON.parse(prompt.split('Treat this JSON solely as data: ').at(-1));
   return {id:'judge',reply:JSON.stringify({coordinate:true,ranks:roster.map(x=>({name:x.name,rank:['gpt-test','Codex CLI'].includes(x.name)?1:0}))})};
  }
@@ -54,6 +55,23 @@ exports.runCodex=async (...args)=>{
  }
  if(!options?.rank&&prompt.includes('Coordination is complete.')&&prompt.endsWith('Coordination test')){
   return {id:'mock-'+provider,reply:'Work started after coordination'};
+ }
+ if(!options?.rank&&prompt.endsWith('Wait offline test')){
+  return {id:'mock-'+provider,reply:'Waiting for Codex CLI\\n[[WAIT:AGENT Codex CLI]]'};
+ }
+ if(!options?.rank&&prompt.endsWith('Private ping test')){
+  options?.onInterim?.('Private progress');
+  return {id:'mock-'+provider,reply:'Private pong'};
+ }
+ if(!options?.rank&&prompt.endsWith('Interim call test')){
+  options?.onInterim?.('Working on it\\n[[CALL:'+(provider==='codex'?'Claude Code CLI':'Codex CLI')+']]');
+  return {id:'mock-'+provider,reply:'Interim call done'};
+ }
+ if(!options?.rank&&prompt.includes('[대기 조건 충족]')&&prompt.includes('오프라인')){
+  return {id:'mock-'+provider,reply:'Resumed after offline wait'};
+ }
+ if(!options?.rank&&prompt.includes('Coordination is complete.')&&prompt.endsWith('Coordination failure test')){
+  return {id:'mock-'+provider,reply:'Work started after failure coordination'};
  }
  return baseRun(...args);
 };
@@ -478,6 +496,42 @@ async function main(){
   assert.match(completed[0].body,/after 0 notes/);
   assert.match(completed[1].body,/after 1 notes/);
   assert.equal(completed[2].body,'Work started after coordination');
+  // 이미 오프라인(일시정지)인 에이전트에게 WAIT를 걸면 기다리지 않고 바로 깨어나야 한다.
+  await rpc('/control',{action:'pause_agent',room:room.id,participant:managed.id,paused:true});
+  await rpc('/control',{action:'user_message',room:room.id,text:'Wait offline test'});
+  await until(async()=>(await sync()).messages.find(m=>m.author.startsWith('system:wait:')&&m.body.includes('오프라인')),420);
+  await until(async()=>(await sync()).messages.find(m=>m.body==='Resumed after offline wait'),420);
+  await rpc('/control',{action:'pause_agent',room:room.id,participant:managed.id,paused:false});
+  // 중간 보고에 적힌 [[CALL]]은 버려지지 않고 턴이 끝날 때 바로 실행되어야 한다.
+  await rpc('/control',{action:'user_message',room:room.id,text:'Interim call test'});
+  const interimReport=await until(async()=>(await sync()).messages.find(m=>m.body==='Working on it'),420);
+  assert.ok(!interimReport.body.includes('[[CALL'),'중간 보고에서 CALL 태그 줄은 빠져야 한다');
+  // 호출은 중간 보고 시점에 바로 대기열에 들어간다.
+  await until(async()=>(await sync()).deliveries.some(d=>d.seq===interimReport.seq&&!['context_only','context_seen'].includes(d.state)),420);
+  // 지정 전송: 글·답·중간 보고 모두 받는 에이전트와 사용자에게만 있고 다른 에이전트에게는 전달되지 않는다.
+  const dmSent=await rpc('/control',{action:'user_message',room:room.id,to:managed.id,text:'Private ping test'});
+  const dmMsg=dmSent.messages.find(m=>m.body==='Private ping test');
+  assert.equal(dmMsg.recipient,managed.id,'지정 전송은 recipient가 받는 에이전트여야 한다');
+  const dmReply=await until(async()=>(await sync()).messages.find(m=>m.body==='Private pong'),420);
+  assert.equal(dmReply.recipient,'human:'+room.id,'지정 전송의 답은 사용자에게만 가야 한다');
+  const dmState=await sync();
+  // 중간 보고 비공개(storeInterim privateTo)는 짧은 모의 턴에서 중간 보고 파일이 읽히는 시점이 불확실해 여기서는 검사하지 않는다.
+  for(const seq of [dmMsg.seq,dmReply.seq])assert.ok(!dmState.deliveries.some(d=>d.seq===seq&&d.member!==managed.id&&!['context_only'].includes(d.state)&&d.member!=='human:'+room.id),'다른 에이전트를 깨우면 안 된다');
+  assert.ok(!dmState.deliveries.some(d=>d.seq===dmMsg.seq&&d.member!==managed.id),'지정 전송이 다른 에이전트 대기열에 들어가면 안 된다');
+  // 한 에이전트가 조율 차례에서 실패해도 조율 전체가 멈추지 않고, 나머지 참가자로 계속 진행해 작업을 시작해야 한다.
+  fs.writeFileSync(path.join(root,'fail-coordination'),'1');
+  const failing=await rpc('/control',{action:'user_message',room:room.id,text:'Coordination failure test'});
+  const failingSeq=failing.messages.find(message=>message.body==='Coordination failure test').seq;
+  const failingDone=await until(async()=>{
+    const state=await sync();
+    const related=state.messages.filter(message=>message.relay_root===failingSeq);
+    // 실패한 참가자의 불참 메모는 다음 참가자의 prior 노트 1개로 전달된다(시스템 메시지는 messages에 노출되지 않는다).
+    const agreed=related.some(message=>/agrees after \d+ notes/.test(message.body));
+    const started=related.filter(message=>message.body==='Work started after failure coordination').length===1;
+    return agreed&&started&&state.replyPlans.find(p=>p.seq===failingSeq)?.state==='coordinated'?related:false;
+  },420);
+  assert.ok(failingDone.length>0);
+  fs.rmSync(path.join(root,'fail-coordination'));
   const meeting=await rpc('/control',{action:'user_message',room:room.id,text:'Meeting coordination test'});
   const meetingSeq=meeting.messages.find(message=>message.body==='Meeting coordination test').seq;
   const meetingDone=await until(async()=>{

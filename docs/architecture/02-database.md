@@ -14,6 +14,7 @@
   - `relay_root`: 원 요청 `seq`.
 - `deliveries(seq, member, state, priority)`: 에이전트별 전달 상태(`queued`, `ranking`, `submitting`, `working`, `accepted`, `answered`, `context_only`, `context_seen`, `failed`, `coordination_wait`, `coordination_speaking`, `coordination_blocked`).
 - `room_ranking(room, enabled, mode, main_member, judge_provider, judge_model, judge_effort, judge_prompt)`: 응답 모드(`broadcast` | `ranking` | `hierarchy`) 및 판정 설정.
+- `reply_plans.judge_note`: 대체 판정을 썼거나 기본 순서로 넘어간 이유.
 - `reply_plans`, `coordination_turns`: 조율(`opinions`, `coordinating`, `ready`) 상태 및 라운드 순서. 이의(`[CHANGE]`·`[BLOCKED]`)가 있으면 최대 `COORD_MAX_ROUNDS`(6)라운드까지 다시 돈다(`hub.cjs`에서 기존 DB 기본값 3보다 우선).
   - 조율 발언은 각 에이전트의 **메인 세션을 읽기 전용 턴으로 이어서** 돈다(`runCodex(project, prompt, thread, …, {permission:'chat'})`, 웜 세션은 먼저 정리). Codex는 `exec resume`이 `--sandbox`를 거부하므로 `-c sandbox_mode="read-only"`를 쓴다. 아직 세션이 없는 에이전트만 일회성 호출(`rank:true`)로 대신한다. 프롬프트에 원 요청과 직전 방 메시지 12개(`recentRoomMessages`)를 넣고, 조율 메시지는 `storeCoordinationMessage`로 방의 다른 에이전트에게 `context_only` 전달을 만들어 다음 메인 턴에 보이게 한다. 실행을 맡지 않은 참여자의 원 요청 전달도 `context_only`로 남긴다.
 - `remote_rooms(room, since)`, `remote_options`: 원격 공유 방 및 전체 자동 공유(`share_all`).
@@ -27,3 +28,7 @@
 > 상위 목차: [ARCHITECTURE.md](../../ARCHITECTURE.md)
 
 - `agent_waits(member, room, kind, target, label, baseline, model, root, ready)`는 에이전트별 대기 조건 하나와 이벤트 감지 상태를 보관한다. 조건을 소비할 때에는 알림과 전달을 생성하고 대기 행을 삭제하는 작업을 한 트랜잭션으로 처리한다.
+
+- `shared_room_links`는 로컬 방과 Worker 방을 연결하고 방 전용 키, 참가자·기기 ID, 적용 위치를 저장한다. 허브 응답에는 키를 포함하지 않는다. 협업 방에 연결하면 해당 방을 개인 원격 릴레이에서 제외한다.
+- `shared_room_cursors(room,cursor)`와 `shared_room_events(room,seq,event_id,payload)`는 Worker 방별 재개 위치와 수신 이벤트를 저장한다. `shared-sync.cjs`는 한 페이지를 트랜잭션으로 기록하고 중복을 검사한다. 로컬 대화·전달 행과 마지막 적용 위치를 별도의 트랜잭션으로 반영하여 그 사이에 재시작하더라도 재개할 수 있다.
+- `shared_room_outbox(room,request_id,payload)`는 동일 요청 ID로 자동 재시도하고 서버 응답을 확인한 뒤 해당 요청을 삭제한다.

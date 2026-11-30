@@ -612,7 +612,8 @@ function renderPanel(){
    actions.append(settings);
   }
   if(m.provider&&(m.state==='approved'||m.state==='start_failed')){
-   const pause=el('button',m.paused?'▶':'⏸');pause.type='button';pause.className='act-retry';pause.title=m.paused?'재개':'일시정지';pause.setAttribute('aria-label',pause.title);
+    const pause=el('button');pause.type='button';pause.className='act-retry';pause.title=m.paused?'재개':'일시정지';pause.setAttribute('aria-label',pause.title);
+    pause.innerHTML=m.paused?'<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4v16l13-8z"/></svg>':'<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>';
    pause.disabled=[...controlRequests.values()].some(item=>item.target===m.id);
    pause.onclick=async()=>{pause.disabled=true;if(!await sendControl({control:'pause_agent',participant:m.id,paused:!m.paused}))pause.disabled=false;};
    actions.append(pause);
@@ -1505,7 +1506,8 @@ photoInput.onchange=()=>{if(photoInput.files?.length)void addRemoteFiles([...pho
  menu.append(item('🖼 사진·동영상',()=>photoInput.click()),item('📄 파일',()=>void pickRemoteFiles()));
  document.querySelector('#compose-wrap').append(menu);
  function closeMenu(){menu.hidden=true;attachBtn.setAttribute('aria-expanded','false');}
- attachBtn.onclick=event=>{event.stopPropagation();const open=menu.hidden;menu.hidden=!open;attachBtn.setAttribute('aria-expanded',String(open));if(open)menu.firstChild.focus();};
+  attachBtn.addEventListener('pointerdown',event=>{if(document.activeElement===draft)event.preventDefault();});
+  attachBtn.onclick=event=>{event.stopPropagation();const keepInput=document.activeElement===draft;const open=menu.hidden;menu.hidden=!open;attachBtn.setAttribute('aria-expanded',String(open));if(open&&!keepInput)menu.firstChild.focus();};
  document.addEventListener('click',event=>{if(!menu.hidden&&!menu.contains(event.target))closeMenu();});
  document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!menu.hidden){closeMenu();attachBtn.focus();}});
 }
@@ -1559,9 +1561,10 @@ form.onsubmit=async event=>{
   if(!directResponses.has(r))sentWatch.set(sent.id,{at:Date.now(),room:sent.room,text:sent.text.slice(0,24),fullText:sent.text||(sent.attachments.length?'[첨부 '+sent.attachments.length+'개]':'')});
   if(selected!==sent.room&&readRemoteDraft(sent.room)===sent.text)saveRemoteDraft(sent.room,'');
   if(pending===sent)pending=null;
-  const sentNotice=directResponses.has(r)?'PC에 직접 전달했어요.':'Site에 저장했어요. PC가 가져가면 처리됩니다.';
+  const pcFresh=Number.isFinite(lastSnap?.syncedAt)&&Date.now()-lastSnap.syncedAt<75000;
+  const sentNotice=directResponses.has(r)?'PC에 직접 전달했어요.':pcFresh?'Site에 저장했어요. PC가 가져가면 처리됩니다.':'PC가 오프라인이에요. 메시지는 Site에 저장했고 PC가 켜지면 전달돼요.';
   statusLine.textContent=sentNotice;
-  setTimeout(()=>{if(statusLine.textContent===sentNotice)statusLine.textContent='';},4000);
+  setTimeout(()=>{if(statusLine.textContent===sentNotice)statusLine.textContent='';},pcFresh||directResponses.has(r)?4000:9000);
   void refresh();
  }catch(e){
   optimisticMsgs.delete(sent.id);
