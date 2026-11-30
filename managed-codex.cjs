@@ -676,9 +676,19 @@ function invalidateWarm(participant){
   if(entry.cleanupApproval)try{entry.cleanupApproval();}catch{}
 }
 function invalidateWarmJudge(room){
-  const entry=warmJudgePool.get(room);
+  // 같은 방의 보조 판정 호스트(턴 완료 판정, room+'#aux')도 함께 닫는다.
+  for(const key of [room,room+'#aux']){
+    const entry=warmJudgePool.get(key);
+    if(!entry)continue;
+    warmJudgePool.delete(key);
+    clearTimeout(entry.idleTimer);
+    entry.host.close();
+  }
+}
+function dropJudgeHost(key){
+  const entry=warmJudgePool.get(key);
   if(!entry)return;
-  warmJudgePool.delete(room);
+  warmJudgePool.delete(key);
   clearTimeout(entry.idleTimer);
   entry.host.close();
 }
@@ -696,14 +706,24 @@ function codexJudgeConfig(){
   for(const f of codexJudgeFeaturesOff)out.push('-c','features.'+f+'=false');
   return out;
 }
-function ensureWarmJudge(room,project,provider='codex',model=null,effort=null,rulesKey=''){
+let judgeHostFactory=null; // 테스트 전용: 모의 호스트를 끼워 넣는다(judge-reuse-test.cjs).
+function ensureWarmJudge(room,project,provider='codex',model=null,effort=null,rulesKey){
   if(module.exports.runCodex!==runCodex||!project||!fs.existsSync(project))return null;
   // rulesKey(방별 판정 규칙 해시)가 바뀌면 호스트를 새로 만들어 스레드에 쌓인 옛 규칙을 버린다.
-  const cfgKey=JSON.stringify([project,provider,model||'',effort||'',rulesKey||'']);
+  // rulesKey를 모르는 호출(시작 때 예열 prewarmJudge)은 비교하지 않는다. 예전에는 이 호출이 키 불일치로 호스트를 부쉈다.
+  const cfgKey=JSON.stringify([project,provider,model||'',effort||'']);
   let entry=warmJudgePool.get(room);
-  if(entry&&(!entry.host.alive||entry.cfgKey!==cfgKey)){
-    invalidateWarmJudge(room);
+  if(entry&&(!entry.host.alive||entry.cfgKey!==cfgKey||(rulesKey!==undefined&&entry.rulesKey!==undefined&&entry.rulesKey!==rulesKey))){
+    const dead=entry;
+    warmJudgePool.delete(room);clearTimeout(dead.idleTimer);dead.host.close();
     entry=null;
+  }
+  if(entry&&rulesKey!==undefined&&entry.rulesKey===undefined)entry.rulesKey=rulesKey;
+  if(!entry&&judgeHostFactory){
+    const onClosedMock=()=>{const cur=warmJudgePool.get(room);if(cur&&cur.host===mock){warmJudgePool.delete(room);clearTimeout(cur.idleTimer);}};
+    const mock=judgeHostFactory({room,provider,model,effort,onClosed:onClosedMock});
+    entry={host:mock,cfgKey,rulesKey,idleTimer:null};
+    warmJudgePool.set(room,entry);
   }
   if(!entry){
     const [file,...prefix]=cliCommand(provider);
@@ -723,11 +743,11 @@ function ensureWarmJudge(room,project,provider='codex',model=null,effort=null,ru
     }else if(provider==='claude'||provider==='agy'){
       host=createStreamHost(provider,file,prefix,buildStreamArgs(provider,null,model,effort,{rank:true}),project,null,true,onClosed);
     }else return null;
-    entry={host,cfgKey,idleTimer:null};
+    entry={host,cfgKey,rulesKey,idleTimer:null};
     warmJudgePool.set(room,entry);
   }
   clearTimeout(entry.idleTimer);
-  entry.idleTimer=setTimeout(()=>invalidateWarmJudge(room),warmIdleMs);
+  entry.idleTimer=setTimeout(()=>dropJudgeHost(room),warmIdleMs);
   entry.idleTimer.unref?.();
   return entry;
 }
@@ -758,7 +778,7 @@ async function runWarmJudge(room,project,prompt,provider='codex',model=null,effo
         &&turns<JUDGE_MAX_TURNS_ON_THREAD&&lastInput<JUDGE_MAX_INPUT_TOKENS&&age<judgeGapMs(provider);
       // Claude 호스트는 한 대화를 계속 쌓으므로, 전체 입력을 보낼 때 이미 쓴 호스트면 새로 띄운다.
       if(!canDelta&&provider!=='codex'&&hasThread){
-        invalidateWarmJudge(room);
+        dropJudgeHost(room);
         entry=ensureWarmJudge(room,project,provider,model,effort,opts.rulesKey);
         if(!entry||!entry.host.alive)throw Error('Judge host unavailable.');
         host=entry.host;
@@ -769,18 +789,18 @@ async function runWarmJudge(room,project,prompt,provider='codex',model=null,effo
       entry.lastAt=Date.now();
       if(provider!=='codex'&&!reusable){
         // 이어 쓰지 않는 구성: 쓴 호스트를 버리고 깨끗한 예비를 띄운다.
-        invalidateWarmJudge(room);
+        dropJudgeHost(room);
         setImmediate(()=>prewarmJudge(room,project,provider,model,effort));
         return {...result,mode:'full'};
       }
       if(entry.host.alive){
         clearTimeout(entry.idleTimer);
-        entry.idleTimer=setTimeout(()=>invalidateWarmJudge(room),warmIdleMs);
+        entry.idleTimer=setTimeout(()=>dropJudgeHost(room),warmIdleMs);
         entry.idleTimer.unref?.();
       }
       return {...result,mode:canDelta?'delta':'full'};
     }catch{
-      invalidateWarmJudge(room);
+      dropJudgeHost(room);
     }
   }
   return {...(await module.exports.runCodex(project,prompt,null,provider,model,effort,{rank:true})),mode:'exec'};
@@ -1035,4 +1055,4 @@ function discoverModels(project,provider){
   });
 }
 
-module.exports={_judgeTuning:o=>{if(o.gapMs!==undefined)JUDGE_MAX_GAP_MS=o.gapMs;if(o.claudeReuse!==undefined)JUDGE_CLAUDE_REUSE=o.claudeReuse;},runCodex,runWarmTurn,prewarmJudge,runWarmJudge,invalidateWarm,invalidateWarmJudge,closeAllWarm,refreshCodexLimits,refreshAgyLimits,discoverModels,diagnoseCliFailure,cliCommand};
+module.exports={_setJudgeHostFactory:fn=>{judgeHostFactory=fn;},_judgeTuning:o=>{if(o.gapMs!==undefined)JUDGE_MAX_GAP_MS=o.gapMs;if(o.claudeReuse!==undefined)JUDGE_CLAUDE_REUSE=o.claudeReuse;},runCodex,runWarmTurn,prewarmJudge,runWarmJudge,invalidateWarm,invalidateWarmJudge,closeAllWarm,refreshCodexLimits,refreshAgyLimits,discoverModels,diagnoseCliFailure,cliCommand};

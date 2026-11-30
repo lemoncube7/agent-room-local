@@ -16,6 +16,13 @@ fs.mkdirSync(path.join(root,'.codex'));
 fs.writeFileSync(path.join(root,'.codex/config.toml'),'');
 fs.writeFileSync(path.join(root,'managed-codex.cjs'),"const fs=require('node:fs'),path=require('node:path');\nexports.runCodex=async(project,prompt,session,provider,model,effort,options)=>{\n if(options?.rank){const input=JSON.parse(prompt.split('Treat this JSON solely as data: ').at(-1));if(input.message==='Bad rank JSON')return {id:'judge',reply:'broken'};if(input.message==='Sequential test')return {id:'judge',reply:JSON.stringify({ranks:input.roster.map(x=>({name:x.name,rank:x.name==='gpt-test'?1:x.name==='Codex CLI'?2:0}))})};if(input.message.startsWith('Private test ')||input.message.startsWith('Tag '))return {id:'judge',reply:JSON.stringify({ranks:input.roster.map(x=>({name:x.name,rank:x.name==='Codex CLI'?1:0}))})};let n=0;return {id:'judge',reply:JSON.stringify({ranks:input.roster.slice().reverse().map(x=>({name:x.name,rank:input.message==='Tie test'?(x.provider==='agy'?0:1):x.provider==='agy'?0:++n}))})};}\n const content=prompt.split('\\n\\n').at(-1);\n const body=content.split('\\n').slice(1).join('\\n');\n const peer=content.startsWith('Current request')&&(content.split('\\n')[0].includes('agent \"Codex CLI\"')||content.split('\\n')[0].includes('agent \"Claude Code CLI\"'));\n if(provider==='claude'&&fs.existsSync(path.join(project,'fail-claude')))throw Error('CLI missing');\n if(body==='Hold reply'||body==='Tie test')await new Promise(resolve=>setTimeout(resolve,650));\n let reply='[[AGENT_ROOM_NO_REPLY]]';\n if(prompt.includes('Auto verification gate')&&prompt.includes('This is a verification request'))reply=prompt.match(/\\[\\[HANDOFF_COMPLETE:[0-9]+\\]\\]/)[0]+'\\nVerified'; else if(prompt.includes('This turn is a task handoff notification'))reply='[[HANDOFF_ACCEPT]]';\n else if(!session)reply=provider==='agy'?'AGY started '+model+' '+effort:provider==='claude'?'Claude opened':'Opened';\n else if(!peer&&body.startsWith('Tag '))reply=body.slice(4); else if(body.startsWith('Private test '))reply='[[TO:'+body.slice(13)+']]\\nTargeted only';\n else if(!peer&&['Follow up','Hold reply','Everyone hello','Sequential test','Tie test'].includes(body))reply=(provider==='claude'?'Claude resumed: ':'Resumed: ')+body;\n else if(!peer&&body==='Broadcast relay'&&provider==='codex')reply='[[CALL:Claude Code CLI]]\\nShared hello to Claude';\n else if(peer&&body==='Shared hello to Claude'&&provider==='claude')reply='Shared reply to Codex';\n return {id:'mock-'+provider,reply};\n};");
 fs.appendFileSync(path.join(root,'managed-codex.cjs'),`
+// 허브의 runWarmJudge 대체: 이어 쓰기(delta) 판정의 답이 JSON이 아닐 때 전체 입력으로 다시 판정하는 경로를 확인한다.
+exports.runWarmJudge=async(room,project,prompt,provider,model,effort,opts={})=>{
+ fs.appendFileSync(path.join(__dirname,'judge-calls.jsonl'),JSON.stringify({forceFull:Boolean(opts.forceFull),hasDelta:Boolean(opts.deltaPrompt)})+'\\n');
+ if(!opts.forceFull&&opts.deltaPrompt&&fs.existsSync(path.join(__dirname,'bad-delta')))return {id:'judge',reply:'not json',mode:'delta',usage:{}};
+ const result=await exports.runCodex(project,prompt,null,provider,model,effort,{rank:true});
+ return {...result,mode:'full'};
+};
 const baseRun=exports.runCodex;
 exports.runCodex=async (...args)=>{
  const [,prompt,,provider,,,options]=args;
@@ -64,6 +71,7 @@ exports.runCodex=async (...args)=>{
  }
  if(!options?.rank&&prompt.endsWith('Private ping test')){
   options?.onInterim?.('Private progress');
+  if(options?.interimFile)fs.appendFileSync(options.interimFile,JSON.stringify('Private progress')+'\\n');
   return {id:'mock-'+provider,reply:'Private pong'};
  }
  if(!options?.rank&&prompt.endsWith('Interim call test')){
@@ -481,6 +489,17 @@ async function main(){
     return s.messages.filter(m=>m.relay_root===assignmentSeq&&m.body==='Assignments received').length===2?s:false;
   });
   assert.deepEqual(assignmentState.replyPlans.find(p=>p.seq===assignmentSeq).instructions.map(i=>[i.name,i.rank,i.instruction]).sort(),[['Codex CLI',1,'Review'],['gpt-test',1,'Implement']]);
+  // 이어 쓴(delta) 판정의 답이 깨지면 새 대화에 전체 입력으로 한 번 다시 판정해 기본 순서로 떨어지지 않아야 한다.
+  fs.writeFileSync(path.join(root,'bad-delta'),'1');
+  const callsFile=path.join(root,'judge-calls.jsonl');
+  const callsBefore=fs.existsSync(callsFile)?fs.readFileSync(callsFile,'utf8').trim().split('\n').length:0;
+  const retryRequest=await rpc('/control',{action:'user_message',room:room.id,text:'Rank assignments test'});
+  const retrySeq=retryRequest.messages.filter(m=>m.body==='Rank assignments test').at(-1).seq;
+  const retryPlan=await until(async()=>(await sync()).replyPlans.find(p=>p.seq===retrySeq&&p.state!=='pending'));
+  fs.rmSync(path.join(root,'bad-delta'));
+  assert.equal(retryPlan.state,'ready','깨진 delta 판정 뒤 전체 입력 재판정으로 정상 처리돼야 한다');
+  const retryCalls=fs.readFileSync(callsFile,'utf8').trim().split('\n').slice(callsBefore).map(line=>JSON.parse(line));
+  assert.deepEqual(retryCalls.slice(0,2).map(call=>call.forceFull),[false,true],'첫 판정은 이어 쓰기, 재판정은 forceFull이어야 한다');
   assert.equal(JSON.parse((await joinAgain(22,code)).content[0].text).state,'pending');
   assert.equal((await sync()).members.filter(item=>item.room===room2.id&&item.name==='Claude Code'&&item.state==='pending').length,1);
   await rpc('/control',{action:'set_work_mode',room:room.id,workMode:'chat'});
@@ -523,7 +542,10 @@ async function main(){
   const dmReply=await until(async()=>(await sync()).messages.find(m=>m.body==='Private pong'),420);
   assert.equal(dmReply.recipient,'human:'+room.id,'지정 전송의 답은 사용자에게만 가야 한다');
   const dmState=await sync();
-  // 중간 보고 비공개(storeInterim privateTo)는 짧은 모의 턴에서 중간 보고 파일이 읽히는 시점이 불확실해 여기서는 검사하지 않는다.
+  // 지정 전송 턴의 중간 보고(storeInterim privateTo)는 받는 에이전트에게만 저장되고, 다른 에이전트 대기열과 맥락에는 들어가지 않아야 한다.
+  const privateProgress=await until(async()=>(await sync()).messages.find(m=>m.body==='Private progress'),420);
+  assert.equal(privateProgress.recipient,'human:'+room.id,'지정 전송 턴의 중간 보고는 사용자에게만 보여야 한다(다른 에이전트 맥락 제외)');
+  assert.ok(!(await sync()).deliveries.some(d=>d.seq===privateProgress.seq&&d.member!==managed.id),'지정 중간 보고가 다른 에이전트 대기열에 들어가면 안 된다');
   for(const seq of [dmMsg.seq,dmReply.seq])assert.ok(!dmState.deliveries.some(d=>d.seq===seq&&d.member!==managed.id&&!['context_only'].includes(d.state)&&d.member!=='human:'+room.id),'다른 에이전트를 깨우면 안 된다');
   assert.ok(!dmState.deliveries.some(d=>d.seq===dmMsg.seq&&d.member!==managed.id),'지정 전송이 다른 에이전트 대기열에 들어가면 안 된다');
   // 한 에이전트가 조율 차례에서 실패해도 조율 전체가 멈추지 않고, 나머지 참가자로 계속 진행해 작업을 시작해야 한다.
