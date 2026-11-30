@@ -80,6 +80,7 @@ header{position:relative;padding:9px 16px}.head-row{display:flex;align-items:cen
 #activity{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px;max-height:none;margin:0;padding:10px;overflow:auto}#activity:empty{display:none}.act-card{flex:none;background:var(--bg)}.act-step,.act-preview{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}.act-actions{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;padding-top:6px;border-top:1px solid var(--line)}.act-actions button{padding:2px 8px;font-size:11px;color:var(--muted);background:transparent;border-radius:6px}.act-actions button:hover{color:var(--text);background:var(--hover)}.act-main{flex:none;font-size:10px;font-weight:600;color:var(--accent);border:1px solid var(--accent);border-radius:4px;padding:0 4px}.act-parent{font-size:11px;color:var(--muted)}.act-card.subagent{margin-left:16px;border-left-style:dashed}
 .history{padding-left:max(20px,calc((100% - 1240px)/2));padding-right:max(20px,calc((100% - 1240px)/2))}article{max-width:min(88%,1040px)}#task-list article{max-width:100%}
 .msg-row{display:flex;flex-direction:column;align-items:flex-start;align-self:flex-start;flex-shrink:0;min-width:0;max-width:96%}.msg-row.own{align-self:flex-end;align-items:flex-end}.msg-row>article{max-width:100%;align-self:inherit}.msg-outside{display:flex;flex-direction:column;align-items:inherit;gap:2px;padding:3px 10px 0;max-width:100%;font-size:11px;color:var(--muted)}.msg-row.own>.msg-outside,.msg-row.own .msg-foot,.msg-row.own .request-flow{width:100%;box-sizing:border-box}.msg-outside .request-flow{margin:2px 0}.msg-row.flow-focus>article{outline:2px solid var(--accent)}
+.private-badge{display:inline-flex;align-items:center;margin-left:6px;padding:1px 5px;border:1px solid var(--line);border-radius:999px;color:var(--muted);font-size:10px;font-weight:500;vertical-align:middle}.message-status{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:10px}
 .remote-delivery{min-width:0;max-width:100%;overflow-wrap:anywhere}.remote-delivery>summary{cursor:pointer;text-align:right}.remote-delivery[open]>summary{margin-bottom:4px}.remote-delivery-log{display:grid;gap:2px;text-align:left}
 .msg-foot{display:flex;align-items:center;gap:6px;margin-top:4px}.msg-foot>small{margin-top:0;flex:0 1 auto;min-width:0;text-align:right}.msg-row.own .msg-foot,.msg-row.own .request-flow{justify-content:flex-end}.msg-row:not(.own) .msg-foot>small{text-align:left}
 .retract-btn{flex:none;padding:1px 8px;font-size:11px;color:var(--muted);background:transparent;border-color:transparent;opacity:0}.retract-btn.left{margin-right:auto}article:hover .retract-btn,.msg-row:hover .retract-btn,.retract-btn:focus-visible{opacity:1}article.retracted{opacity:.6}article.retracted p{font-style:italic;color:var(--muted)}@media(hover:none){.retract-btn{opacity:1}}
@@ -211,7 +212,7 @@ mark.chat-mark{background:#665218;color:#fff2b2;border-radius:3px;padding:0 1px}
 .q-close{flex:none;border:0;background:transparent;color:var(--muted);padding:2px 8px;font-size:14px}.q-close:hover{color:var(--text);background:var(--hover)}
 .q-title{margin:2px 0 0;font-weight:700;font-size:14.5px;white-space:pre-wrap;overflow-wrap:anywhere}
 .q-opts{display:grid;gap:2px}.q-opts:empty{display:none}
-.q-opt{display:flex;align-items:center;gap:12px;width:100%;text-align:left;border:0;background:transparent;color:var(--text);padding:8px 6px;border-radius:10px;font-weight:600}.q-opt:hover,.q-opt:focus-visible{background:var(--hover)}
+.q-opt{display:flex;align-items:center;gap:12px;width:100%;text-align:left;border:0;background:transparent;color:var(--text);padding:8px 6px;border-radius:10px;font-weight:600}.q-opt:hover,.q-opt:focus-visible{background:var(--hover)}.q-opt.q-picked{background:var(--hover);box-shadow:inset 3px 0 0 var(--accent,#2563eb)}
 .q-num{flex:none;display:inline-grid;place-items:center;width:22px;height:22px;border:1px solid var(--line);border-radius:6px;color:var(--muted);font-size:12px;font-weight:600}
 .q-opt-text{min-width:0;white-space:normal;overflow-wrap:anywhere}
 .q-foot{display:flex;align-items:center;gap:8px;padding-top:4px}.q-pencil{color:var(--muted)}
@@ -220,6 +221,15 @@ mark.chat-mark{background:#665218;color:#fff2b2;border-radius:3px;padding:0 1px}
 .q-send{background:var(--accent);border-color:var(--accent);color:#0f1117}.q-send:disabled{opacity:.45;cursor:default}
 .q-status{color:#ff7b72}.q-status:empty{display:none}
 .limit-strip{gap:0;padding:0 0 8px}.limit-strip .pool{grid-template-columns:minmax(0,1fr);gap:4px;padding:8px 4px}
+#task-board-dialog{width:min(960px,calc(100vw - 32px));max-width:none}
+.task-board-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.task-board-column{min-width:0;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+.task-board-column h3{margin:0 0 8px;font-size:13px}
+.task-board-empty,.task-board-meta{color:var(--muted);font-size:12px}
+.task-board-card{display:grid;gap:5px;width:100%;margin:0 0 8px;padding:9px;text-align:left;white-space:normal;overflow-wrap:anywhere;border:1px solid var(--line);border-radius:8px;background:var(--raised);color:var(--text)}
+button.task-board-card:hover{background:var(--hover)}
+@media(max-width:760px){.task-board-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:420px){.task-board-grid{grid-template-columns:minmax(0,1fr)}}
 .limit-strip .pool+.pool{border-top:1px solid var(--line)}.limit-strip .pool-name{white-space:normal;overflow-wrap:anywhere;padding-top:0}
 .limit-strip .pool.codex .pool-name{color:var(--brand-codex)}.limit-strip .pool.claude .pool-name{color:var(--brand-claude)}.limit-strip .pool.agy .pool-name{color:var(--brand-agy)}
 .act-limit-row strong{color:var(--text);white-space:normal}.act-limit-row strong.low{color:#d99c24}.act-limit-row strong.critical{color:#e86c64}
@@ -909,11 +919,13 @@ byId('pair').title='이미 열려 있는 외부 CLI 대화를 MCP로 이 방에 
 byId('external-say').title='외부 터미널이나 스크립트에서 이 방으로 메시지를 보낼 10분짜리 코드를 발급합니다';
 const handoffRoomBtn=el('button','작업 인계');
 handoffRoomBtn.type='button';handoffRoomBtn.onclick=()=>{byId('ranking-dialog').close();byId('open-handoff').click();};
+const taskBoardBtn=el('button','작업 보드');
+taskBoardBtn.type='button';taskBoardBtn.onclick=()=>{byId('ranking-dialog').close();renderTaskBoard();taskBoardDialog.showModal();};
 const collabButton=el('button','👥 함께 쓰는 방');collabButton.type='button';collabButton.title='초대 코드로 다른 사람과 각자 PC·에이전트를 들고 한 방에서 협업합니다';
 roomToolsBox.append(collabButton,byId('pair'),byId('external-say'),deleteRoomButton);
 const roomAdvanced=byId('ranking-form').querySelector('details.dlg-sec');
 roomAdvanced.append(roomToolsBox,byId('pair-guide'));
-roomAdvanced.before(publicShareButton);
+roomAdvanced.before(publicShareButton,handoffRoomBtn,taskBoardBtn);
 byId('help-toggle').onclick=()=>byId('help-dialog').showModal();
 byId('app-help-btn').onclick=()=>{byId('app-settings-dialog').close();byId('help-dialog').showModal();};
 byId('help-close').onclick=()=>byId('help-dialog').close();
@@ -1373,6 +1385,7 @@ function render(){
  renderApprovals();
  renderHistory(byId('messages'),messages,roomChanged);
  if(byId('handoff-dialog').open)renderHandoff();
+ if(taskBoardDialog.open)renderTaskBoard();
 }
 function formatLimitAge(ts){
  if(!ts)return '';
@@ -1663,15 +1676,23 @@ function renderQuestionInbox(){
   const send=el('button','보내기');send.type='submit';send.className='q-send';
   const status=el('small','');status.className='q-status';status.setAttribute('role','status');
   const buttons=[];
+  // 보기는 바로 보내지 않는다. 한 번 누르면 답변 칸에 채우고 강조만 하고, 같은 보기를 다시 누르거나 보내기·Enter로 보낸다.
+  const markPicked=()=>{const value=input.value.trim();buttons.forEach((b,i)=>b.classList.toggle('q-picked',options[i]===value));};
+  const pickOption=i=>{
+   const value=options[i];
+   if(input.value.trim()===value){void sendAnswer(value);return;}
+   input.value=value;questionDrafts.set(item.id,value);markPicked();syncSend();input.focus();
+  };
   options.forEach((labelText,i)=>{
    const row=el('button','');row.type='button';row.className='q-opt';
    const num=el('span',String(i+1));num.className='q-num';
    const text=el('span',labelText);text.className='q-opt-text';
-   row.append(num,text);row.onclick=()=>void sendAnswer(labelText);
+   row.append(num,text);row.onclick=()=>pickOption(i);
    list.append(row);buttons.push(row);
   });
   const syncSend=()=>{send.disabled=questionSending.has(item.id)||!input.value.trim();};
-  input.oninput=()=>{questionDrafts.set(item.id,input.value);syncSend();};
+  input.oninput=()=>{questionDrafts.set(item.id,input.value);syncSend();markPicked();};
+  markPicked();
   syncSend();
   foot.append(pencil,input,skip,send);
   card.append(head,title,list,foot,status);
@@ -1680,7 +1701,7 @@ function renderQuestionInbox(){
    if(event.isComposing||event.ctrlKey||event.metaKey||event.altKey)return;
    if(event.target===input&&input.value)return;
    const n=/^[1-6]$/.test(event.key)?Number(event.key):0;
-   if(n&&options[n-1]){event.preventDefault();void sendAnswer(options[n-1]);}
+   if(n&&options[n-1]){event.preventDefault();pickOption(n-1);}
   });
   const setBusy=busy=>{for(const b of [...buttons,skip,close,send])b.disabled=busy;input.disabled=busy;if(!busy)syncSend();};
   const dismiss=async()=>{
@@ -1936,6 +1957,32 @@ function renderHistory(view,messages,roomChanged){
   const isRemote=Boolean(remoteLabel);
   const remoteHistory=isRemote&&!m.retracted?(snapshot.deliveryHistory||[]).filter(step=>step.seq===m.seq):null;
   const isOwn=m.author==='human:'+selected;
+  const directRoot=m.relay_root?messages.find(message=>message.seq===m.relay_root):null;
+  const privateDirectSend=isOwn&&Boolean(target&&m.recipient===target.id);
+  const privateDirectReply=m.recipient==='human:'+selected&&directRoot?.author==='human:'+selected&&directRoot.recipient===m.author;
+  const privateBadge=privateDirectSend?'🔒 나와 '+target.name+'만 봄':privateDirectReply?'🔒 나와 '+m.name+'만 봄':'';
+  const statusLabels={ranking:'순위 판단 중',queued:'다음 턴 대기',submitting:'전달 중',accepted:'전달됨',working:'작업 중',answered:'답변 완료',no_reply:'응답 생략',uncertain:'전달 확인 중',failed:'전달 실패',start_failed:'실행 실패',retracted:'철회됨',retract_notice:'철회 안내',context_only:'문맥만 전달',context_seen:'문맥 확인'};
+  const statusGroups=new Map();
+  for(const d of sorted){
+   if(d.priority===0||snapshot.members.find(x=>x.id===d.member)?.paused)continue;
+   if(!statusGroups.has(d.state))statusGroups.set(d.state,[]);
+   const names=statusGroups.get(d.state);
+   if(!names.includes(d.name))names.push(d.name);
+  }
+  const statusParts=[];
+  if(m.remote_source==='site')statusParts.push('Site 접수');
+  else if(m.remote_source==='direct')statusParts.push('PC 직결 접수');
+  else if(String(m.request||'').startsWith('remote:'))statusParts.push('원격 접수');
+  if(m.remote_source||String(m.request||'').startsWith('remote:'))statusParts.push('PC 수신');
+  if(!statusGroups.size&&plan?.state==='ranking')statusParts.push('순위 판단 중');
+  const deliveryStatus=[];
+  for(const [state,names] of statusGroups){
+   const label=statusLabels[state];
+   if(label)deliveryStatus.push(state==='ranking'?label:state==='answered'&&names.length>1?names.length+'명 '+label:names.join(', ')+' · '+label);
+  }
+  if(deliveryStatus.length===1)statusParts.push(deliveryStatus[0]);
+  else if(deliveryStatus.length>1)statusParts.push('병렬: '+deliveryStatus.join(' / '));
+  const processingStatus=isOwn&&statusParts.length?statusParts.join(' → '):'';
   const authorQuota=(()=>{
    if(!author?.provider||isOwn)return null;
    const lim=snapshot.limits?.[author.provider];
@@ -1948,7 +1995,7 @@ function renderHistory(view,messages,roomChanged){
    const rems=es.map(([k,w])=>{const raw=w.resets_at??w.resetsAt,ms=typeof raw==='number'?(raw<1e12?raw*1000:raw):Date.parse(raw);return {k,rem:Number.isFinite(ms)&&ms<=Date.now()?100:Math.max(0,Math.min(100,Math.round((100-(Number(w.utilization)||0)*100)*10)/10))};});
    return {text:rems.map(x=>(wl[x.k]||x.k)+' '+x.rem.toFixed(1)+'%').join(' · '),parts:rems.map(x=>({text:(wl[x.k]||x.k)+' '+x.rem.toFixed(1)+'%',rem:x.rem})),min:Math.min(...rems.map(x=>x.rem))};
   })();
-  const sig=JSON.stringify([remoteHistory,m.retracted?1:0,delivery,target?.name||'',author?.provider||'',nameBrand,authorQuota?.text||'',m.relay_root||0,coordLabel,plan?.instructions,progressMsg?1:0,remoteLabel,replies.map(reply=>[reply.seq,reply.retracted]),handoffs.map(({source,target})=>[source.seq,target.member,target.name,target.state])]);
+  const sig=JSON.stringify([remoteHistory,m.retracted?1:0,delivery,target?.name||'',privateBadge,processingStatus,author?.provider||'',nameBrand,authorQuota?.text||'',m.relay_root||0,coordLabel,plan?.instructions,progressMsg?1:0,remoteLabel,replies.map(reply=>[reply.seq,reply.retracted]),handoffs.map(({source,target})=>[source.seq,target.member,target.name,target.state])]);
   const key='message:'+m.seq, prev=existing.get(key);
   if(prev&&prev.dataset.sig===sig)return prev;
   const card=agentCard(m.name,isOwn,author?.provider,author?.model);
@@ -1958,6 +2005,7 @@ function renderHistory(view,messages,roomChanged){
   if(m.retracted)card.classList.add('retracted');
   if(progressMsg)card.classList.add('progress-msg');
   const title=el('strong',isOwn?(target?'→ '+target.name:''):(String(m.author).startsWith('shared:')?'👤 ':'')+m.name+(target?' → '+target.name:''));
+  if(privateBadge){const badge=el('span',privateBadge);badge.className='private-badge';title.append(badge);}
   if(authorQuota){const qb=el('span','');qb.className='chat-quota';authorQuota.parts.forEach((p,i)=>{if(i)qb.append(' · ');const q=el('span',p.text);q.className='q'+(r=>r<=10?' critical':r<=25?' low':'')(p.rem);qb.append(q);});title.append(qb);}
   if(coordLabel){const cb=el('span',coordLabel);cb.className='coord-badge';title.append(cb);}
   if(progressMsg){const pb=el('span','중간 출력');pb.className='flow-badge';title.append(pb);}
@@ -2009,10 +2057,11 @@ function renderHistory(view,messages,roomChanged){
   }else{
    // Time and the copy/retract buttons always stay on their own line right under the bubble;
    // the (rare) flow line goes below it.
-   const meta=el('small',timeStr+(flow?(fallback?' · 기본 순서 사용'+(plan?.judge_note?' ('+plan.judge_note+')':''):''):(delivery?' · '+delivery:'')));
+   const meta=el('small',timeStr+(processingStatus?'':flow?(fallback?' · 기본 순서 사용'+(plan?.judge_note?' ('+plan.judge_note+')':''):''):(delivery?' · '+delivery:'')));
    const foot=el('div');foot.className='msg-foot';foot.append(meta);
    outside.append(foot);
   }
+  if(processingStatus){const stage=el('small',processingStatus);stage.className='message-status';outside.append(stage);}
   const footLine=outside.querySelector('.msg-foot');
   if(flow)outside.append(flow);
   if(!m.retracted){
@@ -2426,6 +2475,81 @@ byId('open-handoff').onclick=()=>{
  handoffRoom=selected;handoffRenderKey=null;taskEdit();renderHandoff();byId('handoff-error').textContent='';byId('handoff-dialog').showModal();
 };
 byId('close-handoff').onclick=()=>byId('handoff-dialog').close();
+const taskBoardDialog=document.createElement('dialog');
+taskBoardDialog.id='task-board-dialog';
+taskBoardDialog.setAttribute('aria-labelledby','task-board-title');
+const taskBoardTitle=el('h2','작업 보드');
+taskBoardTitle.id='task-board-title';
+const taskBoardClose=el('button','✕');
+taskBoardClose.type='button';
+taskBoardClose.className='dlg-close';
+taskBoardClose.setAttribute('aria-label','작업 보드 닫기');
+taskBoardClose.onclick=()=>taskBoardDialog.close();
+const taskBoardHead=el('div');
+taskBoardHead.className='dlg-head';
+taskBoardHead.append(taskBoardTitle,taskBoardClose);
+const taskBoardGrid=el('div');
+taskBoardGrid.className='task-board-grid';
+taskBoardDialog.append(taskBoardHead,taskBoardGrid);
+document.body.append(taskBoardDialog);
+let taskBoardRenderKey='';
+
+function renderTaskBoard(){
+ const tasks=(snapshot?.tasks||[]).filter(task=>task.room===selected);
+ const messages=(snapshot?.messages||[]).filter(message=>message.room===selected&&!message.retracted);
+ const taskByMessage=new Map(), taskByOwnerRoot=new Map(), associated=new Map();
+ for(const message of messages){
+  const marker=String(message.body||'').match(/^(?:\[작업 #(\d+) (?:위임|배정)\]|작업 #(\d+) 인계 요청:)/);
+  const taskId=marker?Number(marker[1]||marker[2]):
+   taskByMessage.get(message.relay_root)||taskByOwnerRoot.get(message.author+':'+message.relay_root);
+  if(!taskId)continue;
+  if(marker&&message.recipient&&message.relay_root)
+   taskByOwnerRoot.set(message.recipient+':'+message.relay_root,taskId);
+  taskByMessage.set(message.seq,taskId);
+  if(!associated.has(taskId))associated.set(taskId,[]);
+  associated.get(taskId).push({message,assignment:Boolean(marker)});
+ }
+ const working=new Set((snapshot?.deliveries||[]).filter(d=>['working','submitting','accepted'].includes(d.state)).map(d=>taskByMessage.get(d.seq)));
+ const names=new Map((snapshot?.members||[]).map(person=>[person.id,person.name]));
+ const cards=tasks.map(task=>{
+  const related=associated.get(task.id)||[];
+  const link=related.filter(({message,assignment})=>assignment||message.author===task.owner)
+   .reduce((latest,{message})=>Math.max(latest,message.seq),0);
+  const column=task.status==='done'?'done':task.status==='verifying'?'verifying':working.has(task.id)?'working':'open';
+  return {task,column,link,owner:names.get(task.owner)||'미배정',verifier:names.get(task.verifier)||'미배정'};
+ });
+ const key=JSON.stringify([selected,cards]);
+ if(key===taskBoardRenderKey)return;
+ taskBoardRenderKey=key;
+ const columns=[['open','열림'],['working','진행'],['verifying','검증 중'],['done','완료']];
+ taskBoardGrid.replaceChildren(...columns.map(([status,label])=>{
+  const section=el('section');
+  section.className='task-board-column';
+  const items=cards.filter(card=>card.column===status);
+  section.append(el('h3',label+' · '+items.length));
+  if(!items.length){
+   const empty=el('div','작업 없음');
+   empty.className='task-board-empty';
+   section.append(empty);
+  }
+  if(status==='done')items.sort((a,b)=>(Date.parse(b.task.updated)||0)-(Date.parse(a.task.updated)||0)||b.task.id-a.task.id);
+  for(const {task,link,owner,verifier} of (status==='done'?items.slice(0,8):items)){
+   const card=el(link?'button':'div');
+   card.className='task-board-card';
+   if(link){
+    card.type='button';
+    card.title='관련 메시지로 이동';
+    card.onclick=()=>{taskBoardDialog.close();focusMessage(link);};
+   }
+   const title=el('strong','#'+task.id+' '+task.title);
+   const people=el('span','담당 '+owner+' · 검증 '+verifier);
+   people.className='task-board-meta';
+   card.append(title,people,el('span',task.done_when||'완료 기준 없음'));
+   section.append(card);
+  }
+  return section;
+ }));
+}
 byId('open-approval-log').onclick=async()=>{
  let logs=(snapshot?.approvalLogs||[]).filter(item=>!selected||item.room===selected);
  if(!logs.length){

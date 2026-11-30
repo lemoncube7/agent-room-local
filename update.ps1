@@ -62,10 +62,16 @@ try {
         }
     }
     if (-not $expectedHash) { throw "SHA256SUMS.txt에서 $zipName 해시를 찾을 수 없습니다." }
-    $actualHash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+    # Get-FileHash는 일부 PC(PowerShell 7과 5.1이 섞여 PSModulePath가 꼬인 환경 등)에서 함수가 로드되지 않아
+    # "인식되지 않습니다" 오류가 났다. .NET으로 직접 계산해 모듈 로드에 기대지 않는다.
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $stream = [IO.File]::OpenRead($zip)
+    try { $actualHash = (-join ($sha.ComputeHash($stream) | ForEach-Object { $_.ToString('x2') })) } finally { $stream.Dispose(); $sha.Dispose() }
     if ($actualHash -ne $expectedHash) { throw "업데이트 패키지 SHA-256 해시가 일치하지 않습니다." }
     Write-Output '업데이트 패키지를 검증하는 중...'
-    Expand-Archive -LiteralPath $zip -DestinationPath $unpacked
+    # Expand-Archive도 스크립트 모듈이라 Get-FileHash와 같은 이유로 로드되지 않을 수 있어 .NET으로 푼다.
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::ExtractToDirectory($zip, $unpacked)
     $payloadRoot = Join-Path $unpacked 'Agent-Room'
     $payload = if (Test-Path -LiteralPath (Join-Path $payloadRoot 'app') -PathType Container) { Join-Path $payloadRoot 'app' } else { $payloadRoot }
     $exeSourceRoot = $payloadRoot
