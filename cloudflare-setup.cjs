@@ -35,7 +35,7 @@ function workerUpload(root,state){
 
 function createSetup({root,local,connect,fetcher=fetch,cli=wrangler}){
   const file=path.join(local,'cloudflare-setup.json');
-  let status={phase:'idle',message:''},busy=false;
+  let status={phase:'idle',message:''},busy=false,loginAllowed=false;
   const set=(phase,message,more={})=>{status={phase,message,...more};};
   const read=()=>fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):null;
   const save=s=>{fs.writeFileSync(file+'.tmp',JSON.stringify(s),{mode:0o600});fs.renameSync(file+'.tmp',file);};
@@ -46,7 +46,13 @@ function createSetup({root,local,connect,fetcher=fetch,cli=wrangler}){
     let auth;
     const token=async()=>{const raw=await cli(['auth','token','--json']);try{return JSON.parse(raw);}catch{throw Error('Wrangler 인증 응답을 확인하지 못했습니다.');}};
     try{auth=await token();}catch{
-      set('working','열린 브라우저에서 Cloudflare 로그인과 권한 승인을 완료하세요.');
+      // 로그인이 필요해도 브라우저를 바로 열지 않는다. 먼저 할 일을 안내하고 사용자가 버튼을 눌러야(login()) 연다.
+      if(!loginAllowed){
+        set('login','Cloudflare 로그인이 필요해요. 아래 버튼을 누르면 브라우저에 Cloudflare 로그인 창이 열려요.\n1. 계정으로 로그인하세요(계정이 없으면 무료로 가입하세요).\n2. 권한 요청 화면에서 Allow를 눌러 승인하세요.\n3. 승인하면 앱이 나머지 설정을 자동으로 이어서 해요.');
+        return;
+      }
+      loginAllowed=false;
+      set('working','브라우저에서 Cloudflare 로그인을 하고 Allow를 누른 뒤 이 화면으로 돌아오세요.');
       await cli(['login']);auth=await token();
     }
     if(!auth?.token)throw Error('Wrangler OAuth 로그인이 필요합니다.');
@@ -146,6 +152,12 @@ function createSetup({root,local,connect,fetcher=fetch,cli=wrangler}){
     start(account){
       if(!busy){busy=true;provision(account).catch(e=>set('error',e.message)).finally(()=>{busy=false;});}
       return status;
+    },
+    // 사용자가 '로그인 창 열기'를 눌렀을 때만 호출된다. 다음 provision에서 한 번만 cli login을 허용한다.
+    login(account){
+      if(busy)return status;
+      loginAllowed=true;
+      return this.start(account);
     },
     status(){if(status.phase==='idle'){const s=read();if(s?.site)return {phase:'done',message:'마지막으로 설정한 원격 주소',site:s.site};}return status;},
     link(){const s=read();if(!s?.site)throw Error('원격 설정을 먼저 완료하세요.');return s.site+'/_connect#'+s.password;}

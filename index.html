@@ -3039,7 +3039,7 @@ byId('rotate-direct-key').onclick=async()=>{
   else byId('remote-error').textContent=byId('error').textContent;
  }finally{btn.disabled=false;}
 };
-let cfTimer,cfApplying=false;
+let cfTimer,cfApplying=false,cfPhase='';
 async function cfAction(action,extra={}){
  const res=await fetch('/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'cloudflare_setup_'+action,...extra})});
  if(!res.ok)throw Error('이 PC의 로컬 앱에서 Cloudflare 설정을 열어 주세요.');
@@ -3052,8 +3052,10 @@ function renderCloudflare(status){
   if(status.mode)syncRemoteModeUI(status.mode);cfApplying=false;
  }
  const account=byId('cf-account'),link=byId('cf-dashboard'),start=byId('cf-start');
+ cfPhase=status.phase;
  byId('cf-status').textContent=status.message;
- start.disabled=status.phase==='working';start.textContent=status.phase==='account'?'선택한 계정에 연결':status.phase==='error'||status.phase==='attention'?'설정 이어서 하기':'Cloudflare 자동 설정';
+ byId('cf-status').style.whiteSpace='pre-line';
+ start.disabled=status.phase==='working';start.textContent=status.phase==='login'?'Cloudflare 로그인 창 열기':status.phase==='account'?'선택한 계정에 연결':status.phase==='error'||status.phase==='attention'?'설정 이어서 하기':'Cloudflare 자동 설정';
  account.hidden=!status.accounts;
  if(status.accounts)account.replaceChildren(...status.accounts.map(a=>new Option(a.name,a.id)));
  link.hidden=!status.url;if(status.url)link.href=status.url;
@@ -3066,7 +3068,7 @@ async function cfRefresh(){
 }
 byId('cf-start').onclick=async()=>{
  const account=byId('cf-account');cfApplying=true;byId('cf-start').disabled=true;
- try{renderCloudflare(await cfAction('start',account.hidden?{}:{account:account.value}));}catch(e){renderCloudflare({phase:'error',message:e.message});}
+ try{renderCloudflare(await cfAction(cfPhase==='login'?'login':'start',account.hidden?{}:{account:account.value}));}catch(e){renderCloudflare({phase:'error',message:e.message});}
 };
 byId('cf-copy').onclick=async()=>{
  try{const {link}=await cfAction('link');await navigator.clipboard.writeText(link);byId('cf-status').textContent='접속 권한이 포함된 링크를 복사했습니다.';}catch{byId('cf-status').textContent='링크 복사에 실패했습니다. 클립보드 권한을 확인하세요.';}
@@ -3502,7 +3504,7 @@ for(const dlg of document.querySelectorAll('dialog')){
 // 설정 도우미 방: 💬 버튼은 전용 "설정 도우미" 방을 열고(없으면 만들고), 그 방의 에이전트가 제안한 동작은 확인 카드로만 실행한다.
 // 메시지 본문에서 ```agent-room-action {...}``` 블록을 떼어 내고 제안 목록을 돌려준다. 허용된 동작만 남긴다.
 function splitAssistantActions(body){
- const allowed=new Set(['create','rename_room','set_work_mode','room_memo','room_ranking','new_agent','edit_agent','pause_agent','disconnect','login_cli','retry_agent','refresh_limits','remote_share','check_update','apply_update','cloudflare_setup_start','report_issue']);
+ const allowed=new Set(['create','rename_room','set_work_mode','room_memo','room_ranking','new_agent','edit_agent','pause_agent','disconnect','login_cli','retry_agent','refresh_limits','remote_share','check_update','apply_update','cloudflare_setup_start','cloudflare_setup_login','report_issue']);
  const proposals=[];
  const text=String(body||'').replace(/```agent-room-action[ \t]*\r?\n([\s\S]*?)```/g,(_,json)=>{
   try{
@@ -3513,6 +3515,24 @@ function splitAssistantActions(body){
   return '';
  }).trim();
  return {text,proposals};
+}
+// 길잡이 카드의 Cloudflare 설정: 로그인이 필요하면 안내와 '로그인 창 열기' 버튼을 카드에 보여 주고, 눌러야 브라우저가 열린다.
+async function cfCardRun(card,p,finish,go,no){
+ const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+ const show=(text,button)=>{
+  const msg=document.createElement('div');msg.className='ar-asst-done';msg.style.whiteSpace='pre-line';msg.textContent=text;
+  card.replaceChildren(msg,...(button?[button]:[]));
+ };
+ try{
+  let st=await cfAction(p.action.slice('cloudflare_setup_'.length),p.args||{});
+  for(let i=0;i<500&&st.phase==='working';i++){await sleep(1200);st=await cfAction('status');}
+  if(st.phase==='login'){
+   const open=document.createElement('button');open.type='button';open.className='go';open.textContent='Cloudflare 로그인 창 열기';
+   open.onclick=()=>{open.disabled=true;cfCardRun(card,{action:'cloudflare_setup_login',args:p.args},finish,go,no);};
+   show(st.message,open);return;
+  }
+  finish((st.phase==='done'?'✓ ':'')+st.message.split('\n')[0]);
+ }catch(e){go.disabled=no.disabled=false;go.textContent='다시 실행';err(e.message);}
 }
 function assistantProposalCards(seq,proposals){
  const doneKey='agentRoomAssistantDone';
@@ -3528,6 +3548,9 @@ function assistantProposalCards(seq,proposals){
   const go=document.createElement('button');go.type='button';go.className='go';go.textContent='실행';
   const no=document.createElement('button');no.type='button';no.textContent='취소';
   const finish=text=>{writeDone(id,text);card.replaceChildren(Object.assign(document.createElement('div'),{className:'ar-asst-done',textContent:text+' · '+p.summary}));};
+  // 실행이 끝나면 결과를 방에 '[실행 결과]'로 보내 길잡이가 "끝났어요 + 다음 할 일"을 말하게 한다(카드 표시만으론 끝난 걸 놓친다는 사용자 지적).
+  const room=selected;
+  const done=text=>{finish(text);if(isAssistantRoom(room))void fetch('/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'user_message',room,text:'[실행 결과] '+p.summary+' → '+text})}).catch(()=>{});};
   no.onclick=()=>finish('취소함');
   go.onclick=async()=>{
    go.disabled=no.disabled=true;go.textContent='실행 중…';
@@ -3535,12 +3558,16 @@ function assistantProposalCards(seq,proposals){
     try{
      const r=await fetch('/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'assistant_issue_url',title:p.args.title,body:p.args.body})});
      const d=await r.json();if(!r.ok||!d.url)throw Error(d.error||'이슈 주소를 만들지 못했어요.');
-     window.open(d.url,'_blank','noopener');finish('✓ 이슈 작성 창을 열었어요');
+     window.open(d.url,'_blank','noopener');finish('✓ 이슈 작성 창을 열었어요');// 이슈는 브라우저에서 사용자가 마무리하므로 알리지 않는다
     }catch(e){go.disabled=no.disabled=false;go.textContent='실행';err(e.message);}
     return;
    }
+   if(p.action==='cloudflare_setup_start'||p.action==='cloudflare_setup_login'){
+    // Cloudflare 설정은 결과가 단계(login·account·done…)로 나오므로 상태를 따라가며 카드에 보여 준다.
+    cfCardRun(card,p,done,go,no);return;
+   }
    const ok=await control({action:p.action,...p.args});
-   if(ok)finish('✓ 실행함');
+   if(ok)done('✓ 실행함');
    else{go.disabled=no.disabled=false;go.textContent='다시 실행';}
   };
   row.append(go,no);card.append(label,row);return card;

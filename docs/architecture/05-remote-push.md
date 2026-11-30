@@ -39,6 +39,7 @@
 
 ## 5.2 Cloudflare Workers + D1 원클릭 자동 설정 (`cloudflare-setup.cjs`)
 - `npx wrangler@4`로 OAuth 로그인 후 Cloudflare API(`/client/v4`)를 통해 계정 선택 → `workers.dev` 서브도메인 확인 또는 `agent-room-<12hex>` 자동 등록 → D1 DB(`agent-room-db`) 생성 및 `schema.sql`~`0007_web_push_payload.sql` 적용 → Worker 업로드(`worker.mjs`, `handler.mjs`, `page.html`, `pwa.mjs`, `icons.mjs`, `push.mjs`, `push-payload.mjs`) → 실제 인증·DB 응답 확인 후 `remote-config.json` 전환.
+- **로그인 창은 사용자가 눌러야 열린다(`phase:'login'`):** Wrangler 로그인 토큰이 없으면 `cloudflare-setup.cjs`는 브라우저(`wrangler login`)를 바로 열지 않고 `login` 단계에서 멈춘다. 메시지는 (1) 아래 버튼을 누르면 브라우저에 로그인 창이 열린다, (2) 로그인(없으면 무료 가입), (3) Allow로 권한 승인, (4) 승인하면 앱이 나머지를 자동으로 이어 한다는 순서를 안내한다. 사용자가 `Cloudflare 로그인 창 열기`를 누르면(`cloudflare_setup_login` → `createSetup().login()`) 다음 한 번의 `provision`에서만 로그인을 허용하고 이어서 진행한다(허용은 한 번만 쓰이며, 토큰이 다시 없어지면 또 안내에서 멈춘다). 이유: 사용자가 [실행]을 눌렀더니 아무 설명 없이 로그인 창이 열려 무엇을 해야 하는지 몰라 당황했다. 화면은 원격 설정 창의 `#cf-start` 버튼(문구가 `Cloudflare 로그인 창 열기`로 바뀜)과 길잡이 카드(`cfCardRun`)에서 같은 안내와 버튼을 보여 준다. `cloudflare-setup-test.cjs`가 "토큰이 없으면 login에서 멈추고 cli login을 부르지 않는다 / login 호출 뒤에는 불리고 이어서 진행한다"를 검증한다.
 
 ## 5.3 백그라운드 Web Push (`remote-site/cloudflare/push.mjs`, `push-payload.mjs`)
 - 승인 요청 목록이 변하면 PC 직결 중에도 Site에 다음 중계 주기에 바로 동기화한다. 새 승인 요청은 이전 스냅샷과 ID를 비교해 백그라운드 푸시를 보내며, 도구 입력 내용은 푸시에 포함하지 않는다. 실제 휴대폰에서 승인 알림과 승인 후 카드가 사라지는지는 별도로 확인해야 한다.
