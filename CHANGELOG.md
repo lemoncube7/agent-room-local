@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.0.62
+- 응답 순위 판정 모델에 넘기는 입력(에이전트 목록·한도·최근 메시지)을 JSON 대신 짧은 글 형식으로 바꿔 판정마다 쓰는 토큰을 줄임. 판정 결과는 계속 JSON으로 받음
+
 ## v1.0.61
 - Keep Codex judge threads temporary so ranking and turn completion checks stay out of recent sessions.
 
