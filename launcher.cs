@@ -161,6 +161,9 @@ static class Host {
         Microsoft.Web.WebView2.Core.CoreWebView2Environment.SetLoaderDllFolderPath(sdk);
         var form = new Form { Text = "Agent Room", Width = 1280, Height = 860, StartPosition = FormStartPosition.CenterScreen, BackColor = Color.FromArgb(15, 17, 23) };
         try { form.Icon = Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location); } catch { }
+        var notifier = new NotifyIcon { Icon = form.Icon ?? SystemIcons.Application, Text = "Agent Room", Visible = true };
+        notifier.BalloonTipClicked += (s, e) => { if (form.WindowState == FormWindowState.Minimized) form.WindowState = FormWindowState.Normal; form.Show(); form.Activate(); };
+        form.FormClosed += (s, e) => notifier.Dispose();
         RestoreBounds(form);
         form.HandleCreated += (s, e) => ApplyWindowTheme(form, "dark");
         var view = new Microsoft.Web.WebView2.WinForms.WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(15, 17, 23) };
@@ -194,6 +197,13 @@ static class Host {
                     string msg = a.TryGetWebMessageAsString();
                     if (msg != null && msg.StartsWith("theme:", StringComparison.Ordinal)) {
                         ApplyWindowTheme(form, msg.Substring(6));
+                    }
+                    if (msg != null && msg.StartsWith("notify:", StringComparison.Ordinal) && (a.Source == BaseUrl || a.Source.StartsWith(BaseUrl + "/", StringComparison.Ordinal))) {
+                        string[] parts = msg.Substring(7).Split(new[]{':'}, 2);
+                        if (parts.Length == 2) {
+                            string title = Uri.UnescapeDataString(parts[0]), body = Uri.UnescapeDataString(parts[1]);
+                            notifier.ShowBalloonTip(8000, title, body, ToolTipIcon.Info);
+                        }
                     }
                 } catch { }
             };

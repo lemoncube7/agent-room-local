@@ -23,11 +23,12 @@ const origin='https://agent-room.test';
 const sharedPrepared=(sql,args=[])=>{
  const stmt=db.prepare(sql);
  const runSync=()=>({meta:stmt.run(...args)});
- return {bind:(...values)=>sharedPrepared(sql,values),runSync,run:async()=>runSync(),first:async()=>stmt.get(...args),all:async()=>({results:stmt.all(...args)})};
+ const allSync=()=>({results:stmt.all(...args)});
+ return {bind:(...values)=>sharedPrepared(sql,values),sql,args,runSync,allSync,run:async()=>runSync(),first:async()=>stmt.get(...args),all:async()=>allSync()};
 };
 const sharedDb={prepare:sharedPrepared,batch:async ops=>{
  db.exec('BEGIN');
- try{const results=ops.map(op=>op.runSync());db.exec('COMMIT');return results;}
+ try{const results=ops.map(op=>/^\s*SELECT\b/i.test(op.sql)?op.allSync():op.runSync());db.exec('COMMIT');return results;}
  catch(error){db.exec('ROLLBACK');throw error;}
 }};
 const shared=(path,{method='GET',key,body,owner=false}={})=>handleSharedRoom(new Request(origin+'/api/shared/v1/rooms'+path,{
@@ -61,6 +62,33 @@ assert.equal((await shared(sharedPath+'/participants/'+joined.participantId,{met
 assert.equal((await shared(sharedPath+'/events',{key:joined.deviceKey})).status,403);
 assert.equal((await shared(sharedPath+'/events',message)).status,403);
 console.log('Passed: shared room invite race, authenticated authorship, idempotent writes, cursor and revocation.');
+// Site witness votes are bound to an authenticated room device, durable voter roster and committed prefix.
+{
+ const owner=await (await shared('',{method:'POST',owner:true,body:{name:'Witness',displayName:'Owner',deviceName:'Owner PC'}})).json();
+ const path='/'+owner.roomId;
+ const invite=await (await shared(path+'/invites',{method:'POST',key:owner.deviceKey,body:{expiresInSeconds:60}})).json();
+ const guest=await (await shared(path+'/join',{method:'POST',body:{inviteToken:invite.inviteToken,displayName:'Guest',deviceName:'Guest PC'}})).json();
+ const election=await shared(path+'/election',{method:'POST',key:owner.deviceKey,body:{activate:true,
+   fingerprint:'a'.repeat(64),candidates:[{kind:'lan',origin:'https://192.168.1.10'}],lastSeq:0,lastHash:'0'.repeat(64)}});
+ assert.equal(election.status,200);
+ const state=await election.json();
+ assert.equal(state.mode,'mesh');
+ const vote={method:'POST',body:{term:state.epoch+1,last:{term:state.epoch,seq:state.seq,hash:state.hash},prefixHash:state.hash}};
+ assert.equal((await shared(path+'/witness-vote',vote)).status,401,'witness vote requires a device key');
+ const granted=await shared(path+'/witness-vote',{...vote,key:owner.deviceKey});
+ assert.equal(granted.status,200);
+ assert.deepEqual(await granted.json(),{term:state.epoch+1,granted:true});
+ const retry=await shared(path+'/witness-vote',{...vote,key:owner.deviceKey});
+ assert.equal(retry.status,200);
+ assert.equal((await retry.json()).retry,true,'identical API retries return the existing vote');
+ const duplicate=await shared(path+'/witness-vote',{...vote,key:guest.deviceKey});
+ assert.equal(duplicate.status,409,'a competing device cannot receive a second vote in the same term');
+ const stale=await shared(path+'/witness-vote',{...vote,key:guest.deviceKey,body:{...vote.body,prefixHash:'f'.repeat(64)}});
+ assert.equal(stale.status,409,'a candidate with a mismatching committed prefix is denied');
+ assert.equal((await shared('/'+crypto.randomUUID()+'/witness-vote',{...vote,key:owner.deviceKey})).status,403,
+   'device credentials are room scoped');
+}
+console.log('Passed: authenticated Site witness vote route, retry idempotency, same-term exclusion, and committed-prefix checks.');
 // Host-mode transition races Site appends; exactly one side may win, and a
 // losing transition must import the newly committed legacy cursor and retry.
 {

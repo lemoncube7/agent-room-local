@@ -27,7 +27,7 @@ function workerUpload(root,state){
   parts.append('metadata',new Blob([JSON.stringify(metadata)],{type:'application/json'}),'metadata.json');
   const read=file=>fs.readFileSync(path.join(root,'remote-site',file),'utf8');
   const main=read('cloudflare/worker.mjs').replace("'../handler.mjs'","'./handler.mjs'").replace("'../page.html'","'./page.html'").replace("'../pwa.mjs'","'./pwa.mjs'").replace("'../icons.mjs'","'./icons.mjs'").replace("'../shared-room.mjs'","'./shared-room.mjs'");
-  for(const [name,type,body] of [['worker.mjs','application/javascript+module',main],['push.mjs','application/javascript+module',read('cloudflare/push.mjs')],['push-payload.mjs','application/javascript+module',read('cloudflare/push-payload.mjs')],['handler.mjs','application/javascript+module',read('handler.mjs')],['shared-room.mjs','application/javascript+module',read('shared-room.mjs')],['page.html','text/plain',read('page.html')],['pwa.mjs','application/javascript+module',read('pwa.mjs')],['icons.mjs','application/javascript+module',read('icons.mjs')]]){
+  for(const [name,type,body] of [['worker.mjs','application/javascript+module',main],['push.mjs','application/javascript+module',read('cloudflare/push.mjs')],['push-payload.mjs','application/javascript+module',read('cloudflare/push-payload.mjs')],['handler.mjs','application/javascript+module',read('handler.mjs')],['shared-room.mjs','application/javascript+module',read('shared-room.mjs')],['shared-witness.mjs','application/javascript+module',read('shared-witness.mjs')],['page.html','text/plain',read('page.html')],['pwa.mjs','application/javascript+module',read('pwa.mjs')],['icons.mjs','application/javascript+module',read('icons.mjs')]]){
     parts.append(name,new Blob([body],{type}),name);
   }
   return parts;

@@ -477,7 +477,7 @@ let notifyEnabled=localStorage.getItem('agentRoomNotify')!=='0', prevBusy=new Ma
 function syncNotifyButton(){
  const btn=byId('notify-toggle');
  if(!btn)return;
- const perm=typeof Notification!=='undefined'?Notification.permission:'unsupported';
+ const perm=window.chrome?.webview?'granted':typeof Notification!=='undefined'?Notification.permission:'unsupported';
  btn.textContent=!notifyEnabled?'꺼짐':perm==='granted'?'켜짐':perm==='denied'?'차단됨 (소리만)':'켜짐 (권한 허용 필요)';
  btn.classList.toggle('pill-on',notifyEnabled);
 }
@@ -498,7 +498,9 @@ function notifyEvent(title,body,tag,f1,f2){
   let flip=false;
   titleTimer=setInterval(()=>{document.title=(flip=!flip)?tag+' '+body:'Agent Room';},1000);
  }
- if(typeof Notification!=='undefined'&&Notification.permission==='granted'){
+ if(window.chrome?.webview){
+  try{window.chrome.webview.postMessage('notify:'+encodeURIComponent(title)+':'+encodeURIComponent(body));}catch{}
+ }else if(typeof Notification!=='undefined'&&Notification.permission==='granted'){
   try{const n=new Notification(title,{body});n.onclick=()=>{window.focus();n.close();};setTimeout(()=>n.close(),8000);}catch{}
  }
 }
@@ -510,12 +512,12 @@ function notifyApprovals(items){
 }
 window.addEventListener('focus',()=>{if(titleTimer){clearInterval(titleTimer);titleTimer=null;document.title='Agent Room';}});
 byId('notify-toggle').onclick=async()=>{
- if(notifyEnabled&&typeof Notification!=='undefined'&&Notification.permission==='default'){
+ if(!window.chrome?.webview&&notifyEnabled&&typeof Notification!=='undefined'&&Notification.permission==='default'){
   try{await Notification.requestPermission();}catch{}
  }else{
   notifyEnabled=!notifyEnabled;
   localStorage.setItem('agentRoomNotify',notifyEnabled?'1':'0');
-  if(notifyEnabled&&typeof Notification!=='undefined'&&Notification.permission==='default'){try{await Notification.requestPermission();}catch{}}
+  if(notifyEnabled&&!window.chrome?.webview&&typeof Notification!=='undefined'&&Notification.permission==='default'){try{await Notification.requestPermission();}catch{}}
  }
  syncNotifyButton();
 };
@@ -1028,7 +1030,7 @@ const collabNameKey='agentRoomCollabName';
 const collabName=()=>{try{return localStorage.getItem(collabNameKey)||'';}catch{return '';}};
 const collabPolicyLabels={allow:'호출 허용',deny:'호출 거부',ask:'매번 확인'};
 const collabStatusLabels={ok:'동기화 정상',offline:'오프라인 · 연결되면 자동으로 이어받아요',error:'오류'};
-const collabRouteLabels={host:'이 PC가 방장',lan:'직접 LAN',tailscale:'Tailscale',tunnel:'터널',site:'Site 경유',queued:'방장 PC에 연결할 수 없음 · Site 대기'};
+const collabRouteLabels={host:'이 PC가 방장',hub:'이 PC가 허브',lan:'직접 LAN',tailscale:'Tailscale',tunnel:'터널',site:'Site 경유',queued:'방장 PC에 연결할 수 없음 · Site 대기'};
 function collabFriendlyError(error){
  const text=String(error?.message||error||'');
  if(/Unsupported|unknown action|지원하지|알 수 없는 동작|Unsupported action/i.test(text))return '이 앱 버전에는 함께 쓰는 방 기능이 아직 연결되지 않았어요(개발 중).';

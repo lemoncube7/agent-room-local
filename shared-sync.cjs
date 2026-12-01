@@ -64,9 +64,16 @@ function createClient(origin, fetchImpl=fetch) {
     host:(room,key)=>request(path(room)+'/host',{key}),
     publishHost:(room,key,host)=>request(path(room)+'/host',{method:'PUT',key,body:host}),
     roster:(room,key)=>request(path(room)+'/roster',{key}),
-    pending:(room,key)=>request(path(room)+'/queue',{key}),
+    pending:(room,key,epoch)=>request(path(room)+'/queue'+(epoch===undefined?'':'?epoch='+encodeURIComponent(epoch)),{key}),
     queue:(room,key,message)=>request(path(room)+'/queue',{method:'POST',key,body:message}),
-    acknowledge:(room,key,queueId)=>request(path(room)+'/queue/'+encodeURIComponent(queueId),{method:'DELETE',key}),
+    acknowledge:(room,key,queueId,epoch)=>request(path(room)+'/queue/'+encodeURIComponent(queueId)+(epoch===undefined?'':'?epoch='+encodeURIComponent(epoch)),{method:'DELETE',key}),
+    elect:(room,key,device)=>request(path(room)+'/election',{method:'POST',key,body:device}),
+    checkpoint:(room,key)=>request(path(room)+'/checkpoint',{key}),
+    witnessVote:(room,key,vote)=>request(path(room)+'/witness-vote',{method:'POST',key,body:vote}),
+    commitCheckpoint:(room,key,entry)=>request(path(room)+'/checkpoint',{method:'POST',key,body:entry}),
+    acknowledgeReplica:(room,key,entry)=>request(path(room)+'/replica-ack',{method:'POST',key,body:entry}),
+    backup:(room,key,after)=>request(path(room)+'/backup?after='+encodeURIComponent(after),{key}),
+    pruneBackup:(room,key,{epoch,seq,hash})=>request(path(room)+'/backup/'+encodeURIComponent(seq)+'?epoch='+epoch+'&hash='+encodeURIComponent(hash),{method:'DELETE',key}),
     revoke:(room,key,participant)=>request(path(room)+'/participants/'+encodeURIComponent(participant),{method:'DELETE',key}),
     leave:(room,key,device)=>request(path(room)+'/devices/'+encodeURIComponent(device),{method:'DELETE',key})
   };

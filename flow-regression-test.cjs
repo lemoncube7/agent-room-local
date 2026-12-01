@@ -49,7 +49,7 @@ const cleanup=[];
 function makeRoot(prefix='agent-room-flow-'){
   const root=fs.mkdtempSync(path.join(os.tmpdir(),prefix));
   cleanup.push(root);
-  for(const name of ['hub.cjs','shared-sync.cjs','shared-route.cjs','shared-direct.cjs','shared-tls.cjs','shared-tunnel.cjs','shared-permissions.cjs','db.cjs','limits.cjs','updater.cjs','bridge.cjs','handoff.cjs','managed-codex.cjs','codex-app-server.cjs','codex-ipc.cjs','cli-versions.cjs','index.html','VERSION']){
+  for(const name of ['hub.cjs','shared-sync.cjs','shared-route.cjs', 'shared-cutover.cjs','shared-direct.cjs','shared-tls.cjs','shared-tunnel.cjs','shared-cloudflared.cjs','shared-consensus.cjs','shared-replication.cjs','shared-permissions.cjs','db.cjs','limits.cjs','updater.cjs','bridge.cjs','handoff.cjs','managed-codex.cjs','codex-app-server.cjs','codex-ipc.cjs','cli-versions.cjs','index.html','VERSION']){
     const from=path.join(__dirname,name);
     if(fs.existsSync(from))fs.copyFileSync(from,path.join(root,name));
   }

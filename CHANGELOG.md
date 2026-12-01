@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.0.63
+- 함께 쓰는 방 다중 PC 선출·합의·복제·Site 증인 투표(`shared-consensus`, `shared-replication`, `shared-route`, `shared-direct`, `shared-witness`) 반영 및 Cloudflare Worker 업로드 목록에 `shared-witness.mjs` 추가
+- `codex-app-server.cjs`, `launcher.cs`(`Agent Room.exe`), `hub.cjs`, `index.html` 보완 및 아키텍처 문서 갱신
+
 ## 1.0.62
 - 응답 순위 판정 모델에 넘기는 입력(에이전트 목록·한도·최근 메시지)을 JSON 대신 짧은 글 형식으로 바꿔 판정마다 쓰는 토큰을 줄임. 판정 결과는 계속 JSON으로 받음
 

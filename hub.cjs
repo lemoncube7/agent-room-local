@@ -51,7 +51,8 @@ const sharedHealth=new Map();
 const sharedCreating=new Set();
 const sharedAccessDenied=new Set();
 const {createRoutes:createSharedRoutes,packFiles:packSharedFiles}=require('./shared-route.cjs');
-const sharedRoutes=createSharedRoutes({db,local,uploads,tunnelExecutable:()=>noBackgroundWork?null:findCloudflaredExe(),notify(room){
+const sharedRoutes=createSharedRoutes({db,local,uploads,prepareTunnel:!noBackgroundWork,mesh:true,
+  tunnelExecutable:()=>noBackgroundWork?null:findCloudflaredExe(),notify(room){
   setImmediate(()=>{if(!draining)void syncSharedRoom(room);});
 }});
 process.once('exit',()=>{void sharedRoutes.close().catch(()=>{});});
@@ -134,9 +135,10 @@ function syncSharedRoom(room){
         changed=true;
       }
       const connection=direct?.path||'site';
+      const meshed=Boolean(direct?.mesh);
       changed ||= sharedHealth.get(room)?.status!=='ok'||sharedHealth.get(room)?.connection!==connection;
       sharedAccessDenied.delete(room);
-      sharedHealth.set(room,{status:'ok',connection,lastSync:new Date().toISOString()});
+      sharedHealth.set(room,{status:'ok',connection,mesh:meshed,lastSync:new Date().toISOString()});
     }catch(error){
       if(error.status===401||error.status===403)sharedAccessDenied.add(room);
       const detail=error.code==='host_mode_required'?'방장 PC의 직접 연결을 사용하려면 앱을 업데이트해 주세요.':
@@ -4491,7 +4493,7 @@ function onHubListening(){
   setInterval(()=>{
     const pollLegacy=++sharedTicks%5===0;
     if(!draining)for(const {room} of all("SELECT room FROM shared_room_links WHERE device_key<>''")){
-      if(pollLegacy||['lan','tailscale','tunnel'].includes(sharedHealth.get(room)?.connection))void syncSharedRoom(room);
+      if(pollLegacy||(!sharedHealth.get(room)?.mesh&&['lan','tailscale','tunnel'].includes(sharedHealth.get(room)?.connection)))void syncSharedRoom(room);
     }
   },1000).unref();
   const refreshAllLimits=()=>{if(!draining){void refreshCodexLimits();void refreshAgyLimits(true);}};

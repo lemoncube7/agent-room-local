@@ -119,11 +119,12 @@ function createWarmJudgeHost({file,args,project,env,model,effort,onClosed}){
   });
   let nextId=0,stderr='',closing=false,active=null;
   // 판정 스레드 이어 쓰기: 같은 스레드에 새 메시지만 turn/start로 추가하면 앞부분(규칙·이전 판정)이 서비스 캐시에 적중한다.
-  let threadId=null,turnsOnThread=0,lastInputTokens=0;
+  let threadId=null,turnsOnThread=0,lastInputTokens=0,closeRequested=false;
   const resetThread=()=>{
     const retired=threadId;
     threadId=null;turnsOnThread=0;lastInputTokens=0;
     if(retired&&!closing)void call('thread/unsubscribe',{threadId:retired}).catch(()=>{});
+    return retired;
   };
   const pending=new Map();
   const send=message=>{if(!closing&&child.stdin.writable)child.stdin.write(JSON.stringify(message)+'\n');};
@@ -133,7 +134,7 @@ function createWarmJudgeHost({file,args,project,env,model,effort,onClosed}){
     pending.set(id,{resolve,reject});
     send({id,method,params});
   });
-  const close=(reason)=>{
+  const finishClose=(reason)=>{
     if(closing)return;
     closing=true;
     for(const req of pending.values())req.reject(reason||Error('Codex warm judge closed.'));
@@ -142,6 +143,21 @@ function createWarmJudgeHost({file,args,project,env,model,effort,onClosed}){
     lines.close();
     try{child.kill();}catch{}
     if(onClosed)try{onClosed();}catch{}
+  };
+  const close=(reason)=>{
+    if(closing||closeRequested)return;
+    closeRequested=true;
+    // A completed idle judge thread has no active writer, so remove it before
+    // shutting down the app-server. Never try to delete a running turn.
+    const retired=!reason&&!active?threadId:null;
+    if(retired){
+      threadId=null;
+      void call('thread/delete',{threadId:retired}).catch(()=>{}).finally(()=>finishClose(reason));
+      const fallback=setTimeout(()=>finishClose(reason),1500);
+      fallback.unref?.();
+      return;
+    }
+    finishClose(reason);
   };
   child.stdout.setEncoding('utf8');
   child.stderr.on('data',chunk=>{stderr=(stderr+chunk).slice(-8192);});
@@ -196,7 +212,8 @@ function createWarmJudgeHost({file,args,project,env,model,effort,onClosed}){
       await ready;
       const reused=Boolean(opts.reuse&&threadId);
       if(!reused){
-        resetThread();
+        const retired=resetThread();
+        if(retired&&!closing)try{await call('thread/delete',{threadId:retired});}catch{}
         const thread=await call('thread/start',{cwd:project,ephemeral:true,...(model?{model}:{})});
         if(thread.thread?.ephemeral!==true)throw Error('Codex could not start a non-persistent judge thread.');
         threadId=thread.thread.id;

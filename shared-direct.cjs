@@ -10,6 +10,9 @@ const {loadIdentity} = require('./shared-tls.cjs');
 const eventRoute = /^\/shared-direct\/v1\/rooms\/([\w-]{1,80})\/events$/;
 const fileRoute = /^\/shared-direct\/v1\/rooms\/([\w-]{1,80})\/files\/([a-f0-9]{64})$/;
 const leaveRoute = /^\/shared-direct\/v1\/rooms\/([\w-]{1,80})\/leave$/;
+const replicateRoute = /^\/shared-direct\/v1\/rooms\/([\w-]{1,80})\/replicate$/;
+const entriesRoute = /^\/shared-direct\/v1\/rooms\/([\w-]{1,80})\/entries$/;
+const voteRoute = /^\/shared-direct\/v1\/rooms\/([\w-]{1,80})\/vote$/;
 const requestIdPattern = /^[\w-]{1,80}$/;
 const keyPattern = /^[a-f0-9]{64}$/i;
 const fileIdPattern = /^[a-f0-9]{64}$/;
@@ -91,7 +94,8 @@ function decodeFiles(files) {
   });
 }
 
-function createDirect({db, local, ownerLink, onCommit, testing = process.env.AGENT_ROOM_SHARED_DIRECT_TEST === '1'}) {
+// `mesh` (optional) serves rooms where every PC is equal: {link(room), commit(link,who,prepared), replicate(link,who,body), entries(link,after)}.
+function createDirect({db, local, ownerLink, onCommit, mesh, testing = process.env.AGENT_ROOM_SHARED_DIRECT_TEST === '1'}) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS shared_direct_devices (
       room TEXT NOT NULL, device TEXT NOT NULL, participant TEXT NOT NULL,
@@ -194,17 +198,35 @@ function createDirect({db, local, ownerLink, onCommit, testing = process.env.AGE
     deleteLeave.run(serverRoom,deviceId);
   }
 
-  function commit(link, who, message) {
+  function prepareMessage(message) {
     const {kind,requestId,text} = message ?? {};
     if (kind !== 'message' || typeof requestId !== 'string' || !requestIdPattern.test(requestId) ||
         typeof text !== 'string' || text.length > 8000) {
       throw httpError(400, 'A shared message and a valid request ID are required.');
     }
-    if (link.role !== 'owner') throw httpError(403, 'Room owner required.');
-    const room = link.server_room;
     const files = decodeFiles(message.files);
     if (!text.trim() && !files.length) throw httpError(400, 'A shared message or attachment is required.');
-    const attachments = files.map(file=>file.reference);
+    return {requestId,text,files,attachments:files.map(file=>file.reference)};
+  }
+
+  // Replication hooks run inside the journal transaction on this connection: they must stay synchronous.
+  function storeFiles(room, data) {
+    for (const {reference,bytes} of decodeFiles(data)) insertFile.run(room,reference.id,bytes);
+  }
+
+  function loadFiles(room, attachments) {
+    return (attachments ?? []).map(({id,name})=>{
+      const file = findFile.get(room,id);
+      if (!file) throw httpError(404, 'Shared attachment was not found.');
+      return {id,name,data:Buffer.from(file.content).toString('base64')};
+    });
+  }
+
+  function commit(link, who, message) {
+    const {requestId,text,files,attachments} = prepareMessage(message);
+    const kind = 'message';
+    if (link.role !== 'owner') throw httpError(403, 'Room owner required.');
+    const room = link.server_room;
     return transaction(()=>{
       const device = (!who || who.deviceId === link.device)
         ? {deviceId:link.device,authorId:link.participant,displayName:link.display_name}
@@ -244,17 +266,55 @@ function createDirect({db, local, ownerLink, onCommit, testing = process.env.AGE
   }
 
   let uploads = 0;
+  async function handleMesh(req,res,url,room,link,{file,leave,replicate,entries,vote}) {
+    const key = /^Bearer ([a-f0-9]{64})$/i.exec(req.headers.authorization ?? '')?.[1];
+    if (!key) throw httpError(401, 'Shared room device key required.');
+    const who = authDevice.get(room,createHash('sha256').update(key).digest('hex'));
+    if (!who) throw httpError(403, 'This device has no access to the room.');
+    if (leave || (vote && typeof mesh.vote!=='function')) throw httpError(404, 'Unknown direct shared room route.');
+    if (file) return respond(res,200,readFile(link,file));
+    if (entries) return respond(res,200,mesh.entries(link,Number(url.searchParams.get('after') ?? 0)));
+    if (req.method === 'GET') return respond(res,200,page(link,Number(url.searchParams.get('after') ?? 0)));
+    if (uploads >= 4) throw httpError(429, 'The shared room listener is busy.');
+    uploads++;
+    try {
+      const body = await readBody(req);
+      if (vote) {
+        if (body?.candidateId!==who.deviceId) throw httpError(403, 'Vote candidate does not match this device.');
+        return respond(res,200,await mesh.vote(link,who,body));
+      }
+      if (replicate) {
+        const result = await mesh.replicate(link,who,body);
+        if (onCommit) Promise.resolve().then(()=>onCommit(link)).catch(()=>{});
+        return respond(res,200,result);
+      }
+      const result = await mesh.commit(link,who,prepareMessage(body));
+      if (onCommit) Promise.resolve().then(()=>onCommit(link)).catch(()=>{});
+      return respond(res,200,result);
+    } finally { uploads--; }
+  }
+
   async function handle(req,res) {
     try {
       const url = new URL(req.url,'https://localhost');
       const [,eventRoom] = eventRoute.exec(url.pathname) ?? [];
       const [,fileRoom,file] = fileRoute.exec(url.pathname) ?? [];
       const [,leaveRoom] = leaveRoute.exec(url.pathname) ?? [];
-      const room = eventRoom ?? fileRoom ?? leaveRoom;
-      if (!req.url.startsWith('/') || !room ||
-          (leaveRoom ? req.method !== 'POST' : req.method !== 'GET' && (req.method !== 'POST' || !eventRoom))) {
+      const [,replicateRoom] = replicateRoute.exec(url.pathname) ?? [];
+      const [,entriesRoom] = entriesRoute.exec(url.pathname) ?? [];
+      const [,voteRoom] = voteRoute.exec(url.pathname) ?? [];
+      const room = eventRoom ?? fileRoom ?? leaveRoom ?? replicateRoom ?? entriesRoom ?? voteRoom;
+      const wrongMethod = replicateRoom || voteRoom ? req.method !== 'POST' : entriesRoom ? req.method !== 'GET' :
+        leaveRoom ? req.method !== 'POST' : req.method !== 'GET' && (req.method !== 'POST' || !eventRoom);
+      if (!req.url.startsWith('/') || !room || wrongMethod) {
         return respond(res,404,{error:{message:'Unknown direct shared room route.'}});
       }
+      const meshLink = mesh?.link(room);
+      if (meshLink) {
+        return await handleMesh(req,res,url,room,meshLink,
+          {file,leave:leaveRoom,replicate:replicateRoom,entries:entriesRoom,vote:voteRoom});
+      }
+      if (replicateRoom || entriesRoom || voteRoom) throw httpError(404, 'Unknown direct shared room.');
       const link = ownerLink(room);
       if (!link || link.role !== 'owner') throw httpError(404, 'Unknown direct shared room.');
       const key = /^Bearer ([a-f0-9]{64})$/i.exec(req.headers.authorization ?? '')?.[1];
@@ -342,7 +402,8 @@ function createDirect({db, local, ownerLink, onCommit, testing = process.env.AGE
     });
   }
 
-  return {ensureListener,setRoster,revoke,commit,page,readFile,pendingLeaves,acknowledgeLeave,close};
+  return {ensureListener,setRoster,revoke,commit,page,readFile,prepareMessage,storeFiles,loadFiles,
+    pendingLeaves,acknowledgeLeave,close};
 }
 
 module.exports = {createDirect,maxAttachmentBytes,maxAttachmentTotal};
