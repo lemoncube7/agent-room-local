@@ -861,7 +861,11 @@ async function runCodex(project, prompt, session, provider='codex',model=null,ef
   const permission=options.permission||'dev';
   // `codex exec resume` rejects --sandbox ("unexpected argument"), so resumed read-only turns use a config override.
   if(options.rank||permission==='chat'){if(session)codexArgs.unshift('-c','sandbox_mode="read-only"');else codexArgs.splice(-1,0,'--sandbox','read-only');}
-  if(options.rank&&provider==='codex')codexArgs.unshift(...codexJudgeConfig());
+  if(options.rank&&provider==='codex'){
+    if(session)throw Error('Codex judge fallback requires a new non-persistent session.');
+    codexArgs.unshift(...codexJudgeConfig());
+    codexArgs.splice(-1,0,'--ephemeral');
+  }
   // Resumed dev turns must restore write access explicitly; the thread otherwise keeps a prior read-only mode.
   else if(session&&provider==='codex')codexArgs.unshift('-c','sandbox_mode='+JSON.stringify(permission==='full'?'danger-full-access':'workspace-write'));
   const claudeArgs=['--print','--output-format','json','--permission-mode',(options.rank||permission==='chat')?'plan':permission==='full'?'bypassPermissions':'acceptEdits',...(session?['--resume',session]:[])];

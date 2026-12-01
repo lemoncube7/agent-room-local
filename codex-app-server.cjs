@@ -120,7 +120,11 @@ function createWarmJudgeHost({file,args,project,env,model,effort,onClosed}){
   let nextId=0,stderr='',closing=false,active=null;
   // 판정 스레드 이어 쓰기: 같은 스레드에 새 메시지만 turn/start로 추가하면 앞부분(규칙·이전 판정)이 서비스 캐시에 적중한다.
   let threadId=null,turnsOnThread=0,lastInputTokens=0;
-  const resetThread=()=>{threadId=null;turnsOnThread=0;lastInputTokens=0;};
+  const resetThread=()=>{
+    const retired=threadId;
+    threadId=null;turnsOnThread=0;lastInputTokens=0;
+    if(retired&&!closing)void call('thread/unsubscribe',{threadId:retired}).catch(()=>{});
+  };
   const pending=new Map();
   const send=message=>{if(!closing&&child.stdin.writable)child.stdin.write(JSON.stringify(message)+'\n');};
   const call=(method,params)=>new Promise((resolve,reject)=>{
@@ -193,7 +197,8 @@ function createWarmJudgeHost({file,args,project,env,model,effort,onClosed}){
       const reused=Boolean(opts.reuse&&threadId);
       if(!reused){
         resetThread();
-        const thread=await call('thread/start',{cwd:project,...(model?{model}:{})});
+        const thread=await call('thread/start',{cwd:project,ephemeral:true,...(model?{model}:{})});
+        if(thread.thread?.ephemeral!==true)throw Error('Codex could not start a non-persistent judge thread.');
         threadId=thread.thread.id;
       }
       const turnThread=threadId;

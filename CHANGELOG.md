@@ -1,5 +1,8 @@
 # Changelog
 
+## v1.0.61
+- Keep Codex judge threads temporary so ranking and turn completion checks stay out of recent sessions.
+
 ## 1.0.60
 - 함께 쓰는 방 PC 간 직접 연결(1단계): 방장 PC가 순번·이력을 관리하고 참여 PC는 LAN → Tailscale → 임시 터널 순으로 직접 연결(인증서 지문 고정 TLS). 방장에 닿지 않으면 Site에 임시 접수 후 복귀 시 반영. 첨부 최대 8 MiB 직접 전송. Site 1.0.22
 - 에이전트가 맡은 열린 작업 카드를 끝나면 닫도록 매 턴 안내, 같은 완료 태그 중복 처리 방지
