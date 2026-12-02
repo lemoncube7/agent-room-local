@@ -14,7 +14,7 @@ const {ensureSharedCloudflared} = require('./shared-cloudflared.cjs');
 
 const refreshMs = 15000;
 const terminal = error => [401, 403, 409].includes(error.status);
-const priority = ['lan', 'tailscale', 'tunnel'];
+const priority = ['lan', 'tunnel'];
 const fileLimit = 8 * 1024 * 1024;
 const digest = content => createHash('sha256').update(content).digest('hex');
 

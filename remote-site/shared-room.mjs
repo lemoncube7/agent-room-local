@@ -63,9 +63,8 @@ function normalizeCandidates(candidates){
     const ip=/^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(url.hostname);
     const first=Number(ip?.[1]),second=Number(ip?.[2]);
     const lan=first===10||(first===172&&second>=16&&second<=31)||(first===192&&second===168)||(first===169&&second===254);
-    const tailscale=(first===100&&second>=64&&second<=127)||/^[a-z0-9.-]+\.ts\.net$/.test(url.hostname);
     const tunnel=/^[a-z0-9-]+\.trycloudflare\.com$/.test(url.hostname)&&!url.port;
-    if(!(kind==='lan'&&lan||kind==='tailscale'&&tailscale||kind==='tunnel'&&tunnel))return null;
+    if(!(kind==='lan'&&lan||kind==='tunnel'&&tunnel))return null;
     if(!seen.has(url.origin)){
       result.push({kind,origin:url.origin});
       seen.add(url.origin);

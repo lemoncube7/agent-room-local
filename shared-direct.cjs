@@ -25,9 +25,8 @@ function httpError(status, message) {
   return Object.assign(Error(message), {status});
 }
 
-function addressKind(address, name = '') {
+function addressKind(address) {
   const [first, second] = address.split('.').map(Number);
-  if (/tailscale/i.test(name) && first === 100 && second >= 64 && second <= 127) return 'tailscale';
   if (first === 10 || (first === 172 && second >= 16 && second <= 31) ||
       (first === 192 && second === 168) || (first === 169 && second === 254)) return 'lan';
   return null;
@@ -36,18 +35,17 @@ function addressKind(address, name = '') {
 function candidates(port, testing) {
   if (testing) return [{kind:'lan',origin:'https://127.0.0.1:'+port}];
   const origins = new Map();
-  for (const [name, interfaces] of Object.entries(networkInterfaces())) {
+  for (const interfaces of Object.values(networkInterfaces())) {
     for (const {address, family, internal} of interfaces ?? []) {
       if (family !== 'IPv4' || internal) continue;
-      const kind = addressKind(address, name);
+      const kind = addressKind(address);
       if (!kind) continue;
       const origin = 'https://'+address+':'+port;
       origins.set(origin, {kind,origin});
     }
   }
   const result = [...origins.values()];
-  return [...result.filter(item=>item.kind==='lan').slice(0,6),
-    ...result.filter(item=>item.kind==='tailscale').slice(0,2)];
+  return result.filter(item=>item.kind==='lan').slice(0,6);
 }
 
 function respond(res, status, body) {

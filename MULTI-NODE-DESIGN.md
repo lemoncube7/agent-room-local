@@ -99,7 +99,7 @@
 ## 3. 허브 선출 및 승계 (Host Election & Migration)
 
 ### 3.1 선출 규칙
-외부 접속 가능한 URL(Tailscale Funnel, Cloudflare Tunnel, 직접 서버 등)을 보고한 온라인 PC(`canHost = true`) 중에서 선택:
+외부 접속 가능한 URL(Cloudflare Tunnel, 직접 서버 등)을 보고한 온라인 PC(`canHost = true`) 중에서 선택:
 - **규칙 모드 (기본):** `priority`(메인 PC 가중치) → `uptime`(가장 오래 켜진 PC) → `nodeId` 사전순
 - **랜덤 모드 (선택):** `canHost = true` 후보 중 무작위 1대 선출
 

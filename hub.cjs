@@ -1250,8 +1250,7 @@ function listDirectUrls(port,cfg){
     for(const info of addrs||[]){
       if(info.family!=='IPv4'||info.internal)continue;
       const ip=info.address;
-      const isTs=/tailscale/i.test(name)||/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(ip);
-      urls.push({label:isTs?'Tailscale':'LAN ('+name+')',url:'http://'+ip+':'+port+'/?key='+cfg.directKey,priority:isTs?0:1});
+      urls.push({label:'LAN ('+name+')',url:'http://'+ip+':'+port+'/?key='+cfg.directKey,priority:1});
     }
   }
   urls.sort((a,b)=>a.priority-b.priority);
@@ -4493,7 +4492,7 @@ function onHubListening(){
   setInterval(()=>{
     const pollLegacy=++sharedTicks%5===0;
     if(!draining)for(const {room} of all("SELECT room FROM shared_room_links WHERE device_key<>''")){
-      if(pollLegacy||(!sharedHealth.get(room)?.mesh&&['lan','tailscale','tunnel'].includes(sharedHealth.get(room)?.connection)))void syncSharedRoom(room);
+      if(pollLegacy||(!sharedHealth.get(room)?.mesh&&['lan','tunnel'].includes(sharedHealth.get(room)?.connection)))void syncSharedRoom(room);
     }
   },1000).unref();
   const refreshAllLimits=()=>{if(!draining){void refreshCodexLimits();void refreshAgyLimits(true);}};

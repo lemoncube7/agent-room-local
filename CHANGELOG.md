@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.0.64
+- 코드·UI·문서에서 Tailscale 감지·표시·경로를 제거하고 `LAN + Cloudflare 터널(cloudflared)` 전용으로 정리
+- 로컬 알림 보완: WebView2에서도 웹 표준 `Notification` 우선 사용(자동 권한 허용) + 창 내부 토스트(`#local-toast`) + `⚙ 설정 → 완료 알림 [테스트]` 버튼 추가
+
 ## v1.0.63
 - 함께 쓰는 방 다중 PC 선출·합의·복제·Site 증인 투표(`shared-consensus`, `shared-replication`, `shared-route`, `shared-direct`, `shared-witness`) 반영 및 Cloudflare Worker 업로드 목록에 `shared-witness.mjs` 추가
 - `codex-app-server.cjs`, `launcher.cs`(`Agent Room.exe`), `hub.cjs`, `index.html` 보완 및 아키텍처 문서 갱신

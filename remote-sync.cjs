@@ -98,7 +98,7 @@ async function main(){
         quotaNotices:(state.quotaNotices||[]).filter(n=>allowed.has(n.room)),
         ranking:(state.ranking||[]).filter(r=>allowed.has(r.room)).map(({room,enabled,mode,main_member})=>({room,enabled,mode,main_member})),
         workModes:state.rooms.filter(room=>allowed.has(room.id)).map(({id,work_mode})=>({room:id,workMode:work_mode==='chat'?'chat':'dev'})),
-        // Direct (LAN/Tailscale) links so the signed-in phone page can switch to the PC path without manual pasting.
+        // Direct (LAN/tunnel) links so the signed-in phone page can switch to the PC path without manual pasting.
         directLinks:(state.remoteSync?.directUrls||[]).map(({label,url})=>({label,url})).slice(0,6),
         controlResults:[...controlResults.values()].filter(item=>item.room===null||allowed.has(item.room))
       };

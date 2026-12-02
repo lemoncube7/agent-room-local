@@ -6,7 +6,6 @@ Agent Room은 **직접 서버 (PC 허브 · PWA)**와 **Cloudflare Workers + D1 
 - PC 앱 왼쪽 아래 **⚙ 설정 → 원격 연결**에서 **직접 서버** 또는 **둘 다**를 선택하고 저장합니다.
 - 허브가 `0.0.0.0:4317`로 열리며, 화면에 표시되는 접속 URL과 접속 키로 폰·외부 기기에서 바로 접속해 **홈 화면에 추가 / 앱 설치(PWA)**로 쓸 수 있습니다.
 - **외부에서 폰 앱 없이 HTTPS로 바로 접속하려면 (한도 없음):**
-  - **Tailscale Funnel:** PC에 Tailscale을 켜고 `tailscale funnel 4317` 실행 → 폰에 Tailscale 앱을 깔지 않아도 공인 HTTPS 주소(`https://내PC.tailXXXX.ts.net`)로 바로 접속 가능.
   - **Cloudflare Tunnel:** `cloudflared tunnel --url http://127.0.0.1:4317` 실행 → 즉시 HTTPS 주소 생성(요청 수 한도 없음).
 
 ## 2. Cloudflare Workers + D1 원격 호스팅 (PC 꺼짐 대비)
