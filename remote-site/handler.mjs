@@ -340,7 +340,8 @@ export async function handleRoom(request,env){
   if(!owner||(env.REMOTE_OWNER_ID&&owner!==env.REMOTE_OWNER_ID))return json({error:'Owner sign-in required'},403);
   if(route!=='/api/room/browser')return json({error:'Not found'},404);
   if(request.method==='GET'){
-    const rooms=(await env.DB.prepare('SELECT id,name FROM remote_rooms ORDER BY rowid').all()).results;
+    await ensureStateTable(env.DB);
+    const rooms=(await env.DB.prepare('SELECT id,name,node FROM remote_rooms ORDER BY rowid').all()).results.map(({id,name,node})=>node?{id,name,node}:{id,name});
     const url=new URL(request.url);
     const room=url.searchParams.get('room');
     const since=Number(url.searchParams.get('since'));

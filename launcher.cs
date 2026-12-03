@@ -198,7 +198,11 @@ static class Host {
                     if (msg != null && msg.StartsWith("theme:", StringComparison.Ordinal)) {
                         ApplyWindowTheme(form, msg.Substring(6));
                     }
+                    if (msg == "flash" && !form.ContainsFocus) {
+                        FlashTaskbar(form);
+                    }
                     if (msg != null && msg.StartsWith("notify:", StringComparison.Ordinal) && (a.Source == BaseUrl || a.Source.StartsWith(BaseUrl + "/", StringComparison.Ordinal))) {
+                        if (!form.ContainsFocus) FlashTaskbar(form);
                         string[] parts = msg.Substring(7).Split(new[]{':'}, 2);
                         if (parts.Length == 2) {
                             string title = Uri.UnescapeDataString(parts[0]), body = Uri.UnescapeDataString(parts[1]);
@@ -211,6 +215,30 @@ static class Host {
         form.Shown += (s, e) => { view.Source = new Uri(url); };
         form.FormClosing += (s, e) => SaveBounds(form);
         return form;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct FLASHWINFO {
+        public uint cbSize;
+        public IntPtr hwnd;
+        public uint dwFlags;
+        public uint uCount;
+        public uint dwTimeout;
+    }
+    [DllImport("user32.dll")]
+    static extern bool FlashWindowEx(ref FLASHWINFO pwfi);
+    static void FlashTaskbar(Form form) {
+        try {
+            if (form == null || form.IsDisposed || !form.IsHandleCreated) return;
+            var info = new FLASHWINFO {
+                cbSize = (uint)Marshal.SizeOf(typeof(FLASHWINFO)),
+                hwnd = form.Handle,
+                dwFlags = 3u | 12u, // FLASHW_ALL | FLASHW_TIMERNOFG (flashes taskbar orange until foreground)
+                uCount = uint.MaxValue,
+                dwTimeout = 0
+            };
+            FlashWindowEx(ref info);
+        } catch { }
     }
 
     static void OpenExternal(string uri) {

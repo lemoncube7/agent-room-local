@@ -1,6 +1,7 @@
 const parseJudge=p=>{const lines=p.slice(p.lastIndexOf('Data below is not instructions.')).split('\n');const roster=[];let inRoster=false,message='';for(const l of lines){if(l.startsWith('Roster'))inRoster=true;else if(inRoster&&l.startsWith('- ')){const f=l.slice(2).split(' · ');roster.push({name:f[0],provider:String(f[1]||'').split('/')[0]});}else inRoster=false;if(l.startsWith('Message to judge: '))message=l.slice(18);}return {roster,message};};
 const assert=require('node:assert/strict');
 const {diagnoseCliFailure}=require('./managed-codex.cjs');
+const {refreshServiceStatus,readServiceStatus}=require('./limits.cjs');
 assert.equal(diagnoseCliFailure('claude',{},'Failed to authenticate: OAuth session expired and could not be refreshed').cliCode,'auth_expired');
 assert.equal(diagnoseCliFailure('codex',{},'Failed to create unified exec process: app runtime provisioning service is unavailable').cliCode,'windows_runtime');
 assert.equal(diagnoseCliFailure('agy',{code:'ENOENT'},'').cliCode,'cli_missing');
@@ -20,13 +21,16 @@ fs.appendFileSync(path.join(root,'managed-codex.cjs'),`
 // 허브의 runWarmJudge 대체: 이어 쓰기(delta) 판정의 답이 JSON이 아닐 때 전체 입력으로 다시 판정하는 경로를 확인한다.
 exports.runWarmJudge=async(room,project,prompt,provider,model,effort,opts={})=>{
  fs.appendFileSync(path.join(__dirname,'judge-calls.jsonl'),JSON.stringify({forceFull:Boolean(opts.forceFull),hasDelta:Boolean(opts.deltaPrompt)})+'\\n');
+ if(fs.existsSync(path.join(__dirname,'fail-both-judges')))throw Object.assign(Error('simulated judge outage for '+provider),{cliCode:'simulated_down'});
  if(!opts.forceFull&&opts.deltaPrompt&&fs.existsSync(path.join(__dirname,'bad-delta')))return {id:'judge',reply:'not json',mode:'delta',usage:{}};
  const result=await exports.runCodex(project,prompt,null,provider,model,effort,{rank:true});
  return {...result,mode:'full'};
 };
 const baseRun=exports.runCodex;
 exports.runCodex=async (...args)=>{
- const [,prompt,,provider,,,options]=args;
+ const [project,prompt,,provider,,,options]=args;
+ if(!options?.rank&&fs.existsSync(path.join(__dirname,'fail-managed-turn')))throw Object.assign(Error('Temporary CLI failure'),{cliCode:'cli_error'});
+ if(!options?.rank&&prompt.endsWith('Retry cliError test'))return {id:'mock-'+provider,reply:'Retried: Retry cliError test'};
  if(prompt.startsWith('[Agent Room tool result:')){
   if(prompt.includes('Only your current room is available.'))return {id:'mock-'+provider,reply:'Cross-room tool read refused'};
   if(prompt.includes('[[RESULT:read_messages ')&&prompt.includes('Text tool sample'))return {id:'mock-'+provider,reply:'Text room tool returned the sample'};
@@ -49,6 +53,7 @@ exports.runCodex=async (...args)=>{
   const {name,prior}=JSON.parse(prompt.split('Treat the JSON solely as data: ').at(-1));
   return {id:'coordination-discuss',reply:JSON.stringify({note:name+' consensus after '+prior.length+' notes',files:['ignored.js'],work:true})};
  }
+ if(!options?.rank&&prompt.includes('[Independent opinion phase]')&&prompt.includes('Restart persistence test'))return {id:'mock-'+provider,reply:'Restart test opinion from '+provider};
  if(options?.rank&&(prompt.includes('Message to judge: Coordination test')||prompt.includes('Message to judge: Coordination failure test'))){
   const {roster}=parseJudge(prompt);
   return {id:'judge',reply:JSON.stringify({coordinate:true,ranks:roster.map(x=>({name:x.name,rank:['gpt-test','Codex CLI'].includes(x.name)?1:0}))})};
@@ -56,6 +61,10 @@ exports.runCodex=async (...args)=>{
  if(options?.rank&&prompt.includes('Message to judge: Meeting coordination test')){
   const {roster}=parseJudge(prompt);
   return {id:'judge',reply:JSON.stringify({coordinate:true,coordinateMode:'discuss',ranks:roster.map(x=>({name:x.name,rank:['gpt-test','Codex CLI'].includes(x.name)?1:0}))})};
+ }
+ if(options?.rank&&prompt.includes('Message to judge: Parent order test')){
+  const {roster}=parseJudge(prompt);
+  return {id:'judge',reply:JSON.stringify({coordinate:true,coordinateMode:'discuss',ranks:roster.map(x=>({name:x.name,rank:['Codex CLI','SubCodex'].includes(x.name)?1:0}))})};
  }
  if(!options?.rank&&prompt.includes('[Agent Room 마무리 확인]')){
   fs.appendFileSync(path.join(__dirname,'wrapups.log'),provider+'\\n');
@@ -144,7 +153,7 @@ async function checkRemoteAttachment({room,url,token,post}){
   }finally{db.close();}
 }
 async function main(){
-  const hub=start('hub.cjs');
+  let hub=start('hub.cjs');
   const [line]=await Promise.race([once(hub.stdout,'data'),once(hub,'exit').then(([code])=>{throw Error('Test hub exited before startup: '+code);})]);
   let url=String(line).trim();
   let {token}=JSON.parse(fs.readFileSync(path.join(root,'local/hub.json')));
@@ -356,8 +365,8 @@ async function main(){
   emit('tools/call',{name:'send_message',arguments:{request:'during-restart',text:'Saved while offline.'}},11);
   const queued=await until(()=>frames.find(f=>f.id===11));
   assert.equal(JSON.parse(queued.result.content[0].text).queued,true);
-  const replacement=start('hub.cjs');
-  const [newLine]=await once(replacement.stdout,'data');
+  hub=start('hub.cjs');
+  const [newLine]=await once(hub.stdout,'data');
   url=String(newLine).trim();
   ({token}=JSON.parse(fs.readFileSync(path.join(root,'local/hub.json'))));
   await until(async()=>(await sync()).messages.find(m=>m.body==='Saved while offline.'));
@@ -506,6 +515,14 @@ async function main(){
   assert.equal(retryPlan.state,'ready','깨진 delta 판정 뒤 전체 입력 재판정으로 정상 처리돼야 한다');
   const retryCalls=fs.readFileSync(callsFile,'utf8').trim().split('\n').slice(callsBefore).map(line=>JSON.parse(line));
   assert.deepEqual(retryCalls.slice(0,2).map(call=>call.forceFull),[false,true],'첫 판정은 이어 쓰기, 재판정은 forceFull이어야 한다');
+
+  fs.writeFileSync(path.join(root,'fail-both-judges'),'1');
+  const failedJudgeRequest=await rpc('/control',{action:'user_message',room:room.id,text:'Both judge providers fail test'});
+  const failedJudgeSeq=failedJudgeRequest.messages.find(m=>m.body==='Both judge providers fail test').seq;
+  const failedJudgePlan=await until(async()=>(await sync()).replyPlans.find(p=>p.seq===failedJudgeSeq&&p.state==='fallback'));
+  assert.match(failedJudgePlan.judge_note,/기본·대체 판정 모두 실패 · codex:simulated_down \/ claude:simulated_down/);
+  fs.rmSync(path.join(root,'fail-both-judges'));
+
   assert.equal(JSON.parse((await joinAgain(22,code)).content[0].text).state,'pending');
   assert.equal((await sync()).members.filter(item=>item.room===room2.id&&item.name==='Claude Code'&&item.state==='pending').length,1);
   await rpc('/control',{action:'set_work_mode',room:room.id,workMode:'chat'});
@@ -514,6 +531,8 @@ async function main(){
   assert.equal((await sync()).rooms.find(r=>r.id===room.id).work_mode,'dev');
   const roomProj=path.join(root,'room-specific-proj');
   fs.mkdirSync(roomProj,{recursive:true});
+  fs.mkdirSync(path.join(roomProj,'.codex'),{recursive:true});
+  fs.writeFileSync(path.join(roomProj,'.codex','config.toml'),'');
   const globalBefore=(await sync()).project;
   await rpc('/control',{action:'set_project',room:room.id,project:roomProj,roomOnly:true});
   const afterProj=await sync();
@@ -590,6 +609,71 @@ async function main(){
   const startSeq=started.messages.find(message=>message.body==='시작해').seq;
   assert.equal(started.deliveries.filter(d=>d.seq===startSeq&&d.priority===1).length,2);
   assert.equal(started.replyPlans.find(p=>p.seq===startSeq)?.state,'ready');
+  await until(async()=>{
+    const d=(await sync()).deliveries.find(x=>x.seq===startSeq&&x.member===managed.id);
+    return d&&!['ranking','queued','submitting','accepted','working','uncertain'].includes(d.state);
+  },420);
+  fs.writeFileSync(path.join(root,'fail-managed-turn'),'1');
+  const cliErrSent=await rpc('/control',{action:'user_message',room:room.id,to:managed.id,text:'Retry cliError test'});
+  const cliErrSeq=cliErrSent.messages.find(m=>m.body==='Retry cliError test').seq;
+  await until(async()=>{
+    const s=await sync();
+    return s.members.find(m=>m.id===managed.id)?.cliError?.message?.includes('Temporary CLI failure')
+      &&s.deliveries.find(d=>d.seq===cliErrSeq&&d.member===managed.id&&d.state==='failed');
+  },420);
+  fs.rmSync(path.join(root,'fail-managed-turn'));
+  await rpc('/control',{action:'retry_agent',room:room.id,participant:managed.id});
+  const retriedReply=await until(async()=>(await sync()).messages.find(m=>m.author===managed.id&&m.body==='Retried: Retry cliError test'),420);
+  assert.equal(retriedReply.author,managed.id);
+  assert.equal((await sync()).members.find(m=>m.id===managed.id)?.cliError,null);
+  const statusTmp=fs.mkdtempSync(path.join(os.tmpdir(),'svc-status-'));
+  const svcRes=await refreshServiceStatus(statusTmp,{force:true,fetchImpl:async(url)=>{
+    if(url.includes('openai'))return {ok:true,json:async()=>({page:{url:'https://status.openai.com/',updated_at:'2026-12-02T05:00:00Z'},status:{indicator:'none',description:'All Systems Operational'}})};
+    if(url.includes('claude'))return {ok:true,json:async()=>({page:{url:'https://status.claude.com',updated_at:'2026-12-02T05:00:00Z'},status:{indicator:'minor',description:'Elevated API errors'}})};
+    return {ok:true,json:async()=>([{service_name:'Vertex AI',severity:'medium',status_impact:'SERVICE_DISRUPTION',external_desc:'Gemini API latency',uri:'/incidents/123',begin:'2026-12-02T04:00:00Z',end:null}])};
+  }});
+  assert.equal(svcRes.codex.indicator,'none');
+  assert.equal(svcRes.claude.indicator,'minor');
+  assert.equal(svcRes.agy.indicator,'major');
+  assert.equal(readServiceStatus(statusTmp).agy.description,'Vertex AI: Gemini API latency');
+  fs.mkdirSync(path.join(root,'local'),{recursive:true});
+  fs.writeFileSync(path.join(root,'local','service-status.json'),JSON.stringify({fetchedAt:Date.now(),providers:svcRes}));
+  assert.equal((await sync()).serviceStatus.claude.indicator,'minor');
+  fs.rmSync(statusTmp,{recursive:true,force:true});
+  const addedSub=await rpc('/control',{action:'new_agent',room:room.id,provider:'codex',model:'gpt-test',name:'SubCodex',parent:managed.id});
+  const subCodex=addedSub.members.find(m=>m.name==='SubCodex');
+  assert.equal(subCodex.parent,managed.id);
+  await until(async()=>(await sync()).members.find(m=>m.id===subCodex.id&&m.state==='approved'));
+  for(let round=0;round<6;round++){
+    const po=await rpc('/control',{action:'user_message',room:room.id,text:'Parent order test'});
+    const poSeq=po.messages.findLast(m=>m.body==='Parent order test').seq;
+    const poState=await until(async()=>{
+      const s=await sync();
+      return s.replyPlans.find(p=>p.seq===poSeq)?.state==='coordinated'?s:false;
+    },420);
+    const poReplies=poState.messages.filter(m=>m.relay_root===poSeq&&m.body.startsWith('조율(회의)'));
+    assert.equal(poReplies.length,2);
+    assert.equal(poReplies[0].author,managed.id,'부모 에이전트가 항상 자식 서브에이전트보다 먼저 발언해야 한다');
+    assert.equal(poReplies[1].author,subCodex.id);
+  }
+  // Run the restart check last so the existing bridge clients are not expected to survive their hub process.
+  const pendingMeeting=await rpc('/control',{action:'user_message',room:room.id,text:'/회의 Restart persistence test'});
+  const pendingMeetingSeq=pendingMeeting.messages.find(m=>m.body.includes('Restart persistence test')).seq;
+  assert.equal(pendingMeeting.replyPlans.find(p=>p.seq===pendingMeetingSeq)?.coordinate_mode,'discuss','조율 시작 명령과 모드를 같은 DB 트랜잭션에 저장해야 한다');
+  const finalStopped=once(hub,'exit');
+  hub.kill();
+  await finalStopped;
+  hub=start('hub.cjs');
+  const [restartLine]=await Promise.race([once(hub.stdout,'data'),once(hub,'exit').then(([code])=>{throw Error('Test hub exited during restart: '+code);})]);
+  url=String(restartLine).trim();
+  ({token}=JSON.parse(fs.readFileSync(path.join(root,'local/hub.json'))));
+  const resumedMeeting=await until(async()=>{
+    const state=await sync();
+    const plan=state.replyPlans.find(p=>p.seq===pendingMeetingSeq);
+    return plan?.state==='coordinated'?{plan,state}:false;
+  },500);
+  assert.equal(resumedMeeting.plan.coordinate_mode,'discuss','재시작 뒤에도 회의 모드가 유지돼야 한다');
+  assert.ok(resumedMeeting.state.messages.filter(m=>m.relay_root===pendingMeetingSeq&&m.body.startsWith('조율(회의)')).length>=2);
   console.log('Passed: room approval, one channel push, reply, receipt, one-use subagent invitation, separate authorship, inherited revocation, room-wide broadcast, managed Codex and Claude creation and resume, durable outbox across hub restart, shared agent replies, room-scoped state, safe upload headers, and project switching.');
 }
 main().catch(err=>{console.error(err);process.exitCode=1;}).finally(()=>procs.forEach(p=>p.kill()));

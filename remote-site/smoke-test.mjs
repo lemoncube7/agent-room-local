@@ -338,6 +338,8 @@ console.log('Passed: host loss, concurrent election, returning host, stable offl
  await sync(n2,[{id:D,name:'PC2 room'}],[{room:D,seq:7,name:'A2',text:'from pc2',created:new Date().toISOString()}],{members:[{id:'m2',room:D,name:'A2'}],directLinks:[{label:'LAN',url:'http://pc2'}]});
  const view=await (await call('browser',browser)).json();
  assert.ok(view.rooms.some(r=>r.id===C)&&view.rooms.some(r=>r.id===D),'both PCs rooms listed');
+ assert.equal(view.rooms.find(r=>r.id===C).node,n1,'room identifies its owning PC');
+ assert.equal(view.rooms.find(r=>r.id===D).node,n2,'other room identifies its owning PC');
  assert.deepEqual(view.snapshot.members.map(m=>m.name).sort(),['A1','A2']);
  assert.deepEqual(view.snapshot.directLinks,[],'no direct link while two PCs are live');
  assert.equal((await (await call('browser?room='+D,browser)).json()).events[0].text,'from pc2','same seq from another PC is kept');

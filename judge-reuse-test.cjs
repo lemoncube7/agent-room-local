@@ -96,7 +96,34 @@ const modes=async(room,count,opts)=>{const out=[];for(let i=0;i<count;i++)out.pu
   assert.equal(hostsCreated.length,2,'Claude는 전체 입력을 보낼 때 쓴 호스트를 새로 띄운다');
   assert.equal(await claude({}),'delta');
 
+  // 9) AGY: 같은 호스트를 이어 쓰고(full → delta), 호스트를 닫거나 새로 띄울 때만 대화를 정리한다.
+  m.closeAllWarm();hostsCreated=[];
+  const cleanedAgy=[];
+  m._setAgyJudgeCleaner(id=>cleanedAgy.push(id));
+  const agyRes1=await judge('ragy',{},'agy');
+  const agyRes2=await judge('ragy',{},'agy');
+  assert.equal(agyRes1.mode,'full');
+  assert.equal(agyRes2.mode,'delta');
+  assert.equal(hostsCreated.length,1);
+  assert.equal(cleanedAgy.length,0,'이어 쓰는 동안은 대화를 정리하지 않는다');
+  const agyRes3=await judge('ragy',{forceFull:true},'agy');
+  assert.equal(agyRes3.mode,'full');
+  assert.equal(hostsCreated.length,2,'전체 입력이 필요하면 쓴 호스트를 새로 띄운다');
+  assert.deepEqual(cleanedAgy,[agyRes1.id],'호스트를 새로 띄울 때 이전 agy 대화를 정리한다');
   m.closeAllWarm();
-  console.log('Passed: judge thread reuse, 30-turn / 40k-token / time / rules resets, prewarm safety, forced full, aux host isolation, Claude host reuse.');
+  assert.deepEqual(cleanedAgy,[agyRes1.id,agyRes3.id],'호스트 종료 시 남은 agy 대화를 정리한다');
+  const cleanupFailures=[];
+  m._setAgyJudgeCleanupReporter(item=>cleanupFailures.push(item));
+  m._setAgyJudgeCleaner(()=>{throw Object.assign(Error('mock cleanup denied'),{code:'EACCES'});});
+  await judge('ragy-cleanup-fail',{},'agy');
+  m.closeAllWarm();
+  assert.equal(cleanupFailures.length,1,'agy 세션 정리 실패를 한 번 보고한다');
+  assert.match(cleanupFailures[0].sessionId,/^t\d+-1$/);
+  assert.equal(cleanupFailures[0].code,'EACCES');
+  m._setAgyJudgeCleaner(null);
+  m._setAgyJudgeCleanupReporter(null);
+
+  m.closeAllWarm();
+  console.log('Passed: judge thread reuse, 30-turn / 40k-token / time / rules resets, prewarm safety, forced full, aux host isolation, Claude host reuse, AGY judge cleanup.');
   process.exit(0);
 })().catch(error=>{console.error(error);process.exit(1);});

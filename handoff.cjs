@@ -1,5 +1,5 @@
 'use strict';
-function createHandoff({db,all,one,run,member,notify,checkEditor=()=>{},nodesForRoom=()=>[]}){
+function createHandoff({db,all,one,run,member,notify,startChild,checkEditor=()=>{},nodesForRoom=()=>[]}){
   db.exec(`
     CREATE TABLE IF NOT EXISTS handoff_tasks (
       id INTEGER PRIMARY KEY, room TEXT NOT NULL, title TEXT NOT NULL, summary TEXT NOT NULL,
@@ -31,9 +31,33 @@ function createHandoff({db,all,one,run,member,notify,checkEditor=()=>{},nodesFor
     if(typeof value!=='string'||value.length>max||required&&!value.trim())fail('Check the task title, notes, and next action.');
     return value.trim();
   }
-  const list=room=>room
+  if(!hasCol('parent_task'))db.exec('ALTER TABLE handoff_tasks ADD COLUMN parent_task INTEGER');
+  if(!hasCol('execution_seq'))db.exec('ALTER TABLE handoff_tasks ADD COLUMN execution_seq INTEGER');
+  if(!hasCol('execution_member'))db.exec('ALTER TABLE handoff_tasks ADD COLUMN execution_member TEXT');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS handoff_execution ON handoff_tasks(execution_seq,execution_member)');
+  function execution(task){
+    if(task.status==='done')return {...task,execution_state:'done',execution_reason:null};
+    if(task.status==='verifying')return {...task,execution_state:'verifying',execution_reason:null};
+    if(task.status==='offered')return {...task,execution_state:'waiting',execution_reason:'handoff_offered'};
+    if(!task.execution_seq||task.owner!==task.execution_member)return task;
+    const delivery=one(`SELECT d.state,m.paused,m.state AS member_state FROM deliveries d
+      LEFT JOIN members m ON m.id=d.member WHERE d.seq=? AND d.member=?`,task.execution_seq,task.execution_member);
+    const reason=delivery?.state??'missing_delivery';
+    if(['working','submitting','accepted'].includes(reason))return {...task,execution_state:'running',execution_reason:null};
+    if(reason==='queued'&&!delivery.paused&&delivery.member_state==='approved')return {...task,execution_state:'queued',execution_reason:null};
+    if(reason==='answered')return {...task,execution_state:'waiting',execution_reason:'completion_pending'};
+    return {...task,execution_state:'blocked',execution_reason:reason==='queued'?(delivery.paused?'paused':'unavailable'):reason};
+  }
+  const list=room=>(room
     ?all('SELECT * FROM handoff_tasks WHERE room=? ORDER BY id DESC LIMIT 200',room)
-    :all('SELECT * FROM handoff_tasks ORDER BY id DESC');
+    :all('SELECT * FROM handoff_tasks ORDER BY id DESC')).map(execution);
+  // Called inside the coordination transaction. The execution is the original room delivery.
+  function recordCoordinated(room,seq,owner,next,files){
+    const updated=now();
+    const result=run(`INSERT OR IGNORE INTO handoff_tasks(room,title,summary,next,owner,status,revision,updated,files,mesh_uid,execution_seq,execution_member)
+      VALUES(?,?,'',?,?,'open',1,?,?,lower(hex(randomblob(16))),?,?)`,room,next.slice(0,120),next,owner,updated,files,seq,owner);
+    if(result.changes)run('INSERT INTO handoff_history(task,action,actor,note,created) VALUES(?,?,?,?,?)',Number(result.lastInsertRowid),'handoff_create','human:'+room,'coordination:'+seq,updated);
+  }
   function history(id,room){
     if(!one('SELECT id FROM handoff_tasks WHERE id=? AND room=?',id,room))fail('Task is not in this room.');
     return all('SELECT action,actor,note,created FROM handoff_history WHERE task=? ORDER BY id DESC LIMIT 100',id);
@@ -64,6 +88,21 @@ function createHandoff({db,all,one,run,member,notify,checkEditor=()=>{},nodesFor
         if(existing)fail('This task already exists here as #'+existing.id+'.');
         id=Number(run("INSERT INTO handoff_tasks(room,title,summary,next,done_when,files,status,revision,updated,mesh_uid) VALUES(?,?,?,?,?,?,?,?,?,?)",room,t.title,t.summary,t.next,t.done_when||'',t.files||'',t.status==='done'?'done':'open',t.revision+1,now(),t.mesh_uid).lastInsertRowid);
         note='복구 원본 '+input.source+' #'+t.id+' · 개정 '+t.revision+' · 이전 상태 '+t.status+' · 이전 담당 '+(t.owner_name||'미배정');
+      }else if(action==='handoff_split'){
+        const parent=one('SELECT * FROM handoff_tasks WHERE room=? AND id=?',room,input.id);
+        if(!parent||parent.status!=='open'||parent.revision!==input.revision)fail('Refresh the open parent task before splitting it.');
+        if(!parent.owner||(!human&&parent.owner!==actor))fail('Only the task owner can split this task.');
+        const target=member(input.target,room);
+        if(target.id===parent.owner)fail('Choose another participant.');
+        const next=field(input.next,2000,true);
+        const files=field(input.files,1000,true);
+        const doneWhen=field(input.doneWhen,1000,true);
+        const title=field(input.title??next.slice(0,120),120,true);
+        id=Number(run(`INSERT INTO handoff_tasks(room,title,summary,next,owner,verifier,done_when,files,status,revision,updated,parent_task,offered_to)
+          VALUES(?,?,?,?,?,?,?,?,'offered',1,?,?,?)`,room,title,field(input.summary??'',8000),next,parent.owner,parent.owner,doneWhen,files,now(),parent.id,target.id).lastInsertRowid);
+        run('UPDATE handoff_tasks SET revision=revision+1,updated=? WHERE id=?',now(),parent.id);
+        run('INSERT INTO handoff_history(task,action,actor,note,created) VALUES(?,?,?,?,?)',parent.id,action,actor,'#'+id,now());
+        notify(room,target.id,id,title,[next,'담당 범위: '+files,'완료 기준: '+doneWhen].join('\n'),1);
       }else if(action==='handoff_create'){
         const resolveMemberId=ref=>{try{return member(ref,room).id;}catch{const byName=one("SELECT id FROM members WHERE room=? AND name=? AND state='approved'",room,String(ref||'').trim());if(!byName)throw Error('Target participant is not in this room.');return byName.id;}};
         const owner=input.target?resolveMemberId(input.target):(human?null:actor);
@@ -87,6 +126,11 @@ function createHandoff({db,all,one,run,member,notify,checkEditor=()=>{},nodesFor
           if(row.status!=='offered'||(!human&&row.offered_to!==actor))fail('Only the receiving participant can respond to this handoff.');
           if(action==='handoff_accept')member(row.offered_to,room);
           run("UPDATE handoff_tasks SET owner=?,owner_node=?,offered_to=NULL,offered_node=NULL,status='open' WHERE id=?",action==='handoff_accept'?row.offered_to:row.owner,action==='handoff_accept'?row.offered_node??row.owner_node:row.owner_node,id);
+          if(action==='handoff_decline'&&row.parent_task&&!row.execution_seq)run("UPDATE handoff_tasks SET status='done' WHERE id=?",id);
+          if(action==='handoff_accept'&&row.parent_task){
+            const seq=startChild?.(row,row.offered_to);
+            if(seq)run('UPDATE handoff_tasks SET execution_seq=?,execution_member=? WHERE id=?',seq,row.offered_to,id);
+          }
         }else{
           const isVerifier=Boolean(row.verifier&&row.verifier===actor);
           const ownerActive=Boolean(row.owner&&one("SELECT 1 FROM members WHERE id=? AND state='approved'",row.owner));
@@ -150,6 +194,6 @@ function createHandoff({db,all,one,run,member,notify,checkEditor=()=>{},nodesFor
     const rows=room?all('SELECT source,data FROM mesh_task_copy WHERE room=? ORDER BY change_id DESC',room):all('SELECT source,data FROM mesh_task_copy ORDER BY change_id DESC');
     return rows.map(r=>({...JSON.parse(r.data),source:r.source}));
   }
-  return {list,change,changes,copyCursor,saveCopies,copies};
+  return {list,change,changes,copyCursor,saveCopies,copies,recordCoordinated};
 }
 module.exports={createHandoff};

@@ -51,10 +51,20 @@ button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
 .act-meta{font-size:10px;color:var(--muted);text-align:right;margin-top:2px;opacity:.8}
 .act-step{font-size:12px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .act-preview{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.act-limits{display:grid;gap:4px;margin-top:4px;padding-top:4px;border-top:1px solid var(--line)}.act-limit{display:grid;gap:2px;font-size:10.5px;color:var(--muted)}
+.act-limits{display:grid;gap:4px;margin-top:4px;padding-top:4px;border-top:1px solid var(--line)}.act-limits.ring{grid-template-columns:repeat(auto-fit,minmax(122px,1fr));gap:6px;margin-top:6px;padding-top:6px}.act-limit{display:grid;gap:2px;font-size:10.5px;color:var(--muted)}
+.act-limits.ring .act-limit{display:flex;align-items:center;gap:7px;padding:4px 6px;border-radius:8px;background:rgba(255,255,255,.025);border:1px solid rgba(255,255,255,.05);min-width:0}
+.act-bar{height:4px;border-radius:999px;background:var(--raised);overflow:hidden}.act-bar>i{display:block;height:100%;border-radius:999px;background:#4fd1a5}.act-bar>i.low{background:#f5c451}.act-bar>i.critical{background:#ff7b72}
+.act-gauge{position:relative;width:36px;height:36px;flex:none;display:grid;place-items:center}
+.act-gauge svg{width:100%;height:100%;transform:rotate(-90deg)}
+.act-gauge circle{fill:none;stroke-width:3.5}
+.act-gauge .act-ring-bg{stroke:var(--raised)}
+.act-gauge .act-ring-fill{stroke:#4fd1a5;stroke-linecap:round;transition:stroke-dashoffset .25s ease}
+.act-gauge .act-ring-fill.low{stroke:#f5c451}.act-gauge .act-ring-fill.critical{stroke:#ff7b72}
+.act-gauge-val{position:absolute;font-size:9px;font-weight:700;color:var(--text);font-variant-numeric:tabular-nums;line-height:1}
+.act-gauge-val.low{color:#f5c451}.act-gauge-val.critical{color:#ff7b72}
+.act-limit-meta{display:grid;gap:1px;min-width:0;flex:1}
 .act-limit-row{display:flex;justify-content:space-between;align-items:baseline;gap:6px;white-space:nowrap;font-variant-numeric:tabular-nums}.act-limit-row>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis}.act-limit-row>span:last-child{flex:none}
-.act-bar{height:4px;border-radius:999px;background:var(--raised);overflow:hidden}.act-bar>i{display:block;height:100%;border-radius:999px;background:#4fd1a5}
-.act-bar>i.low{background:#f5c451}.act-bar>i.critical{background:#ff7b72}
+.act-limits.ring .act-limit-row{gap:4px}.act-limits.ring .act-limit-row>span:first-child{color:var(--text);font-weight:600}.act-limits.ring .act-limit-row>span:last-child{font-size:10px}
 .act-retry{justify-self:start;padding:2px 8px;font-size:11px;margin-top:2px}
 #history{flex:1 1 0;min-height:0;overflow:auto;overscroll-behavior:contain;padding:18px max(22px,calc((100% - 860px)/2));display:flex;flex-direction:column;gap:12px}
 .empty{margin:auto;text-align:center;color:var(--muted);font-size:13px;padding:24px}
@@ -210,6 +220,9 @@ body:not(.agents-hidden){grid-template-columns:clamp(170px,18vw,230px) minmax(0,
 @media(max-width:720px){.agent-panel-head button{width:44px;height:44px}}
 .remote-site-version{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
 #agent-panel.compact-view .act-meta,#agent-panel.compact-view .act-step{display:none}
+.svc-bar{display:flex;flex-wrap:wrap;gap:5px;padding:0 12px 8px}.svc-bar[hidden]{display:none}
+.svc-chip{display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border-radius:999px;background:var(--raised);border:1px solid var(--line);color:var(--muted);font-size:11px;text-decoration:none;line-height:1.2}
+.svc-dot{width:7px;height:7px;border-radius:50%;flex:none;background:var(--muted)}.svc-dot.ok{background:#4fd1a5}.svc-dot.warn{background:#f5c451}.svc-dot.err{background:#ff7b72}
 </style>
 <aside>
  <button id="close-rooms" type="button" aria-label="방 목록 닫기" title="방 목록 닫기">✕</button>
@@ -253,8 +266,9 @@ body:not(.agents-hidden){grid-template-columns:clamp(170px,18vw,230px) minmax(0,
 </main>
 <button id="panel-scrim" type="button" aria-label="패널 닫기" hidden></button>
 <section id="agent-panel" aria-label="에이전트 패널">
- <div class="agent-panel-head"><h3>에이전트</h3><button type="button" id="agent-view" title="간결하게 보기" aria-label="간결하게 보기" aria-pressed="false">▤</button><button id="close-agents" type="button" aria-label="에이전트 목록 닫기" title="에이전트 목록 닫기">✕</button></div>
+ <div class="agent-panel-head"><h3>에이전트</h3><button type="button" id="limit-style" title="원형 게이지로 보기" aria-label="사용량 게이지 모양 전환" aria-pressed="false">◔</button><button type="button" id="agent-view" title="간결하게 보기" aria-label="간결하게 보기" aria-pressed="false">▤</button><button id="close-agents" type="button" aria-label="에이전트 목록 닫기" title="에이전트 목록 닫기">✕</button></div>
  <section id="desktop-status" hidden></section>
+ <div id="service-status-bar" class="svc-bar" hidden aria-label="AI 서비스 서버 상태"></div>
  <section id="activity" aria-label="에이전트 작업 현황"></section>
 </section>
 <script>
@@ -267,9 +281,25 @@ const agentView=document.querySelector('#agent-view');
 let compactAgentView=false;try{compactAgentView=localStorage.getItem('agentRoomRemoteAgentView')==='compact';}catch{}
 function applyAgentView(){document.querySelector('#agent-panel').classList.toggle('compact-view',compactAgentView);agentView.setAttribute('aria-pressed',String(compactAgentView));agentView.title=compactAgentView?'자세히 보기':'간결하게 보기';agentView.setAttribute('aria-label',agentView.title);try{localStorage.setItem('agentRoomRemoteAgentView',compactAgentView?'compact':'normal');}catch{}}
 agentView.onclick=()=>{compactAgentView=!compactAgentView;applyAgentView();};applyAgentView();
+const limitStyleBtn=document.querySelector('#limit-style');
+let ringLimitStyle=false;try{ringLimitStyle=localStorage.getItem('agentRoomRemoteLimitsStyle')==='ring';}catch{}
+function applyLimitStyle(){limitStyleBtn.setAttribute('aria-pressed',String(ringLimitStyle));limitStyleBtn.style.color=ringLimitStyle?'var(--accent)':'';limitStyleBtn.style.borderColor=ringLimitStyle?'var(--accent)':'';limitStyleBtn.title=ringLimitStyle?'막대 게이지로 보기':'원형 게이지로 보기';limitStyleBtn.setAttribute('aria-label',limitStyleBtn.title);try{localStorage.setItem('agentRoomRemoteLimitsStyle',ringLimitStyle?'ring':'bar');}catch{}}
+limitStyleBtn.onclick=()=>{ringLimitStyle=!ringLimitStyle;applyLimitStyle();if(lastSnap)render();};applyLimitStyle();
 const modeSel=document.querySelector('#mode-sel'),mainSel=document.querySelector('#main-sel'),agentToggle=document.querySelector('#fab-agents'),titleEl=document.querySelector('#title');
 let cursor='',pending,selected='',request=0,lastSnap=null,lastRooms=[],showAct=!matchMedia('(max-width:850px)').matches;
 const remoteDraftPrefix='agentRoomRemoteDraft:';
+// A merged snapshot's newest heartbeat may belong to a different PC.
+function roomPcFreshness(roomId,rooms,snapshot,now=Date.now()){
+ const room=rooms.find(item=>item.id===roomId);
+ if(!room||!snapshot)return null;
+ const nodes=Array.isArray(snapshot.nodes)?snapshot.nodes:[];
+ let timestamp;
+ if(room.node){
+  const node=nodes.find(item=>item.node===room.node);
+  timestamp=node?.syncedAt??(snapshot.node===room.node?snapshot.syncedAt:undefined);
+ }else if(nodes.length<=1){timestamp=nodes[0]?.syncedAt??snapshot.syncedAt;}
+ return Number.isFinite(timestamp)?now-timestamp<75000:null;
+}
 const remoteDraftRoomKey='agentRoomRemoteDraftRoom';
 const remoteDrafts=new Map();
 function readRemoteDraft(room){
@@ -638,7 +668,7 @@ function renderPanel(){
    card.append(retry);
   }
   if(parsedLimits.length){
-   const lb=document.createElement('div');lb.className='act-limits';
+   const lb=document.createElement('div');lb.className='act-limits'+(ringLimitStyle?' ring':'');
    for(const {k,w,raw,ms,expired,rem} of parsedLimits){
     const reset=expired?'초기화됨':fmtReset(raw).replace(/\s*초기화$/,'').replace(/^(\d+)\.\s*(\d+)\.\s*/,'$1/$2 ');
     const hoursLeft=!expired&&Number.isFinite(ms)?(ms-Date.now())/3600000:0;
@@ -651,13 +681,29 @@ function renderPanel(){
     let rateTxt='';
     if(rem>0&&isWeekly&&hoursLeft>=24){const d=rem/(hoursLeft/24);rateTxt=' · '+(d>=10?Math.round(d):d.toFixed(1))+'%/일';}
     else if(rem>0&&!isWeekly&&hoursLeft>=1){const h=rem/hoursLeft;rateTxt=' · '+(h>=10?Math.round(h):h.toFixed(1))+'%/h';}
+    const cls=rem<=10?'critical':rem<=25?'low':'';
     const row=document.createElement('div');row.className='act-limit';
-    const top=document.createElement('div');top.className='act-limit-row';
-    top.append(el('span',(winNames[k]||k)+' '+rem.toFixed(1)+'%'+rateTxt+paceTxt),el('span',reset));
-    const bar=document.createElement('div');bar.className='act-bar';
-    const fill=document.createElement('i');fill.style.width=rem+'%';
-    if(rem<=10)fill.className='critical';else if(rem<=25)fill.className='low';
-    bar.append(fill);row.append(top,bar);lb.append(row);
+    if(ringLimitStyle){
+     row.title=(winNames[k]||k)+' '+rem.toFixed(1)+'% · '+reset+' 초기화';
+     const gauge=document.createElement('div');gauge.className='act-gauge';
+     const r=14,c=2*Math.PI*r,offset=c*(1-rem/100);
+     const pctTxt=(rem>0&&rem<10?rem.toFixed(1):Math.round(rem))+'%';
+     gauge.innerHTML='<svg viewBox="0 0 36 36" aria-hidden="true"><circle class="act-ring-bg" cx="18" cy="18" r="14"/><circle class="act-ring-fill '+cls+'" cx="18" cy="18" r="14" stroke-dasharray="'+c.toFixed(2)+'" stroke-dashoffset="'+offset.toFixed(2)+'"/></svg><span class="act-gauge-val '+cls+'">'+pctTxt+'</span>';
+     const meta=document.createElement('div');meta.className='act-limit-meta';
+     const top=document.createElement('div');top.className='act-limit-row';
+     top.append(el('span',winNames[k]||k),el('span',reset));
+     const detail=(rateTxt+paceTxt).replace(/^ · /,'');
+     meta.append(top);
+     if(detail)meta.append(el('small',detail));
+     row.append(gauge,meta);
+    }else{
+     const top=document.createElement('div');top.className='act-limit-row';
+     top.append(el('span',(winNames[k]||k)+' '+rem.toFixed(1)+'%'+rateTxt+paceTxt),el('span',reset));
+     const bar=document.createElement('div');bar.className='act-bar';
+     const fill=document.createElement('i');fill.style.width=rem+'%';if(cls)fill.className=cls;
+     bar.append(fill);row.append(top,bar);
+    }
+    lb.append(row);
    }
    const ageTxt=fmtAge(lim?.updatedAt);
    if(ageTxt){const age=el('div',ageTxt);age.className='act-meta';lb.append(age);}
@@ -770,7 +816,7 @@ function renderEventsView(events,busy,preserveScroll=false){
  const delMap=new Map();
  for(const d of lastSnap?.deliveries||[]){if(!delMap.has(d.seq))delMap.set(d.seq,[]);delMap.get(d.seq).push(d);}
  const delSig=visibleEvents.map(e=>(delMap.get(e.seq)||[]).map(d=>[d.member,d.state,d.priority]));
- const key=JSON.stringify([selected,hiddenCount,visibleEvents.map(e=>[e.seq,e.siteAcceptedAt,e.remoteSource]),lastSnap?.deliveryHistory,delSig,busy.map(b=>[b.id,b.progress?.updatedAt,b.progress?.step]),[...optimisticMsgs.keys()]]);
+ const key=JSON.stringify([selected,hiddenCount,visibleEvents.map(e=>[e.seq,e.siteAcceptedAt,e.remoteSource]),lastSnap?.deliveryHistory,delSig,busy.map(b=>[b.id,b.progress?.updatedAt,b.progress?.step]),[...optimisticMsgs.keys()],[...sentWatch.keys()]]);
  if(key===cursor)return false;
  const nearBottom=historyView.scrollHeight-historyView.scrollTop-historyView.clientHeight<110||!cursor;
  cursor=key;
@@ -920,6 +966,31 @@ async function refresh(){
    conn.title=direct?'':reason+(fresh?' · PC 중계 연결됨':snapshot?' · PC 동기화 대기':' · PC 중계 미연결');
   }
   lastRooms=rooms;lastSnap=snapshot||null;
+  {
+   const bar=document.querySelector('#service-status-bar');
+   if(bar){
+    const labels={codex:'OpenAI',claude:'Anthropic',agy:'Google'};
+    const indText={none:'정상',minor:'지연',major:'장애',critical:'심각',maintenance:'점검'};
+    const entries=Object.entries(lastSnap?.serviceStatus||{}).filter(([,v])=>v&&typeof v==='object');
+    if(!entries.length){bar.hidden=true;bar.replaceChildren();}
+    else{
+     bar.hidden=false;
+     bar.replaceChildren(...entries.map(([prov,info])=>{
+      const ind=String(info.indicator||'unknown').toLowerCase();
+      const failed=info.checkFailed===true;
+      const dotCls=failed?'warn':ind==='none'?'ok':(ind==='minor'||ind==='maintenance')?'warn':(ind==='major'||ind==='critical')?'err':'';
+      const successTime=info.lastSuccessAt&&Number.isFinite(Date.parse(info.lastSuccessAt))?new Date(info.lastSuccessAt).toLocaleString('ko-KR'):'기록 없음';
+      const a=document.createElement(info.url?'a':'span');
+      a.className='svc-chip';
+      if(info.url){a.href=info.url;a.target='_blank';a.rel='noopener noreferrer';}
+      a.title=failed?(labels[prov]||prov)+': 조회 실패 · 마지막 성공 '+successTime:(labels[prov]||prov)+': '+(info.description||indText[ind]||'상태 미확인')+(info.updatedAt?' ('+new Date(info.updatedAt).toLocaleTimeString('ko-KR')+')':'');
+      const dot=document.createElement('i');dot.className='svc-dot'+(dotCls?' '+dotCls:'');
+      a.append(dot,document.createTextNode((labels[prov]||prov)+' '+(failed?'조회 실패 · 마지막 성공 '+successTime:(indText[ind]||'확인 중'))));
+      return a;
+     }));
+    }
+   }
+  }
   const updateBanner=document.querySelector('#remote-update-status');
   const updateRecent=snapshot?.updateProgress?.phase==='running'&&Number.isFinite(snapshot.syncedAt)&&Date.now()-snapshot.syncedAt<120000;
   const updatePhase=updateRecent?'running':'';
@@ -929,7 +1000,7 @@ async function refresh(){
   // Messages stored on the Site but never picked up by the PC are surfaced instead of waiting silently.
   for(const e of delta||[])if(e.commandId)sentWatch.delete(e.commandId);
   for(const result of lastSnap?.controlResults||[])if(result.kind==='message'&&sentWatch.delete(result.id))statusLine.textContent='⚠ '+result.error;
-  for(const [id,w] of sentWatch)if(fresh&&Date.now()-w.at>45000){sentWatch.delete(id);statusLine.textContent='⚠ PC가 연결돼 있는데도 "'+w.text+'…" 메시지를 45초째 받지 못했어요. PC의 원격 중계 상태를 확인해 주세요.';}
+  for(const [id,w] of sentWatch)if(!w.warned&&roomPcFreshness(w.room,lastRooms,lastSnap)===true&&Date.now()-w.at>45000){w.warned=true;statusLine.textContent='⚠ PC가 연결돼 있는데도 "'+w.text+'…" 메시지를 45초째 받지 못했어요. PC의 원격 중계 상태를 확인해 주세요.';}
   for(const result of lastSnap?.controlResults||[]){
    const req=controlRequests.get(result.id);
    if(req?.hideKey&&!result.ok){optimisticHidden.delete(req.hideKey);}
@@ -1566,11 +1637,11 @@ form.onsubmit=async event=>{
    const why={400:'메시지 형식이나 첨부를 받을 수 없어요',403:'로그인이 만료됐어요. 새로고침해서 다시 로그인해 주세요',404:'이 방이 원격에 공유돼 있지 않아요',409:'같은 요청 ID가 이미 다른 내용으로 쓰였어요',413:'첨부가 너무 커요'}[r.status]||'서버 오류';
    throw Error('전송 실패 ('+r.status+'): '+why+(detail?' — '+detail:''));
   }
-  if(!directResponses.has(r))sentWatch.set(sent.id,{at:Date.now(),room:sent.room,text:sent.text.slice(0,24),fullText:sent.text||(sent.attachments.length?'[첨부 '+sent.attachments.length+'개]':'')});
+  if(!directResponses.has(r)){sentWatch.set(sent.id,{at:Date.now(),room:sent.room,text:sent.text.slice(0,24),fullText:sent.text||(sent.attachments.length?'[첨부 '+sent.attachments.length+'개]':'')});optimisticMsgs.delete(sent.id);rerenderHistory();}
   if(selected!==sent.room&&readRemoteDraft(sent.room)===sent.text)saveRemoteDraft(sent.room,'');
   if(pending===sent)pending=null;
-  const pcFresh=Number.isFinite(lastSnap?.syncedAt)&&Date.now()-lastSnap.syncedAt<75000;
-  const sentNotice=directResponses.has(r)?'PC에 직접 전달했어요.':pcFresh?'Site에 저장했어요. PC가 가져가면 처리됩니다.':'PC가 오프라인이에요. 메시지는 Site에 저장했고 PC가 켜지면 전달돼요.';
+  const pcFresh=roomPcFreshness(sent.room,lastRooms,lastSnap);
+  const sentNotice=directResponses.has(r)?'PC에 직접 전달했어요.':pcFresh===true?'Site에 저장했어요. PC가 가져가면 처리됩니다.':pcFresh===false?'이 방의 PC와 최근 연결되지 않았어요. Site에 저장했고 PC가 다시 연결되면 전달됩니다.':'Site에 저장했어요. 이 방의 PC 연결 상태는 확인되지 않았습니다.';
   statusLine.textContent=sentNotice;
   setTimeout(()=>{if(statusLine.textContent===sentNotice)statusLine.textContent='';},pcFresh||directResponses.has(r)?4000:9000);
   void refresh();

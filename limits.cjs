@@ -84,4 +84,109 @@ function formatLimitsContext(localDir, limits = readLimits(localDir)) {
   return ' Quota remaining: ' + text + '.';
 }
 
-module.exports = { readLimits, limitResetAt, agentQuotaSummary, formatLimitsContext };
+const SERVICE_STATUS_SOURCES = {
+  codex: { kind: 'statuspage', url: 'https://status.openai.com/api/v2/status.json', pageUrl: 'https://status.openai.com/' },
+  claude: { kind: 'statuspage', url: 'https://status.claude.com/api/v2/status.json', pageUrl: 'https://status.claude.com/' },
+  agy: { kind: 'gcp', url: 'https://status.cloud.google.com/incidents.json', pageUrl: 'https://status.cloud.google.com/' }
+};
+
+function parseStatusPage(data, fallbackUrl) {
+  const indicator = String(data?.status?.indicator || 'unknown').toLowerCase();
+  const description = String(data?.status?.description || '').trim() || (indicator === 'none' ? 'All Systems Operational' : 'Status unknown');
+  return {
+    indicator,
+    description,
+    url: String(data?.page?.url || fallbackUrl),
+    updatedAt: String(data?.page?.updated_at || new Date().toISOString())
+  };
+}
+
+function parseGcpIncidents(arr, fallbackUrl) {
+  const list = Array.isArray(arr) ? arr : [];
+  const aiPattern = /gemini|vertex|ai studio|generative|google ai/i;
+  const active = list.filter(inc => {
+    if (!inc || inc.end) return false;
+    const products = Array.isArray(inc.affected_products) ? inc.affected_products.map(p => p?.title || p?.current_title || '').join(' ') : '';
+    return aiPattern.test(`${inc.service_name || ''} ${products} ${inc.external_desc || ''}`);
+  });
+  if (!active.length) {
+    return { indicator: 'none', description: 'All Systems Operational', url: fallbackUrl, updatedAt: new Date().toISOString() };
+  }
+  const rank = inc => (inc.severity === 'high' || inc.status_impact === 'SERVICE_OUTAGE') ? 3 : (inc.severity === 'medium' || inc.status_impact === 'SERVICE_DISRUPTION') ? 2 : 1;
+  active.sort((a, b) => rank(b) - rank(a));
+  const top = active[0];
+  const r = rank(top);
+  const indicator = r === 3 ? 'critical' : r === 2 ? 'major' : 'minor';
+  const rawDesc = top.most_recent_update?.text || top.external_desc || 'Active incident';
+  const desc = (top.service_name ? top.service_name + ': ' : '') + String(rawDesc).replace(/\s+/g, ' ').trim();
+  const uri = top.uri ? (String(top.uri).startsWith('/') ? top.uri : '/' + top.uri) : '';
+  return {
+    indicator,
+    description: desc.slice(0, 140),
+    url: uri ? 'https://status.cloud.google.com' + uri : fallbackUrl,
+    updatedAt: String(top.modified || top.begin || new Date().toISOString())
+  };
+}
+
+function readServiceStatus(localDir) {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(localDir, 'service-status.json'), 'utf8'));
+    const providers = raw?.providers && typeof raw.providers === 'object' ? raw.providers : raw;
+    if (!providers || typeof providers !== 'object') return {};
+    const out = {};
+    for (const key of Object.keys(SERVICE_STATUS_SOURCES)) {
+      if (providers[key] && typeof providers[key] === 'object') out[key] = providers[key];
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+async function refreshServiceStatus(localDir, options = {}) {
+  const { force = false, ttlMs = 3 * 60 * 1000, timeoutMs = 5000, fetchImpl = globalThis.fetch } = options;
+  const file = path.join(localDir, 'service-status.json');
+  let cached = {};
+  let fetchedAt = 0;
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    fetchedAt = Number(raw?.fetchedAt || 0);
+    cached = raw?.providers && typeof raw.providers === 'object' ? raw.providers : {};
+  } catch {}
+  if (!force && fetchedAt && Date.now() - fetchedAt < ttlMs && Object.keys(cached).length) return cached;
+  if (typeof fetchImpl !== 'function') return cached;
+
+  const entries = await Promise.all(Object.entries(SERVICE_STATUS_SOURCES).map(async ([provider, src]) => {
+    try {
+      const res = await fetchImpl(src.url, { signal: AbortSignal.timeout(timeoutMs) });
+      if (!res?.ok) throw Error('HTTP ' + (res?.status || 'error'));
+      const data = await res.json();
+      if (src.kind === 'gcp' ? !Array.isArray(data) : typeof data?.status?.indicator !== 'string') throw Error('Invalid service status response');
+      const parsed = src.kind === 'gcp' ? parseGcpIncidents(data, src.pageUrl) : parseStatusPage(data, src.pageUrl);
+      return [provider, { ...parsed, checkFailed: false, lastSuccessAt: new Date().toISOString() }];
+    } catch {
+      const last = cached[provider];
+      return [provider, {
+        ...(last || { indicator: 'unknown', description: '상태 확인 실패', url: src.pageUrl }),
+        checkFailed: true,
+        lastSuccessAt: last?.lastSuccessAt ?? null
+      }];
+    }
+  }));
+  const providers = Object.fromEntries(entries);
+  try {
+    fs.writeFileSync(file, JSON.stringify({ fetchedAt: Date.now(), providers }, null, 2));
+  } catch {}
+  return providers;
+}
+
+module.exports = {
+  readLimits,
+  limitResetAt,
+  agentQuotaSummary,
+  formatLimitsContext,
+  parseStatusPage,
+  parseGcpIncidents,
+  readServiceStatus,
+  refreshServiceStatus
+};

@@ -28,4 +28,6 @@
 
 > 상위 목차: [ARCHITECTURE.md](../../ARCHITECTURE.md)
 
+- **실시간 읽기 조회 전용 명령어 (`[[TOOL:agent_status {}]]`, `[[TOOL:recent_errors {"lines":15}]]`):** `사용 길잡이`는 대화 모드(파일·셸 도구 없음)이므로, 스냅샷에 최근 `hub-errors.log` 5줄을 함께 싣고 필요 시 `runTextRoomTool`의 `agent_status`(전체 방 에이전트·`last_cli_error`·`serviceStatus`·`limits`)와 `recent_errors`(민감정보 마스킹된 `hub-errors.log` + 최근 실패 턴)를 직접 조회할 수 있게 했다.
+
 - **Cloudflare 로그인 안내:** 상태 스냅샷의 Cloudflare 설정 `phase`가 `login`이면 길잡이가 사용자가 할 일(버튼 누르기, 로그인 또는 무료 가입, Allow 승인)을 먼저 짧게 설명한다(`assistantRoomMemo`). 길잡이가 제안하는 `cloudflare_setup_login` 카드나 카드 안의 `Cloudflare 로그인 창 열기` 버튼을 사용자가 눌러야 브라우저가 열린다. 자세한 이유는 `05-remote-push.md` §5.2.

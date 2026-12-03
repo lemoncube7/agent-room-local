@@ -675,6 +675,13 @@ function invalidateWarm(participant){
   entry.host.close();
   if(entry.cleanupApproval)try{entry.cleanupApproval();}catch{}
 }
+function cleanAgyEntry(entry){
+  if(!entry||entry.provider!=='agy')return;
+  const sid=entry.agySessionId||entry.host?.session;
+  if(!sid)return;
+  entry.agySessionId=null;
+  cleanAgyJudgeSession(sid);
+}
 function invalidateWarmJudge(room){
   // 같은 방의 보조 판정 호스트(턴 완료 판정, room+'#aux')도 함께 닫는다.
   for(const key of [room,room+'#aux']){
@@ -682,6 +689,7 @@ function invalidateWarmJudge(room){
     if(!entry)continue;
     warmJudgePool.delete(key);
     clearTimeout(entry.idleTimer);
+    cleanAgyEntry(entry);
     entry.host.close();
   }
 }
@@ -690,6 +698,7 @@ function dropJudgeHost(key){
   if(!entry)return;
   warmJudgePool.delete(key);
   clearTimeout(entry.idleTimer);
+  cleanAgyEntry(entry);
   entry.host.close();
 }
 function closeAllWarm(){
@@ -715,14 +724,14 @@ function ensureWarmJudge(room,project,provider='codex',model=null,effort=null,ru
   let entry=warmJudgePool.get(room);
   if(entry&&(!entry.host.alive||entry.cfgKey!==cfgKey||(rulesKey!==undefined&&entry.rulesKey!==undefined&&entry.rulesKey!==rulesKey))){
     const dead=entry;
-    warmJudgePool.delete(room);clearTimeout(dead.idleTimer);dead.host.close();
+    warmJudgePool.delete(room);clearTimeout(dead.idleTimer);cleanAgyEntry(dead);dead.host.close();
     entry=null;
   }
   if(entry&&rulesKey!==undefined&&entry.rulesKey===undefined)entry.rulesKey=rulesKey;
   if(!entry&&judgeHostFactory){
-    const onClosedMock=()=>{const cur=warmJudgePool.get(room);if(cur&&cur.host===mock){warmJudgePool.delete(room);clearTimeout(cur.idleTimer);}};
+    const onClosedMock=()=>{const cur=warmJudgePool.get(room);if(cur&&cur.host===mock){warmJudgePool.delete(room);clearTimeout(cur.idleTimer);cleanAgyEntry(cur);}};
     const mock=judgeHostFactory({room,provider,model,effort,onClosed:onClosedMock});
-    entry={host:mock,cfgKey,rulesKey,idleTimer:null};
+    entry={host:mock,provider,agySessionId:null,cfgKey,rulesKey,idleTimer:null};
     warmJudgePool.set(room,entry);
   }
   if(!entry){
@@ -733,6 +742,7 @@ function ensureWarmJudge(room,project,provider='codex',model=null,effort=null,ru
       if(cur&&cur.host===host){
         warmJudgePool.delete(room);
         clearTimeout(cur.idleTimer);
+        cleanAgyEntry(cur);
       }
     };
     let host;
@@ -743,7 +753,7 @@ function ensureWarmJudge(room,project,provider='codex',model=null,effort=null,ru
     }else if(provider==='claude'||provider==='agy'){
       host=createStreamHost(provider,file,prefix,buildStreamArgs(provider,null,model,effort,{rank:true}),project,null,true,onClosed);
     }else return null;
-    entry={host,cfgKey,rulesKey,idleTimer:null};
+    entry={host,provider,agySessionId:null,cfgKey,rulesKey,idleTimer:null};
     warmJudgePool.set(room,entry);
   }
   clearTimeout(entry.idleTimer);
@@ -761,13 +771,32 @@ let JUDGE_MAX_GAP_MS=null; // 테스트용 덮어쓰기. null이면 회사별 �
 const judgeGapMs=provider=>JUDGE_MAX_GAP_MS??(provider==='codex'?10*60*1000:6*60*1000);
 // Claude 판정도 같은 대화(stream host)에 새 메시지만 이어 보낼지. 실측 결과로 정한다.
 let JUDGE_CLAUDE_REUSE=true;
+let agyJudgeCleaner=null;
+let agyJudgeCleanupReporter=null;
+function reportAgyJudgeCleanupFailure(sessionId,error){
+  const code=error?.code||error?.cliCode||'-';
+  const detail=String(error?.message||error||'cleanup failed').replace(/[\r\n]+/g,' ').slice(0,180);
+  if(agyJudgeCleanupReporter){try{agyJudgeCleanupReporter({sessionId,code,message:detail});}catch{}return;}
+  const line=new Date().toISOString()+' agy cleanup session '+String(sessionId).slice(0,100)+' '+code+' '+detail+String.fromCharCode(10);
+  try{fs.appendFileSync(path.join(__dirname,'local','judge-errors.log'),line);}catch{}
+}
+function cleanAgyJudgeSession(sessionId){
+  if(!sessionId||typeof sessionId!=='string')return;
+  if(agyJudgeCleaner){try{const result=agyJudgeCleaner(sessionId);if(result===false)reportAgyJudgeCleanupFailure(sessionId,Error('Injected cleaner returned false'));}catch(error){reportAgyJudgeCleanupFailure(sessionId,error);}return;}
+  try{
+    const [file,...prefix]=cliCommand('agy');
+    if(!file||!fs.existsSync(file)){reportAgyJudgeCleanupFailure(sessionId,Object.assign(Error('agy executable not found for session cleanup'),{code:'ENOENT'}));return;}
+    const child=execFile(file,[...prefix,'conversations','clean','--yes',sessionId],{windowsHide:true,timeout:15000,shell:/\.(cmd|bat)$/i.test(file)},error=>{if(error)reportAgyJudgeCleanupFailure(sessionId,error);});
+    child.unref?.();
+  }catch(error){reportAgyJudgeCleanupFailure(sessionId,error);}
+}
 // opts.deltaPrompt: 같은 대화에 이어 보낼 짧은 입력(새 메시지만). 대기 호스트가 대화를 갖고 있고 너무 길거나 오래되지 않았을 때만 쓴다.
 // opts.rulesKey: 방별 규칙 해시(바뀌면 호스트를 새로 만든다). opts.forceFull: 새 대화에 전체 입력을 보낸다.
 async function runWarmJudge(room,project,prompt,provider='codex',model=null,effort=null,opts={}){
   if(module.exports.runCodex!==runCodex){
     return module.exports.runCodex(project,prompt,null,provider,model,effort,{rank:true});
   }
-  const reusable=provider==='codex'||(provider==='claude'&&JUDGE_CLAUDE_REUSE);
+  const reusable=provider==='codex'||(provider==='claude'&&JUDGE_CLAUDE_REUSE)||provider==='agy';
   let entry=ensureWarmJudge(room,project,provider,model,effort,opts.rulesKey);
   if(entry&&entry.host.alive&&!entry.host.busy){
     try{
@@ -776,7 +805,7 @@ async function runWarmJudge(room,project,prompt,provider='codex',model=null,effo
       const turns=entry.turns||0, lastInput=entry.lastInput||0, age=Date.now()-(entry.lastAt||0);
       const canDelta=reusable&&!opts.forceFull&&typeof opts.deltaPrompt==='string'&&Boolean(opts.deltaPrompt)&&hasThread
         &&turns<JUDGE_MAX_TURNS_ON_THREAD&&lastInput<JUDGE_MAX_INPUT_TOKENS&&age<judgeGapMs(provider);
-      // Claude 호스트는 한 대화를 계속 쌓으므로, 전체 입력을 보낼 때 이미 쓴 호스트면 새로 띄운다.
+      // Claude/agy 호스트는 한 대화를 계속 쌓으므로, 전체 입력을 보낼 때 이미 쓴 호스트면 새로 띄운다.
       if(!canDelta&&provider!=='codex'&&hasThread){
         dropJudgeHost(room);
         entry=ensureWarmJudge(room,project,provider,model,effort,opts.rulesKey);
@@ -784,10 +813,12 @@ async function runWarmJudge(room,project,prompt,provider='codex',model=null,effo
         host=entry.host;
       }
       const result=await host.runTurn(canDelta?opts.deltaPrompt:prompt,{rank:true,reuse:canDelta});
+      if(provider==='agy'&&result?.id)entry.agySessionId=result.id;
       entry.turns=canDelta?turns+1:1;
       entry.lastInput=result.usage?.inputTokens||0;
       entry.lastAt=Date.now();
       if(provider!=='codex'&&!reusable){
+        if(provider==='agy'&&result?.id)cleanAgyJudgeSession(result.id);
         // 이어 쓰지 않는 구성: 쓴 호스트를 버리고 깨끗한 예비를 띄운다.
         dropJudgeHost(room);
         setImmediate(()=>prewarmJudge(room,project,provider,model,effort));
@@ -979,6 +1010,7 @@ async function runCodex(project, prompt, session, provider='codex',model=null,ef
         result.issue={code:issue.cliCode,message:issue.message};
       }
       delete result.toolDiagnostics;
+      if(agy&&options.rank&&result?.id)cleanAgyJudgeSession(result.id);
       resolve(result);
     });
     if(provider==='codex'&&(options.progressFile||options.interimFile)){
@@ -1059,4 +1091,4 @@ function discoverModels(project,provider){
   });
 }
 
-module.exports={_setJudgeHostFactory:fn=>{judgeHostFactory=fn;},_judgeTuning:o=>{if(o.gapMs!==undefined)JUDGE_MAX_GAP_MS=o.gapMs;if(o.claudeReuse!==undefined)JUDGE_CLAUDE_REUSE=o.claudeReuse;},runCodex,runWarmTurn,prewarmJudge,runWarmJudge,invalidateWarm,invalidateWarmJudge,closeAllWarm,refreshCodexLimits,refreshAgyLimits,discoverModels,diagnoseCliFailure,cliCommand};
+module.exports={_setJudgeHostFactory:fn=>{judgeHostFactory=fn;},_setAgyJudgeCleaner:fn=>{agyJudgeCleaner=fn;},_setAgyJudgeCleanupReporter:fn=>{agyJudgeCleanupReporter=fn;},_judgeTuning:o=>{if(o.gapMs!==undefined)JUDGE_MAX_GAP_MS=o.gapMs;if(o.claudeReuse!==undefined)JUDGE_CLAUDE_REUSE=o.claudeReuse;},runCodex,runWarmTurn,prewarmJudge,runWarmJudge,invalidateWarm,invalidateWarmJudge,closeAllWarm,refreshCodexLimits,refreshAgyLimits,discoverModels,diagnoseCliFailure,cliCommand};

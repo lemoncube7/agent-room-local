@@ -323,6 +323,99 @@ function remoteShareDefaults(){
   assert.ok(!d.one("SELECT room FROM remote_rooms WHERE room='old-hidden'"));
   d.db.close();
 }
+function handoffSubtaskVerificationAndRestart(){
+  const {initDb}=require('./db.cjs');
+  const {createHandoff}=require('./handoff.cjs');
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'agent-room-handoff-flow-'));
+  cleanup.push(root);
+  const room='handoff-flow-room';
+  const ids=new Set(['worker','helper','reviewer']);
+  const makeApi=d=>createHandoff({
+    db:d.db,all:d.all,one:d.one,run:d.run,
+    member:(id,requestedRoom)=>{
+      if(requestedRoom!==room||!ids.has(id))throw Error('Unknown participant.');
+      return {id,room,state:'approved'};
+    },
+    notify:()=>{},
+    nodesForRoom:()=>[{node_id:'worker-pc'},{node_id:'helper-pc'},{node_id:'reviewer-pc'}]
+  });
+  let d=initDb(root);
+  d.run('INSERT INTO rooms(id,name) VALUES(?,?)',room,'handoff test');
+  for(const [id,name] of [['worker','Worker'],['helper','Helper'],['reviewer','Reviewer']])
+    d.run("INSERT INTO members(id,room,name,state) VALUES(?,?,?,'approved')",id,room,name);
+  let api=makeApi(d);
+  const created=api.change({
+    action:'handoff_create',title:'Delegated regression check',summary:'Parent delegated a bounded piece.',
+    next:'Implement and report the focused result.',doneWhen:'Reviewer confirms the report.',files:'feature.cjs',
+    target:'worker',verifier:'reviewer',ownerNode:'worker-pc'
+  },'human:'+room,room);
+  assert.equal(created.task.owner,'worker');
+  assert.equal(created.task.verifier,'reviewer');
+  const scheduled=api.change({action:'handoff_schedule',id:created.task.id,revision:created.task.revision},'human:'+room,room);
+  assert.match(scheduled.task.mesh_run,/^[0-9a-f-]{36}$/,'scheduled run has a stable idempotency key');
+  const offered=api.change({action:'handoff_offer',id:created.task.id,revision:scheduled.task.revision,target:'helper',next:'Continue the delegated implementation.',ownerNode:'helper-pc'},'worker',room);
+  assert.equal(offered.task.status,'offered');
+  const accepted=api.change({action:'handoff_accept',id:created.task.id,revision:offered.task.revision},'helper',room);
+  assert.equal(accepted.task.owner,'helper');
+  assert.equal(accepted.task.owner_node,'helper-pc');
+  const reported=api.change({action:'handoff_complete',id:created.task.id,revision:accepted.task.revision,note:'Implementation report is ready.'},'helper',room);
+  assert.equal(reported.task.status,'verifying','worker report must await the assigned reviewer');
+  assert.throws(()=>api.change({action:'handoff_complete',id:created.task.id,revision:reported.task.revision},'worker',room),/assigned verifier/i);
+  const verified=api.change({action:'handoff_complete',id:created.task.id,revision:reported.task.revision,note:'Reviewed.'},'reviewer',room);
+  assert.equal(verified.task.status,'done');
+  const stableUid=verified.task.mesh_uid;
+  const queued=api.change({
+    action:'handoff_create',title:'Restarted scheduled task',summary:'Keep the accepted run durable.',
+    next:'Run once after restart.',doneWhen:'One execution record exists.',files:'runner.cjs',
+    target:'worker',ownerNode:'worker-pc'
+  },'human:'+room,room);
+  const queuedSchedule=api.change({action:'handoff_schedule',id:queued.task.id,revision:queued.task.revision},'human:'+room,room);
+  const stableRun=queuedSchedule.task.mesh_run;
+  assert.ok(stableRun,'scheduled task has a durable run id');
+
+  const parent=api.change({
+    action:'handoff_create',title:'Parent task remains with reviewer',summary:'The original owner delegates a bounded part.',
+    next:'Integrate and review the subtask.',doneWhen:'Parent owner confirms integration.',files:'integration.cjs',
+    target:'reviewer',ownerNode:'reviewer-pc'
+  },'human:'+room,room);
+  const parentOwner=parent.task.owner;
+  const splitInput={
+    action:'handoff_split',id:parent.task.id,revision:parent.task.revision,target:'helper',
+    title:'Child implementation',summary:'Only the listed file is in scope.',next:'Implement child behavior.',
+    files:'child-feature.cjs',doneWhen:'Child behavior and focused regression pass.'
+  };
+  const split=api.change(splitInput,'reviewer',room);
+  assert.equal(split.task.parent_task,parent.task.id);
+  assert.equal(split.task.owner,parentOwner,'split proposal keeps the parent owner until accepted');
+  assert.equal(split.task.verifier,parentOwner,'original parent owner is assigned as verifier');
+  assert.equal(split.task.offered_to,'helper');
+  assert.equal(api.list(room).find(t=>t.id===parent.task.id).owner,parentOwner,'splitting does not reassign the parent card');
+  assert.throws(()=>api.change(splitInput,'reviewer',room),/Refresh the open parent task/i,'retrying the same parent revision must not create a duplicate child');
+  const childAccepted=api.change({action:'handoff_accept',id:split.task.id,revision:split.task.revision},'helper',room);
+  assert.equal(childAccepted.task.owner,'helper');
+  assert.throws(()=>api.change({action:'handoff_accept',id:split.task.id,revision:childAccepted.task.revision},'helper',room),/receiving participant/i,'a child offer cannot be accepted twice');
+  const childReported=api.change({action:'handoff_complete',id:split.task.id,revision:childAccepted.task.revision,note:'Child implementation report.'},'helper',room);
+  assert.equal(childReported.task.status,'verifying');
+  const childVerified=api.change({action:'handoff_complete',id:split.task.id,revision:childReported.task.revision,note:'Parent review passed.'},'reviewer',room);
+  assert.equal(childVerified.task.status,'done','the original parent owner can verify the child result');
+  assert.equal(api.list(room).find(t=>t.id===parent.task.id).owner,parentOwner,'child completion leaves parent assignment unchanged');
+  d.db.close();
+
+  // A restart must retain the completed card and pending run identity, without creating another card.
+  d=initDb(root);api=makeApi(d);
+  const afterRestart=api.list(room).find(t=>t.id===created.task.id);
+  assert.equal(afterRestart.mesh_uid,stableUid);
+  assert.equal(afterRestart.status,'done');
+  assert.equal(afterRestart.owner,'helper');
+  const pendingAfterRestart=api.list(room).filter(t=>t.title==='Restarted scheduled task');
+  assert.equal(pendingAfterRestart.length,1,'restart must not duplicate the scheduled task');
+  assert.equal(pendingAfterRestart[0].mesh_run,stableRun,'restart preserves the scheduled run idempotency key');
+  const childAfterRestart=api.list(room).filter(t=>t.parent_task===parent.task.id);
+  assert.equal(childAfterRestart.length,1,'split retry must leave one child card');
+  assert.equal(childAfterRestart[0].status,'done');
+  assert.equal(api.list(room).find(t=>t.id===parent.task.id).owner,parentOwner);
+  d.db.close();
+}
 async function sharedRoomRoundTrip(direct=false){
   const {DatabaseSync}=require('node:sqlite');
   const {handleSharedRoom}=await import('./remote-site/shared-room.mjs');
@@ -449,6 +542,7 @@ async function main(){
   console.log('Passed: shared room two-hub invite, message exchange, lost acknowledgement recovery, default agent deny, and revocation.');
   subagentParentCallRules();
   remoteShareDefaults();
+  handoffSubtaskVerificationAndRestart();
   const corruptRoot=makeRoot();
   const local=path.join(corruptRoot,'local');
   const dbFile=path.join(local,'rooms.db');
@@ -465,7 +559,7 @@ async function main(){
   await restoresFromBackup();
   await ignoresUnsafeBackup();
   await leavesRunningUpdaterAlone();
-  console.log('Passed: assistant allow-list parity, subagent opt-out tag (NOT_CALL_PARENT), remote share-all default with preserved exclusions, corrupt database notice, Korean/space path start, default room folders and reset, port-conflict fallback, relay hub-address rules, interrupted-update restore, unsafe-backup rejection, live-updater guard.');
+  console.log('Passed: assistant allow-list parity, subagent opt-out tag (NOT_CALL_PARENT), remote share-all default with preserved exclusions, delegated task handoff and verifier flow across restart, corrupt database notice, Korean/space path start, default room folders and reset, port-conflict fallback, relay hub-address rules, interrupted-update restore, unsafe-backup rejection, live-updater guard.');
 }
 main().catch(err=>{console.error(err);process.exitCode=1;}).finally(()=>{
   for(const p of procs)try{p.kill();}catch{}

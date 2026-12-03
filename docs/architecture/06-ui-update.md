@@ -56,6 +56,10 @@
 
 > 상위 목차: [ARCHITECTURE.md](../../ARCHITECTURE.md)
 
+- **AI 회사별 서버 상태 배지 (`#service-status-bar`):** `index.html`과 `remote-site/page.html`의 에이전트 패널 상단에 `/state`의 `serviceStatus` (`{ codex|claude|agy: { indicator, description, url, updatedAt } }`)를 회사별 칩(OpenAI · Anthropic · Google, 정상=초록/지연·점검=노랑/장애=빨강, 클릭 시 공식 상태 페이지 링크)으로 표시한다. 데이터가 없으면 숨긴다.
+- **로컬 방 목록 작업 중 초록불 (`.room-busy-dot`):** `index.html`의 `makeRoomRow`에서도 해당 방에 `busy` 상태인 에이전트가 있으면 원격 화면과 동일하게 맥박 애니메이션이 있는 초록불(`.room-busy-dot`)을 방 배지 영역에 표시한다.
+- **중간 메시지 알림·배지 제외 & 작업표시줄 주황색 깜빡임:** `hub.cjs`의 `latest_incoming_seq` 쿼리에서 `request NOT LIKE 'interim:%'`를 제외해 중간 출력이 `새 메시지` 배지나 알림을 울리지 않게 한다. `index.html`의 `notifyEvent()`(최종 답변·질문·승인·한도 복구)는 창에 포커스가 없을 때 WebView2(`launcher.cs`)로 `flash` 메시지를 보내 Win32 `FlashWindowEx(FLASHW_ALL | FLASHW_TIMERNOFG)`로 작업표시줄 아이콘을 주황색으로 깜빡이게 하고, 알림은 Windows 공식 WebView2 `Notification`을 우선 사용한다.
+
 - 로컬 방 목록은 방 이름과 상태를 표시하고 작업 폴더는 방 설정에 둔다. 방의 공통 지침과 연결·삭제 도구는 한 고급 설정으로 모았다. 방·에이전트 항목은 우클릭으로 기존 메뉴를 열 수 있다. 다른 입력 요소나 대화상자가 활성화되어 있지 않으면 일반 타이핑을 채팅 입력창으로 보낸다. 질문함과 승인 카드에는 요청이 온 방 이름을 표시한다. 한도 모아보기는 제공자 이름과 수치를 별도 행에 놓아 좁은 화면에서도 읽을 수 있게 했다.
 
 - **흐름 보기 (🧭, `index.html` 끝 스크립트):** 방 메시지를 `시간 · 보낸 사람 · 한 줄 요약`으로 나열하고 누르면 `focusMessage(seq)`로 이동한다. 요약은 자동 추출(첫 7자 이상 줄의 첫 문장, 태그·마크다운·코드 제거, 70자)이다. 에이전트에게 요약 태그를 쓰게 하면 매 답변 토큰이 늘고 빠뜨리기도 해서, 결론부터 쓰는 답변 습관을 이용하는 쪽을 먼저 택했다(사용자 결정). 어색하면 에이전트 요약 태그를 섞는 것이 다음 단계.
@@ -97,3 +101,11 @@
 - **update.ps1은 Get-FileHash·Expand-Archive를 쓰지 않는다:** 일부 PC에서 두 명령이 "인식되지 않습니다"로 실패했다(새 환경 PC, 1.0.54 업데이트). 둘 다 스크립트 모듈 함수라, PowerShell 7과 5.1 경로가 섞인 PSModulePath 등에서 로드되지 않을 수 있다. SHA-256은 .NET `SHA256`, 압축 풀기는 `System.IO.Compression.ZipFile`로 직접 처리한다. 이미 옛 update.ps1이 설치된 PC는 이 수정을 받기 위해 한 번은 ZIP을 직접 풀어 덮어써야 한다.
 
 - 로컬 WebView2 창은 질문·승인·완료 등 알림을 로컬 주소에서 온 WebMessage로 받아 Windows 알림 영역의 NotifyIcon 알림으로 표시한다. 브라우저 실행은 기존 Notification API를 사용한다. 앱 알림 끄기 설정을 따른다. 실제 Windows 표시와 알림 클릭은 별도 실기 확인이 필요하다.
+
+
+## 에이전트별 자가 진단 — `index.html` (`openAgentDiagnosis` / `runAgentDiagnosis`)
+
+- **무엇:** 에이전트 카드의 `⋯ → 자가 진단`, 그리고 오류가 난 카드의 `이 에이전트 진단` 버튼이 앱 설정의 전체 점검 대신 `agent-diag-dialog`("<이름> 자가 진단")를 연다. 연결 상태 · 해당 CLI 설치/버전 · 최근 오류(원인별 안내) · 사용 한도 · 권한/방 성격 · 세션·사용량을 한 화면에 보여 주고, 문제에 맞는 조치 버튼(로그인 열기 · 다시 시도 · CLI 열기)을 붙인다. `앱 전체 점검…` 버튼으로 기존 전체 점검(`diagnose-btn`, DB·원격 연결 포함)에 넘어갈 수 있다.
+- **어떻게:** 허브 변경 없이 클라이언트에서 조합한다. 에이전트 상태·오류·한도·승인 대기는 `/state` 스냅샷(`snapshot.members`·`limits`·`approvals`)에서, CLI 설치 여부와 버전은 기존 `/control {action:'diagnose'}` 응답(`availableProviders`·`cliVersions`)에서 읽는다. 조치 버튼은 기존 액션(`login_cli`·`retry_agent`·`open_cli`)을 재사용하고, 누른 뒤 1.5초 후 자동으로 다시 검사한다.
+- **왜:** 이전에는 에이전트 카드에서 `자가 진단`을 눌러도 "앱 전체" 점검이 열려, 어느 에이전트의 무엇이 문제인지 알 수 없었다(사용 길잡이도 같은 이유로 에이전트별 상황을 못 짚었다). 문제 단위를 에이전트로 좁혀 원인과 다음 행동을 바로 보여 주는 것이 의도다.
+- **한계:** 에이전트별 서버 측 점검(예: 해당 에이전트의 작업 폴더 존재 확인, 최근 실패 턴 로그)은 아직 없다. 필요하면 허브에 `diagnose_agent` 액션을 추가해 같은 화면에 항목만 늘리면 된다.
