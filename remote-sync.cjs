@@ -26,7 +26,7 @@ function buildRelayBatch(messages,body){
       if(message.request?.startsWith("remote:"))event.commandId=message.request.slice(7);
       if(message.remote_source)event.remoteSource=message.remote_source;
       if(typeof message.shareText==='string'){event.shareText=message.shareText.slice(0,8000);event.shareName=message.shareName;}
-      if(message.author&&!/^(human|system):/.test(message.author)&&!/^(interim|receipt):/.test(message.request||''))event.notifyReply=true;
+      if(message.author&&!/^(human|system):/.test(message.author)&&!/^(interim|receipt|progress|coord|coord-summary):/.test(message.request||''))event.notifyReply=true;
       const next=Buffer.byteLength(JSON.stringify(event))+(events.length?1:0);
       if(bytes+next>MAX_RELAY_BYTES)break;
       bytes+=next;
@@ -88,7 +88,7 @@ async function main(){
         .map(({seq,member,name,state:st,priority})=>({seq,member,name,state:st,priority}));
       const snapshot={
         updateProgress:state.updateProgress?.phase==='running'?{phase:'running'}:null,
-        members:(state.members||[]).filter(m=>allowed.has(m.room)&&m.state!=='disconnected').map(({id,room,name,state:st,provider,model,paused,busy,progress,conflict,cliError,effort,role})=>({id,room,name,state:st,provider,model,paused,busy,progress,conflict,cliError,effort,role})),
+        members:(state.members||[]).filter(m=>allowed.has(m.room)&&m.state!=='disconnected').map(({id,room,name,state:st,provider,model,paused,busy,progress,conflict,cliError,effort,role,parent})=>({id,room,name,state:st,provider,model,paused,busy,progress,conflict,cliError,effort,role,parent})),
         questions:(state.questions||[]).filter(q=>allowed.has(q.room)),
         approvals:(state.approvals||[]).filter(a=>allowed.has(a.room)).map(({id,room,name,tool,input,created})=>({id,room,name,tool,input:String(input||'').slice(0,800),created})),
         deliveries,
@@ -139,10 +139,10 @@ async function main(){
             let ok=false;
             if(ctrl.control==='create'||allowed.has(command.room)){
               try{
-                const allowedControls=['approval_decide','retry_agent','pause_agent','room_ranking','create','rename_room','edit_agent','set_work_mode','answer_question','dismiss_question'];
+                const allowedControls=['approval_decide','retry_agent','pause_agent','room_ranking','create','rename_room','edit_agent','set_work_mode','answer_question','dismiss_question','new_agent','set_agent_parent'];
                 if(!allowedControls.includes(ctrl.control))throw Object.assign(Error('Unsupported control'),{status:400});
-                const {control,name,id,answer,allow,participant,paused,enabled,mode,mainMember,model,effort,role,workMode}=ctrl;
-                const result=await request(hub.url+'/tool',post({Authorization:'Bearer '+hub.token},{action:'remote_control',room:command.room,control,name,id,answer,allow,participant,paused,enabled,mode,mainMember,model,effort,role,workMode}));
+                const {control,name,id,answer,allow,participant,paused,enabled,mode,mainMember,model,effort,role,workMode,provider,parent}=ctrl;
+                const result=await request(hub.url+'/tool',post({Authorization:'Bearer '+hub.token},{action:'remote_control',room:command.room,control,name,id,answer,allow,participant,paused,enabled,mode,mainMember,model,effort,role,workMode,provider,parent,request:command.id}));
                 ok=result.scheduled?'scheduled':true;
               }catch(error){if(error.status!==400&&error.status!==403)throw error;}
             }

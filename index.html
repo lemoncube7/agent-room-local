@@ -839,9 +839,16 @@ function update(next){
   remoteBtn.title=rs.lastError||'원격 연결 설정 (안함 · 직접 서버 · 원격 호스팅 · 둘 다)'+(rs.site?' ('+rs.site+')':'');
   if(byId('remote-dialog').open)renderSiteSyncDetails(rs);
  }
+ const prevRooms=new Map((snapshot?.rooms||[]).map(r=>[r.id,Number(r.latest_incoming_seq)||0]));
+ const prevRoomSeq=(snapshot?.messages||[]).reduce((max,msg)=>Math.max(max,Number(msg.seq)||0),0);
  const finished=[];
  for(const m of next.members||[]){
-  if(prevBusy.get(m.id)===true&&!m.busy&&m.state==='approved')finished.push(m.name);
+  if(prevBusy.get(m.id)===true&&!m.busy&&m.state==='approved'&&!m.cliError){
+   const inCoord=(next.replyPlans||[]).some(p=>p.room===m.room&&['opinions','coordinating'].includes(p.state));
+   const hasFinalInView=(next.messages||[]).some(msg=>msg.room===m.room&&msg.author===m.id&&Number(msg.seq)>prevRoomSeq&&!msg.retracted&&msg.kind!=='progress'&&!/^(?:interim|progress|coord|coord-summary):/.test(String(msg.request||'')));
+   const incomingMoved=(Number((next.rooms||[]).find(r=>r.id===m.room)?.latest_incoming_seq)||0)>(prevRooms.get(m.room)||0);
+   if(!inCoord&&(hasFinalInView||(m.room!==selected&&incomingMoved)))finished.push(m.name);
+  }
   prevBusy.set(m.id,Boolean(m.busy));
  }
  if(previous&&finished.length)notifyCompletion(finished);
@@ -1765,7 +1772,16 @@ function renderActivity(members,messages,mainMember){
      const top=document.createElement('div');top.className='act-limit-row';
      const amount=el('strong',windowLabels[key]||key);amount.className=cls;
      top.append(amount,el('span',reset));
-     const detailLine=el('small','');const compactDetail=el('span',(windowLabels[key]||key)+' · '+reset+(detail?' · ':''));compactDetail.className='compact-limit-detail';detailLine.append(compactDetail,document.createTextNode(detail));
+     const detailLine=el('small','');
+     detailLine.style.wordBreak='keep-all';
+     const compactDetail=el('span',(windowLabels[key]||key)+' · '+reset);
+     compactDetail.className='compact-limit-detail';
+     detailLine.append(compactDetail);
+     if(detail){
+      const br=document.createElement('br');br.className='compact-limit-detail';
+      const dSpan=el('span',detail);dSpan.style.whiteSpace='nowrap';
+      detailLine.append(br,dSpan);
+     }
      meta.append(top,detailLine);
      row.append(gauge,meta);
     }else{
@@ -2007,10 +2023,10 @@ function focusMessage(seq){
 }
 // Shows only what the replies themselves don't: who is still working, waiting or blocked, and calls/delegations.
 // Answered agents are left out (their reply is already in the chat). One quiet inline line, no fold to open.
-function requestFlow(rows,replies,handoffs,status,instructions=[]){
+function requestFlow(rows,replies,handoffs,status,instructions=[],omitActiveStates=false){
  const flow=el('div');flow.className='request-flow';flow.setAttribute('aria-label','이 요청의 진행 흐름');
  for(const item of instructions)flow.append(el('span',item.name+' '+item.rank+' · '+item.instruction));
- const active=rows.filter(row=>row.priority>0);
+ const active=omitActiveStates?[]:rows.filter(row=>row.priority>0);
  let previous=0,group;
  for(const row of active){
   if(row.state==='answered'||replies.some(item=>item.author===row.member&&!item.retracted))continue;
@@ -2181,7 +2197,7 @@ function renderHistory(view,messages,roomChanged){
   if(title.textContent||title.childElementCount)card.append(title);
   const timeStr=new Date(m.created).toLocaleTimeString('ko-KR');
   const flow=(!m.retracted&&(sorted.some(d=>d.priority>0)||handoffs.length||plan?.instructions?.length))
-   ?requestFlow(sorted,replies,handoffs,status,plan?.instructions)
+   ?requestFlow(sorted,replies,handoffs,status,plan?.instructions,Boolean(processingStatus))
    :null;
   // 설정 도우미 방: 에이전트가 낸 agent-room-action 블록은 본문에서 빼고 [실행]/[취소] 카드로 보여 준다.
   const asst=!isOwn&&!m.retracted&&!m.author.startsWith('system:')&&isAssistantRoom(selected)?splitAssistantActions(m.body):null;
@@ -2205,6 +2221,7 @@ function renderHistory(view,messages,roomChanged){
    log.append(el('div',timeStr+' · PC 대화에 저장'));
    let group;
    for(const step of remoteHistory){
+    if(!['answered','failed','uncertain','coordination_blocked'].includes(step.state))continue;
     const stamp=new Date(step.at).toLocaleTimeString('ko-KR');
     if(!group||group.stamp!==stamp||group.state!==step.state){
      group={stamp,state:step.state,names:[],line:el('div')};
@@ -2224,7 +2241,7 @@ function renderHistory(view,messages,roomChanged){
    const foot=el('div');foot.className='msg-foot';foot.append(meta);
    outside.append(foot);
   }
-  if(processingStatus){const stage=el('small',processingStatus);stage.className='message-status';outside.append(stage);}
+  if(processingStatus&&!remoteHistory){const stage=el('small',processingStatus);stage.className='message-status';outside.append(stage);}
   const footLine=outside.querySelector('.msg-foot');
   if(flow)outside.append(flow);
   if(!m.retracted){

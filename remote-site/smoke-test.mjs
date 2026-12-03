@@ -351,3 +351,22 @@ console.log('Passed: host loss, concurrent election, returning host, stable offl
  assert.ok((await (await call('browser',browser)).json()).rooms.some(r=>r.id===C),'PC2 sync keeps PC1 rooms');
 }
 console.log('Passed: two PCs on one Site keep rooms, same-seq events, snapshots and commands separate.');
+
+// Remote new_agent and edit_agent (parent/child) relay validation.
+{
+ const n1='11111111-aaaa-4aaa-8aaa-111111111111', C=crypto.randomUUID();
+ await call('device',device,{rooms:[{id:C,name:'Agent Mgmt Room'}],events:[],acknowledged:[],node:n1});
+ const parentId=crypto.randomUUID(), childId=crypto.randomUUID();
+ const addId=crypto.randomUUID(), editId=crypto.randomUUID(), clearId=crypto.randomUUID();
+ assert.equal((await call('browser',browser,{id:crypto.randomUUID(),room:C,control:'new_agent',provider:'bad',model:'m',name:'x'})).status,400);
+ assert.equal((await call('browser',browser,{id:crypto.randomUUID(),room:C,control:'new_agent',provider:'codex',model:'m',name:'x',parent:'not-a-uuid'})).status,400);
+ assert.equal((await call('browser',browser,{id:addId,room:C,control:'new_agent',provider:'codex',model:'gpt-test',name:'Sub',effort:'low',role:'helper',parent:parentId})).status,200);
+ assert.equal((await call('browser',browser,{id:crypto.randomUUID(),room:C,control:'edit_agent',participant:childId,name:'Sub',model:'',effort:'',role:'',parent:childId})).status,400);
+ assert.equal((await call('browser',browser,{id:editId,room:C,control:'edit_agent',participant:childId,name:'Sub',model:'gpt-test',effort:'medium',role:'helper',parent:parentId})).status,200);
+ assert.equal((await call('browser',browser,{id:clearId,room:C,control:'edit_agent',participant:childId,name:'Sub',model:'gpt-test',effort:'medium',role:'helper',parent:null})).status,200);
+ const cmds=(await (await call('device',device,{rooms:[{id:C,name:'Agent Mgmt Room'}],events:[],acknowledged:[],node:n1})).json()).commands;
+ assert.deepEqual(JSON.parse(cmds.find(c=>c.id===addId).text),{__control:true,provider:'codex',name:'Sub',model:'gpt-test',effort:'low',role:'helper',parent:parentId,control:'new_agent'});
+ assert.deepEqual(JSON.parse(cmds.find(c=>c.id===editId).text),{__control:true,name:'Sub',model:'gpt-test',effort:'medium',role:'helper',parent:parentId,control:'edit_agent',participant:childId});
+ assert.deepEqual(JSON.parse(cmds.find(c=>c.id===clearId).text),{__control:true,name:'Sub',model:'gpt-test',effort:'medium',role:'helper',parent:null,control:'edit_agent',participant:childId});
+ console.log('Passed: remote new_agent and edit_agent parent-child relay validation.');
+}
