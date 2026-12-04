@@ -1,5 +1,8 @@
 # Changelog
 
+## v1.0.69
+- Windows 업데이트 시 업데이터(`updater.cjs`)와 재시작 허브(`update.ps1`)가 부모 프로세스의 Windows Job Object에 묶여 함께 종료되지 않도록 `Win32_Process.Create` 독립 실행 경로(폴백 `Start-Process`) 적용
+
 ## v1.0.68
 - 원격 직결 요청 분류(`remote-request-security.cjs`)·루프백/프록시 헤더 검증 및 원격 직결 `full → dev` 권한 강등·로컬 전용 제어 차단
 - Claude Code `dev` 모드 명령 허용 축소(`node`, `npm` 사전 허용 제거 및 승인 브리지 읽기 전용 제한)

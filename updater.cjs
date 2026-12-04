@@ -43,10 +43,20 @@ function updaterLaunchCommand(rootDir, updateLog, powershell, tag) {
     '-HubId', process.pid,
     '-NodePath', '"' + process.execPath + '"'
   ].join(' ');
-  return 'Start-Process -FilePath ' + quote(powershell) +
-    ' -WindowStyle Hidden -RedirectStandardOutput ' + quote(updateLog) +
-    ' -RedirectStandardError ' + quote(updateLog + '.err') +
-    ' -ArgumentList ' + quote(args);
+  const cmdExe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'cmd.exe');
+  const wmiCmd = '"' + cmdExe + '" /d /c ""' + powershell + '" ' + args + ' > "' + updateLog + '" 2> "' + updateLog + '.err""';
+  return [
+    'try {',
+    "  $startup = ([wmiclass]'Win32_ProcessStartup').CreateInstance();",
+    '  $startup.ShowWindow = 0;',
+    "  $created = ([wmiclass]'Win32_Process').Create(" + quote(wmiCmd) + ', ' + quote(rootDir) + ', $startup);',
+    '  if ($created.ReturnValue -eq 0 -and $created.ProcessId) { exit 0 }',
+    '} catch { }',
+    'Start-Process -FilePath ' + quote(powershell) +
+      ' -WindowStyle Hidden -RedirectStandardOutput ' + quote(updateLog) +
+      ' -RedirectStandardError ' + quote(updateLog + '.err') +
+      ' -ArgumentList ' + quote(args)
+  ].join(' ');
 }
 
 async function checkUpdate(version) {

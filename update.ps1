@@ -24,7 +24,16 @@ if (-not $Tag -or $Tag -eq 'latest') {
 }
 
 function Start-RoomHub {
-    Start-Process -FilePath $NodePath -ArgumentList ('"' + (Join-Path $PSScriptRoot 'hub.cjs') + '"') -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -PassThru
+    $hubScript = Join-Path $PSScriptRoot 'hub.cjs'
+    try {
+        $startup = ([wmiclass]'Win32_ProcessStartup').CreateInstance()
+        $startup.ShowWindow = 0
+        $created = ([wmiclass]'Win32_Process').Create(('"' + $NodePath + '" "' + $hubScript + '"'), $PSScriptRoot, $startup)
+        if ($created.ReturnValue -eq 0 -and $created.ProcessId) {
+            return (Get-Process -Id ([int]$created.ProcessId) -ErrorAction Stop)
+        }
+    } catch { }
+    Start-Process -FilePath $NodePath -ArgumentList ('"' + $hubScript + '"') -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -PassThru
 }
 
 function Wait-RoomHub($process, [string]$expectedVersion) {
