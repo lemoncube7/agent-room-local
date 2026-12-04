@@ -25,14 +25,25 @@ if (-not $Tag -or $Tag -eq 'latest') {
 
 function Start-RoomHub {
     $hubScript = Join-Path $PSScriptRoot 'hub.cjs'
+    $inJob = $false
     try {
-        $startup = ([wmiclass]'Win32_ProcessStartup').CreateInstance()
-        $startup.ShowWindow = 0
-        $created = ([wmiclass]'Win32_Process').Create(('"' + $NodePath + '" "' + $hubScript + '"'), $PSScriptRoot, $startup)
-        if ($created.ReturnValue -eq 0 -and $created.ProcessId) {
-            return (Get-Process -Id ([int]$created.ProcessId) -ErrorAction Stop)
-        }
+        Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class ArHubJob { [DllImport("kernel32.dll")] public static extern bool IsProcessInJob(IntPtr h, IntPtr j, out bool r); }' -ErrorAction Stop
+        [void][ArHubJob]::IsProcessInJob([Diagnostics.Process]::GetCurrentProcess().Handle, [IntPtr]::Zero, [ref]$inJob)
     } catch { }
+    if ($inJob) {
+        try {
+            $tn = 'AgentRoomHub_' + [guid]::NewGuid().ToString('N').Substring(0,8)
+            $act = New-ScheduledTaskAction -Execute $NodePath -Argument ('"' + $hubScript + '"') -WorkingDirectory $PSScriptRoot
+            $set = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+            Register-ScheduledTask -TaskName $tn -Action $act -Settings $set -Force | Out-Null
+            Start-ScheduledTask -TaskName $tn
+            Start-Sleep -Milliseconds 600
+            Unregister-ScheduledTask -TaskName $tn -Confirm:$false -ErrorAction SilentlyContinue
+            $escHub = [regex]::Escape($hubScript)
+            $started = Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.ProcessId -ne $HubId -and $_.CommandLine -match $escHub } | Sort-Object CreationDate -Descending | Select-Object -First 1
+            if ($started) { return (Get-Process -Id ([int]$started.ProcessId) -ErrorAction Stop) }
+        } catch { }
+    }
     Start-Process -FilePath $NodePath -ArgumentList ('"' + $hubScript + '"') -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -PassThru
 }
 

@@ -1,5 +1,8 @@
 # Changelog
 
+## v1.0.70
+- `v1.0.69`의 WMI(`Win32_Process.Create`) 실행이 `WmiPrvSE.exe` 유휴 정리 시 허브를 함께 종료시키는 문제를 제거하고, 기본 `Start-Process` + Job Object(`IsProcessInJob`) 감지 시에만 시간 무제한 일회성 작업 스케줄러(`Register-ScheduledTask`, `PT0S`)로 분리 실행하도록 수정
+
 ## v1.0.69
 - Windows 업데이트 시 업데이터(`updater.cjs`)와 재시작 허브(`update.ps1`)가 부모 프로세스의 Windows Job Object에 묶여 함께 종료되지 않도록 `Win32_Process.Create` 독립 실행 경로(폴백 `Start-Process`) 적용
 

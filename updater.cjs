@@ -44,14 +44,25 @@ function updaterLaunchCommand(rootDir, updateLog, powershell, tag) {
     '-NodePath', '"' + process.execPath + '"'
   ].join(' ');
   const cmdExe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'cmd.exe');
-  const wmiCmd = '"' + cmdExe + '" /d /c ""' + powershell + '" ' + args + ' > "' + updateLog + '" 2> "' + updateLog + '.err""';
+  const cmdArgs = '/d /c ""' + powershell + '" ' + args + ' > "' + updateLog + '" 2> "' + updateLog + '.err""';
   return [
+    '$inJob = $false;',
     'try {',
-    "  $startup = ([wmiclass]'Win32_ProcessStartup').CreateInstance();",
-    '  $startup.ShowWindow = 0;',
-    "  $created = ([wmiclass]'Win32_Process').Create(" + quote(wmiCmd) + ', ' + quote(rootDir) + ', $startup);',
-    '  if ($created.ReturnValue -eq 0 -and $created.ProcessId) { exit 0 }',
+    '  Add-Type -TypeDefinition "using System; using System.Runtime.InteropServices; public static class ArJob { [DllImport(\\"kernel32.dll\\")] public static extern bool IsProcessInJob(IntPtr h, IntPtr j, out bool r); }" -ErrorAction Stop;',
+    '  [void][ArJob]::IsProcessInJob([Diagnostics.Process]::GetCurrentProcess().Handle, [IntPtr]::Zero, [ref]$inJob);',
     '} catch { }',
+    'if ($inJob) {',
+    '  try {',
+    "    $tn = 'AgentRoomUpdater_' + [guid]::NewGuid().ToString('N').Substring(0,8);",
+    '    $act = New-ScheduledTaskAction -Execute ' + quote(cmdExe) + ' -Argument ' + quote(cmdArgs) + ' -WorkingDirectory ' + quote(rootDir) + ';',
+    '    $set = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries;',
+    '    Register-ScheduledTask -TaskName $tn -Action $act -Settings $set -Force | Out-Null;',
+    '    Start-ScheduledTask -TaskName $tn;',
+    '    Start-Sleep -Milliseconds 300;',
+    '    Unregister-ScheduledTask -TaskName $tn -Confirm:$false -ErrorAction SilentlyContinue;',
+    '    exit 0;',
+    '  } catch { }',
+    '}',
     'Start-Process -FilePath ' + quote(powershell) +
       ' -WindowStyle Hidden -RedirectStandardOutput ' + quote(updateLog) +
       ' -RedirectStandardError ' + quote(updateLog + '.err') +
