@@ -49,7 +49,7 @@ const cleanup=[];
 function makeRoot(prefix='agent-room-flow-'){
   const root=fs.mkdtempSync(path.join(os.tmpdir(),prefix));
   cleanup.push(root);
-  for(const name of ['hub.cjs','shared-sync.cjs','shared-route.cjs', 'shared-cutover.cjs','shared-direct.cjs','shared-tls.cjs','shared-tunnel.cjs','shared-cloudflared.cjs','shared-consensus.cjs','shared-replication.cjs','shared-permissions.cjs','db.cjs','limits.cjs','updater.cjs','bridge.cjs','handoff.cjs','managed-codex.cjs','codex-app-server.cjs','codex-ipc.cjs','cli-versions.cjs','index.html','VERSION']){
+  for(const name of ['hub.cjs','remote-request-security.cjs','shared-sync.cjs','shared-route.cjs', 'shared-cutover.cjs','shared-direct.cjs','shared-tls.cjs','shared-tunnel.cjs','shared-cloudflared.cjs','shared-consensus.cjs','shared-replication.cjs','shared-permissions.cjs','db.cjs','limits.cjs','updater.cjs','bridge.cjs','handoff.cjs','managed-codex.cjs','codex-app-server.cjs','codex-ipc.cjs','cli-versions.cjs','index.html','VERSION']){
     const from=path.join(__dirname,name);
     if(fs.existsSync(from))fs.copyFileSync(from,path.join(root,name));
   }
@@ -60,7 +60,7 @@ function makeRoot(prefix='agent-room-flow-'){
 }
 function startHub(root,extraEnv={}){
   const child=spawn(process.execPath,[...(extraEnv.SHARED_TEST_RELAY?['--require',path.join(root,'shared-test-preload.cjs')]:[]),path.join(root,'hub.cjs')],{
-    env:{...process.env,ROOM_PORT:'0',AGENT_ROOM_PROJECT:root,...extraEnv},stdio:['ignore','pipe','pipe']
+    env:{...process.env,ROOM_PORT:'0',AGENT_ROOM_PROJECT:root,...extraEnv},stdio:['ignore','pipe','pipe'],windowsHide:true
   });
   procs.push(child);
   return child;
@@ -151,7 +151,7 @@ async function relayHubAddressRules(){
     fs.mkdirSync(path.join(root,'local'));
     fs.writeFileSync(path.join(root,'local','hub.json'),JSON.stringify({url:hubUrl,token:'relay-test-token'}));
     const child=spawn(process.execPath,[path.join(root,'remote-sync.cjs'),'https://relay-test.invalid'],{
-      env:{...process.env,AGENT_ROOM_DEVICE_KEY:'k'.repeat(40)},stdio:['ignore','pipe','pipe']
+      env:{...process.env,AGENT_ROOM_DEVICE_KEY:'k'.repeat(40)},stdio:['ignore','pipe','pipe'],windowsHide:true
     });
     procs.push(child);
     let stderr='';
@@ -182,7 +182,7 @@ async function portConflictRules(){
   const spawnDefaultPort=(root,port)=>{
     const env={...process.env,AGENT_ROOM_PROJECT:root,AGENT_ROOM_DEFAULT_PORT:String(port),AGENT_ROOM_NO_BACKGROUND:'1'};
     delete env.ROOM_PORT;
-    const child=spawn(process.execPath,[path.join(root,'hub.cjs')],{env,stdio:['ignore','pipe','pipe']});
+    const child=spawn(process.execPath,[path.join(root,'hub.cjs')],{env,stdio:['ignore','pipe','pipe'],windowsHide:true});
     procs.push(child);
     return child;
   };
@@ -219,7 +219,7 @@ async function portConflictRules(){
   await new Promise(r=>holder.listen(taken,'127.0.0.1',r));
   try{
     const rootC=makeRoot();
-    const hubC=spawn(process.execPath,[path.join(rootC,'hub.cjs')],{env:{...process.env,AGENT_ROOM_PROJECT:rootC,ROOM_PORT:String(taken)},stdio:'ignore'});
+    const hubC=spawn(process.execPath,[path.join(rootC,'hub.cjs')],{env:{...process.env,AGENT_ROOM_PROJECT:rootC,ROOM_PORT:String(taken)},stdio:'ignore',windowsHide:true});
     procs.push(hubC);
     const [code]=await once(hubC,'exit');
     assert.equal(code,1,'explicit ROOM_PORT that is taken must fail instead of moving');

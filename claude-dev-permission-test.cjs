@@ -1,0 +1,13 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const managed=fs.readFileSync(require('node:path').join(__dirname,'managed-codex.cjs'),'utf8');
+const bridge=fs.readFileSync(require('node:path').join(__dirname,'bridge.cjs'),'utf8');
+const allowed=vm.runInNewContext(managed.slice(managed.indexOf('const devCommands='),managed.indexOf('function mergeLiveReplies'))+';devAllowedTools');
+for(const shell of ['Bash','PowerShell'])for(const cmd of ['node','npm'])assert(!allowed.includes(`${shell}(${cmd}:*)`));
+const read=bridge.slice(bridge.indexOf('function isSafeRead('),bridge.indexOf('function splitCommand('));
+const safe=bridge.slice(bridge.indexOf('function isSafeDevCommand('),bridge.indexOf('function approvalRule('));
+const check=vm.runInNewContext(read+safe+';isSafeDevCommand');
+for(const command of ['node -e "process.exit()"','npm test','npx anything','python script.py','echo ok; node payload.js'])assert.equal(check('Bash',{command}),false,command);
+assert.equal(check('Bash',{command:'git -C . status'}),true);
+assert.equal(check('Read',{}),true);
+console.log('Passed: Claude dev node/npm approval and bridge checks.');

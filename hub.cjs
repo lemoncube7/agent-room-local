@@ -7,6 +7,7 @@ const path = require('node:path');
 const http = require('node:http');
 const zlib = require('node:zlib');
 const {createHandoff}=require('./handoff.cjs');
+const {classifyHttpRequest}=require('./remote-request-security.cjs');
 let getMeshStatus=()=>({enabled:false,role:'standalone',nodes:[]}), canUserRunDev=()=>true, startMesh=()=>{}, stopMesh=()=>{};
 try{({getMeshStatus,canUserRunDev,startMesh,stopMesh}=require('./node-mesh.cjs'));}catch{}
 const {initDb,providerNames,normalizeEffort,normalizePermission}=require('./db.cjs');
@@ -3918,10 +3919,8 @@ for(const sig of ['SIGTERM','SIGINT','SIGBREAK']){
 }
 const server=http.createServer(async(req,res)=>{
   const port=server.address().port;
-  const localHost='127.0.0.1:'+port;
-  const reqHost=String(req.headers.host||'');
-  const isLocal=reqHost===localHost;
   const cfg=readRemoteConfig();
+  const {localHost,reqHost,isLocalOrigin:isLocal,isLocalSession}=classifyHttpRequest(req,cfg,port,browserKey,directModeEnabled);
   if(!isLocal){
     if(!directModeEnabled(cfg)||!/^[a-z0-9._-]+(:\d+)?$/i.test(reqHost))return res.writeHead(403).end();
   }
@@ -3996,7 +3995,8 @@ const server=http.createServer(async(req,res)=>{
         return res.writeHead(302,{'Set-Cookie':'agent_room='+browserKey+'; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000','Location':'/','Cache-Control':'no-store'}).end();
       }
       if(directModeEnabled(cfg)&&cfg.directKey&&sameSecret(key,cfg.directKey)){
-        return res.writeHead(302,{'Set-Cookie':'agent_room_direct='+cfg.directKey+'; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000','Location':'/','Cache-Control':'no-store'}).end();
+        const secureAttr=proto==='https'?'; Secure':'';
+        return res.writeHead(302,{'Set-Cookie':'agent_room_direct='+cfg.directKey+'; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000'+secureAttr,'Location':'/','Cache-Control':'no-store'}).end();
       }
       return res.writeHead(403,{'Content-Type':'text/html; charset=utf-8'}).end(lockedPage);
     }
@@ -4023,6 +4023,7 @@ const server=http.createServer(async(req,res)=>{
     const limitParam=Number(parsedUrl.searchParams.get('limit')||0);
     const includeLogs=parsedUrl.searchParams.get('logs')!=='0';
     const body=readAuthorized(req,isLocal)?state(parsedUrl.searchParams.get('room'),{limit:Number.isFinite(limitParam)?limitParam:0,includeLogs}):{version,authRequired:true,rooms:[],members:[],deliveries:[]};
+    if(!isLocalSession&&!authorized(req)&&body.remoteSync)body.remoteSync={...body.remoteSync,directUrls:[]};
     if(parsedUrl.searchParams.get('share')==='1'&&authorized(req)&&body.messages){
       for(const message of body.messages){
         const safe=publicShareText(message);
@@ -4130,8 +4131,10 @@ const server=http.createServer(async(req,res)=>{
       return;
     }
     let result;
+    const localOnlyControlActions=new Set(['open_file','pick_folder','open_cli','login_cli','set_project','set_open_mode','remote_sync','rotate_direct_key','trigger_site_update','restart_hub','delete_room','prepare_room','remote_share','remote_share_all','set_app_setting','remote_link_export','remote_link_import']);
+    if(browser&&localOnlyControlActions.has(args.action)&&!isLocalSession)return res.writeHead(403).end();
     if(browser&&['public_share_create','public_share_list','public_share_revoke'].includes(args.action)){
-      result=await managePublicShare(args,isLocal);
+      result=await managePublicShare(args,isLocalSession);
       return res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'}).end(JSON.stringify(result));
     }
     if(browser&&args.action==='assistant_config'){
@@ -4307,7 +4310,7 @@ const server=http.createServer(async(req,res)=>{
           run('INSERT INTO cli_sessions(member,project,provider,model,effort,permission_profile,prepared,policy_version) VALUES(?,?,?,?,?,?,1,2)',id,project,provider,null,null,'dev');
         }
         if(typeof args.text==='string'&&args.text.trim()){
-          recordUserMessage(room,args.text,undefined,args.attachments,isLocal?null:'direct');
+          recordUserMessage(room,args.text,undefined,args.attachments,isLocalSession?null:'direct');
           dispatchQueuedTurns();
         }
         result={...state(room),createdRoom:room};
@@ -4476,15 +4479,15 @@ const server=http.createServer(async(req,res)=>{
         if(draining)throw Error('업데이트 중이에요. 잠시 후 다시 시도하세요.');
         if(!one('SELECT id FROM rooms WHERE id=?',args.room))throw Error('Room not found.');
         if(one('SELECT 1 FROM shared_room_links WHERE room=?',args.room)){
-          if(!isLocal||!sameSecret(cookieValue(req,'agent_room'),browserKey))throw Error('이 PC에서 공유 방을 열어 주세요.');
+          if(!isLocalSession)throw Error('이 PC에서 공유 방을 열어 주세요.');
           await sendSharedMessage(args.room,args);
-        }else if(typeof args.to==='string'&&args.to)recordDirectUserMessage(args.room,args.text,args.to,undefined,args.attachments,isLocal?null:'direct');
-        else recordUserMessage(args.room,args.text,undefined,args.attachments,isLocal?null:'direct');
+        }else if(typeof args.to==='string'&&args.to)recordDirectUserMessage(args.room,args.text,args.to,undefined,args.attachments,isLocalSession?null:'direct');
+        else recordUserMessage(args.room,args.text,undefined,args.attachments,isLocalSession?null:'direct');
         dispatchQueuedTurns();
       }
       else if(args.action==='answer_question'||args.action==='dismiss_question'){
-        if(!isLocal&&!selectedRemoteRooms().some(entry=>entry.room===args.room))return res.writeHead(403).end();
-        result=resolveAgentQuestion(args.action,{id:args.id,room:args.room,answer:args.answer??args.text},isLocal?null:'direct');
+        if(!isLocalSession&&!selectedRemoteRooms().some(entry=>entry.room===args.room))return res.writeHead(403).end();
+        result=resolveAgentQuestion(args.action,{id:args.id,room:args.room,answer:args.answer??args.text},isLocalSession?null:'direct');
       }
       else if(args.action==='retract_message'){
         if(!Number.isInteger(args.seq))throw Error('Invalid message.');
@@ -4523,6 +4526,7 @@ const server=http.createServer(async(req,res)=>{
         }
       } else throw Error('Unknown control.');
       result??=state(typeof args.room==='string'&&args.room?args.room:null);
+      if(!isLocalSession&&result?.remoteSync)result={...result,remoteSync:{...result.remoteSync,directUrls:[]}};
     } else if(req.url==='/tool'&&(args.action==='check_update'||args.action==='apply_update'||args.action==='remote_sync'||args.action==='rotate_direct_key'||args.action==='restart_hub')){
       if(args.action==='check_update')result=await checkUpdateWithSite();
       else if(args.action==='apply_update')result=await applyUpdateRelease(args.tag,{participant:args.participant,room:args.room});
@@ -4536,10 +4540,8 @@ const server=http.createServer(async(req,res)=>{
 server.on('upgrade',(req,socket)=>{
   try{
     const port=server.address().port;
-    const localHost='127.0.0.1:'+port;
-    const reqHost=String(req.headers.host||'');
-    const isLocal=reqHost===localHost;
     const cfg=readRemoteConfig();
+    const {localHost,reqHost,isLocalOrigin:isLocal}=classifyHttpRequest(req,cfg,port,browserKey,directModeEnabled);
     if(!isLocal&&(!directModeEnabled(cfg)||!/^[a-z0-9._-]+(:\d+)?$/i.test(reqHost))){socket.destroy();return;}
     const proto=req.headers['x-forwarded-proto']==='https'?'https':'http';
     const parsedUrl=new URL(req.url,proto+'://'+(isLocal?localHost:reqHost));

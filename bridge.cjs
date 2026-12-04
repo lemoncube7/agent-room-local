@@ -217,7 +217,9 @@ function isDangerousDevCommand(command){
 function isSafeDevCommand(tool,input){
   if(['Read','Glob','Grep'].includes(tool))return true;
   if(!['Bash','PowerShell'].includes(tool))return false;
-  return !isDangerousDevCommand(input.command||'');
+  // Interpreter and package-manager calls can execute arbitrary code; require approval.
+  // Only the separately checked read-only commands are automatically approved.
+  return isSafeRead(tool,input);
 }
 function approvalRule(tool,input){
   if(['Write','Edit','MultiEdit','NotebookEdit'].includes(tool))return null;

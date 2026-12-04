@@ -90,7 +90,7 @@ async function bootSide(name,relay){
   side.start=async()=>{
     fs.rmSync(path.join(root,'local','hub.json'),{force:true});
     side.child=spawn(process.execPath,['--require',path.join(root,'shared-test-preload.cjs'),path.join(root,'hub.cjs')],{
-      env:{...process.env,ROOM_PORT:'0',AGENT_ROOM_PROJECT:root,SHARED_TEST_RELAY:relay},stdio:['ignore','pipe','pipe']
+      env:{...process.env,ROOM_PORT:'0',AGENT_ROOM_PROJECT:root,SHARED_TEST_RELAY:relay},stdio:['ignore','pipe','pipe'],windowsHide:true
     });
     procs.push(side.child);
     side.cfg=await until(()=>{try{return JSON.parse(fs.readFileSync(path.join(root,'local','hub.json'),'utf8'));}catch{return null;}},20000,name+' hub.json');
