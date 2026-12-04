@@ -1,5 +1,5 @@
 'use strict';
-function createHandoff({db,all,one,run,member,notify,startChild,checkEditor=()=>{},nodesForRoom=()=>[]}){
+function createHandoff({db,all,one,run,member,notify,startAccepted,isLocalNode=()=>false,checkEditor=()=>{},nodesForRoom=()=>[]}){
   db.exec(`
     CREATE TABLE IF NOT EXISTS handoff_tasks (
       id INTEGER PRIMARY KEY, room TEXT NOT NULL, title TEXT NOT NULL, summary TEXT NOT NULL,
@@ -127,8 +127,9 @@ function createHandoff({db,all,one,run,member,notify,startChild,checkEditor=()=>
           if(action==='handoff_accept')member(row.offered_to,room);
           run("UPDATE handoff_tasks SET owner=?,owner_node=?,offered_to=NULL,offered_node=NULL,status='open' WHERE id=?",action==='handoff_accept'?row.offered_to:row.owner,action==='handoff_accept'?row.offered_node??row.owner_node:row.owner_node,id);
           if(action==='handoff_decline'&&row.parent_task&&!row.execution_seq)run("UPDATE handoff_tasks SET status='done' WHERE id=?",id);
-          if(action==='handoff_accept'&&row.parent_task){
-            const seq=startChild?.(row,row.offered_to);
+          const destination=row.offered_node||row.owner_node;
+          if(action==='handoff_accept'&&(row.parent_task||!destination||(!row.run_on_accept&&isLocalNode(destination)))){
+            const seq=startAccepted?.(row,row.offered_to);
             if(seq)run('UPDATE handoff_tasks SET execution_seq=?,execution_member=? WHERE id=?',seq,row.offered_to,id);
           }
         }else{

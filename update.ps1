@@ -31,8 +31,9 @@ function Wait-RoomHub($process, [string]$expectedVersion) {
     $deadline = (Get-Date).AddSeconds(20)
     while ((Get-Date) -lt $deadline -and -not $process.HasExited) {
         try {
+            $hubUrl = if ($hubConfig -and $hubConfig.url) { $hubConfig.url } else { 'http://127.0.0.1:4317' }
             $headers = if ($hubConfig -and $hubConfig.token) { @{Authorization='Bearer ' + $hubConfig.token} } else { @{} }
-            $state = Invoke-RestMethod -Uri ($hubConfig.url + '/state') -Headers $headers -TimeoutSec 2
+            $state = Invoke-RestMethod -Uri ($hubUrl + '/state') -Headers $headers -TimeoutSec 2
             if ($state.version -eq $expectedVersion -and $state.PSObject.Properties['rooms'] -and -not $process.HasExited) { return $true }
         } catch { }
         Start-Sleep -Milliseconds 500

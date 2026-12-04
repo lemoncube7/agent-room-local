@@ -323,13 +323,14 @@ function remoteShareDefaults(){
   assert.ok(!d.one("SELECT room FROM remote_rooms WHERE room='old-hidden'"));
   d.db.close();
 }
-function handoffSubtaskVerificationAndRestart(){
+function handoffIndependentAgentsAndRestart(){
   const {initDb}=require('./db.cjs');
   const {createHandoff}=require('./handoff.cjs');
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'agent-room-handoff-flow-'));
   cleanup.push(root);
   const room='handoff-flow-room';
   const ids=new Set(['worker','helper','reviewer']);
+  const acceptedRuns=[];
   const makeApi=d=>createHandoff({
     db:d.db,all:d.all,one:d.one,run:d.run,
     member:(id,requestedRoom)=>{
@@ -337,12 +338,20 @@ function handoffSubtaskVerificationAndRestart(){
       return {id,room,state:'approved'};
     },
     notify:()=>{},
-    nodesForRoom:()=>[{node_id:'worker-pc'},{node_id:'helper-pc'},{node_id:'reviewer-pc'}]
+    startAccepted:(task,memberId)=>{
+      acceptedRuns.push({taskId:task.id,memberId});
+      return 7000+acceptedRuns.length;
+    },
+    isLocalNode:id=>id==='worker-pc',
+    nodesForRoom:()=>[{node_id:'worker-pc'}]
   });
   let d=initDb(root);
   d.run('INSERT INTO rooms(id,name) VALUES(?,?)',room,'handoff test');
   for(const [id,name] of [['worker','Worker'],['helper','Helper'],['reviewer','Reviewer']])
     d.run("INSERT INTO members(id,room,name,state) VALUES(?,?,?,'approved')",id,room,name);
+  for(const id of ids){
+    assert.equal(d.one('SELECT parent FROM members WHERE id=?',id).parent,null,id+' must be independent (no parent agent)');
+  }
   let api=makeApi(d);
   const created=api.change({
     action:'handoff_create',title:'Delegated regression check',summary:'Parent delegated a bounded piece.',
@@ -353,11 +362,17 @@ function handoffSubtaskVerificationAndRestart(){
   assert.equal(created.task.verifier,'reviewer');
   const scheduled=api.change({action:'handoff_schedule',id:created.task.id,revision:created.task.revision},'human:'+room,room);
   assert.match(scheduled.task.mesh_run,/^[0-9a-f-]{36}$/,'scheduled run has a stable idempotency key');
-  const offered=api.change({action:'handoff_offer',id:created.task.id,revision:scheduled.task.revision,target:'helper',next:'Continue the delegated implementation.',ownerNode:'helper-pc'},'worker',room);
+  const offered=api.change({action:'handoff_offer',id:created.task.id,revision:scheduled.task.revision,target:'helper',next:'Continue the delegated implementation.',ownerNode:'worker-pc'},'worker',room);
   assert.equal(offered.task.status,'offered');
   const accepted=api.change({action:'handoff_accept',id:created.task.id,revision:offered.task.revision},'helper',room);
   assert.equal(accepted.task.owner,'helper');
-  assert.equal(accepted.task.owner_node,'helper-pc');
+  assert.equal(accepted.task.owner_node,'worker-pc');
+  assert.equal(acceptedRuns.length,1,'accepting a full handoff between independent agents on the same PC registers one execution');
+  assert.deepEqual(acceptedRuns[0],{taskId:created.task.id,memberId:'helper'});
+  assert.equal(accepted.task.execution_member,'helper');
+  assert.equal(accepted.task.execution_seq,7001);
+  assert.throws(()=>api.change({action:'handoff_accept',id:created.task.id,revision:accepted.task.revision},'helper',room),/receiving participant/i,'a full handoff cannot be accepted twice');
+  assert.equal(acceptedRuns.length,1,'a repeated full-handoff acceptance must not register another execution');
   const reported=api.change({action:'handoff_complete',id:created.task.id,revision:accepted.task.revision,note:'Implementation report is ready.'},'helper',room);
   assert.equal(reported.task.status,'verifying','worker report must await the assigned reviewer');
   assert.throws(()=>api.change({action:'handoff_complete',id:created.task.id,revision:reported.task.revision},'worker',room),/assigned verifier/i);
@@ -376,7 +391,7 @@ function handoffSubtaskVerificationAndRestart(){
   const parent=api.change({
     action:'handoff_create',title:'Parent task remains with reviewer',summary:'The original owner delegates a bounded part.',
     next:'Integrate and review the subtask.',doneWhen:'Parent owner confirms integration.',files:'integration.cjs',
-    target:'reviewer',ownerNode:'reviewer-pc'
+    target:'reviewer',ownerNode:'worker-pc'
   },'human:'+room,room);
   const parentOwner=parent.task.owner;
   const splitInput={
@@ -393,7 +408,12 @@ function handoffSubtaskVerificationAndRestart(){
   assert.throws(()=>api.change(splitInput,'reviewer',room),/Refresh the open parent task/i,'retrying the same parent revision must not create a duplicate child');
   const childAccepted=api.change({action:'handoff_accept',id:split.task.id,revision:split.task.revision},'helper',room);
   assert.equal(childAccepted.task.owner,'helper');
+  assert.equal(acceptedRuns.length,2,'accepting a partial handoff registers exactly one execution');
+  assert.deepEqual(acceptedRuns[1],{taskId:split.task.id,memberId:'helper'});
+  assert.equal(childAccepted.task.execution_member,'helper');
+  assert.equal(childAccepted.task.execution_seq,7002);
   assert.throws(()=>api.change({action:'handoff_accept',id:split.task.id,revision:childAccepted.task.revision},'helper',room),/receiving participant/i,'a child offer cannot be accepted twice');
+  assert.equal(acceptedRuns.length,2,'a repeated partial-handoff acceptance must not register another execution');
   const childReported=api.change({action:'handoff_complete',id:split.task.id,revision:childAccepted.task.revision,note:'Child implementation report.'},'helper',room);
   assert.equal(childReported.task.status,'verifying');
   const childVerified=api.change({action:'handoff_complete',id:split.task.id,revision:childReported.task.revision,note:'Parent review passed.'},'reviewer',room);
@@ -414,6 +434,7 @@ function handoffSubtaskVerificationAndRestart(){
   assert.equal(childAfterRestart.length,1,'split retry must leave one child card');
   assert.equal(childAfterRestart[0].status,'done');
   assert.equal(api.list(room).find(t=>t.id===parent.task.id).owner,parentOwner);
+  assert.equal(acceptedRuns.length,2,'reopening the task store does not schedule either accepted handoff again');
   d.db.close();
 }
 async function sharedRoomRoundTrip(direct=false){
@@ -542,7 +563,7 @@ async function main(){
   console.log('Passed: shared room two-hub invite, message exchange, lost acknowledgement recovery, default agent deny, and revocation.');
   subagentParentCallRules();
   remoteShareDefaults();
-  handoffSubtaskVerificationAndRestart();
+  handoffIndependentAgentsAndRestart();
   const corruptRoot=makeRoot();
   const local=path.join(corruptRoot,'local');
   const dbFile=path.join(local,'rooms.db');

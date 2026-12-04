@@ -428,6 +428,19 @@ function renderRemoteQuestions(){
 }
 let lastLoggedUpdatePhase='';
 const sentWatch=new Map(); // message id → {at,text} until the PC's reply event (commandId) shows up
+const sentWatchKey='agentRoomRemotePendingMessages';
+function restoreSentWatch(){
+ try{const entries=JSON.parse(localStorage.getItem(sentWatchKey)||'[]');if(Array.isArray(entries))for(const entry of entries){if(Array.isArray(entry)&&typeof entry[0]==='string'&&entry[1]&&typeof entry[1].room==='string'&&typeof entry[1].fullText==='string'&&Number.isFinite(entry[1].at))sentWatch.set(entry[0],entry[1]);}}catch{}
+}
+function persistSentWatch(){
+ try{if(sentWatch.size)localStorage.setItem(sentWatchKey,JSON.stringify([...sentWatch]));else localStorage.removeItem(sentWatchKey);return true;}catch{return false;}
+}
+function forgetSentWatch(id){const removed=sentWatch.delete(id);if(removed)persistSentWatch();return removed;}
+function reconcileSentWatch(events,results){
+ for(const event of events||[])if(event.commandId)forgetSentWatch(event.commandId);
+ for(const result of results||[])if(result.kind==='message'&&result.ok===false&&forgetSentWatch(result.id))statusLine.textContent='⚠ '+result.error;
+}
+restoreSentWatch();
 function el(tag,text){const e=document.createElement(tag);e.textContent=text;return e;}
 function agentCls(name,provider){
  if(name==='나')return 'own';
@@ -1005,8 +1018,7 @@ async function refresh(){
   updateBanner.hidden=!updateRecent;
   updateBanner.textContent=updateRecent?'PC 업데이트 진행 중으로 마지막 확인됐어요. 연결이 잠시 끊길 수 있습니다.':'';
   // Messages stored on the Site but never picked up by the PC are surfaced instead of waiting silently.
-  for(const e of delta||[])if(e.commandId)sentWatch.delete(e.commandId);
-  for(const result of lastSnap?.controlResults||[])if(result.kind==='message'&&sentWatch.delete(result.id))statusLine.textContent='⚠ '+result.error;
+  reconcileSentWatch([...cached,...(delta||[])],lastSnap?.controlResults);
   for(const [id,w] of sentWatch)if(!w.warned&&roomPcFreshness(w.room,lastRooms,lastSnap)===true&&Date.now()-w.at>45000){w.warned=true;statusLine.textContent='⚠ PC가 연결돼 있는데도 "'+w.text+'…" 메시지를 45초째 받지 못했어요. PC의 원격 중계 상태를 확인해 주세요.';}
   for(const result of lastSnap?.controlResults||[]){
    const req=controlRequests.get(result.id);
@@ -1684,12 +1696,13 @@ form.onsubmit=async event=>{
    const why={400:'메시지 형식이나 첨부를 받을 수 없어요',403:'로그인이 만료됐어요. 새로고침해서 다시 로그인해 주세요',404:'이 방이 원격에 공유돼 있지 않아요',409:'같은 요청 ID가 이미 다른 내용으로 쓰였어요',413:'첨부가 너무 커요'}[r.status]||'서버 오류';
    throw Error('전송 실패 ('+r.status+'): '+why+(detail?' — '+detail:''));
   }
-  if(!directResponses.has(r)){sentWatch.set(sent.id,{at:Date.now(),room:sent.room,text:sent.text.slice(0,24),fullText:sent.text||(sent.attachments.length?'[첨부 '+sent.attachments.length+'개]':'')});optimisticMsgs.delete(sent.id);rerenderHistory();}
+  let pendingSaved=true;
+  if(!directResponses.has(r)){sentWatch.set(sent.id,{at:Date.now(),room:sent.room,text:sent.text.slice(0,24),fullText:sent.text||(sent.attachments.length?'[첨부 '+sent.attachments.length+'개]':'')});pendingSaved=persistSentWatch();optimisticMsgs.delete(sent.id);rerenderHistory();}
   if(selected!==sent.room&&readRemoteDraft(sent.room)===sent.text)saveRemoteDraft(sent.room,'');
   if(pending===sent)pending=null;
   const pcFresh=roomPcFreshness(sent.room,lastRooms,lastSnap);
   const sentNotice=directResponses.has(r)?'PC에 직접 전달했어요.':pcFresh===true?'Site에 저장했어요. PC가 가져가면 처리됩니다.':pcFresh===false?'이 방의 PC와 최근 연결되지 않았어요. Site에 저장했고 PC가 다시 연결되면 전달됩니다.':'Site에 저장했어요. 이 방의 PC 연결 상태는 확인되지 않았습니다.';
-  statusLine.textContent=sentNotice;
+  statusLine.textContent=sentNotice+(pendingSaved?'':' 이 기기에 대기 상태를 저장하지 못해 새로고침 후 표시가 사라질 수 있어요.');
   setTimeout(()=>{if(statusLine.textContent===sentNotice)statusLine.textContent='';},pcFresh||directResponses.has(r)?4000:9000);
   void refresh();
  }catch(e){

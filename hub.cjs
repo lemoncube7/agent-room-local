@@ -2423,7 +2423,7 @@ async function cliTurn(participant, prompt, inputSeq){
     const discussPolicy=turnPriority>=2&&!alert?(' You are responding sequentially (priority '+turnPriority+') after earlier peers. Build on, contrast with, or refine their points—do not repeat what was already said.'+(hasLaterPeer?'':' You are the final speaker in this sequence; briefly synthesize the consensus and any open disagreements if helpful.')):'';
     // 에이전트가 스스로 만든 작업 카드는 이후 턴에서 아무도 상기시켜 주지 않아 열린 채 남았다. 내가 맡은 열린 작업이 있으면 매 턴 닫는 방법을 알려 준다.
     const ownOpenTasks=activeTasks.filter(t=>t.owner===participant&&t.status==='open');
-    const closeTasksHint=ownOpenTasks.length?'\nYou own open task'+(ownOpenTasks.length>1?'s':'')+' '+ownOpenTasks.map(t=>'#'+t.id).join(', ')+'. If this reply finishes a task or it is no longer needed, write [[HANDOFF_COMPLETE:<id>]] on its own line in the same reply (a verifier, if set, is asked automatically). To offer an independent part of your task, use [[HANDOFF_SPLIT:<id>|<revision>|<peer name>|<next action>|<file scope>|<done criteria>]] on its own line. Include relevant message references in the next action. The peer must accept and you verify the result. Do not leave a task open that you will not finish.':'';
+    const closeTasksHint=ownOpenTasks.length?'\nYou own open task'+(ownOpenTasks.length>1?'s':'')+' '+ownOpenTasks.map(t=>'#'+t.id).join(', ')+'. If this reply finishes a task or it is no longer needed, write [[HANDOFF_COMPLETE:<id>]] on its own line (a verifier, if set, is asked automatically). To offer the whole task, use [[HANDOFF_OFFER:<id>:<peer name>]]. To offer an independent part and verify its result yourself, use [[HANDOFF_SPLIT:<id>|<revision>|<peer name>|<next action>|<file scope>|<done criteria>]]. Put an offer on its own line. Any approved peer in this room can accept, including agents outside your subagent tree. Include relevant message references in the next action. Do not leave a task open that you will not finish.':'';
     const tasksBlock=activeTasks.length?'\nActive room tasks: '+JSON.stringify(activeTasks.map(t=>({id:t.id,title:t.title,status:t.status,owner:t.owner_name||'unassigned',revision:t.revision,...(t.owner_node?{ownerPC:getMeshStatus().nodes.find(n=>n.node_id===t.owner_node)?.label||t.owner_node}:{}),...(t.verifier_name?{verifier:t.verifier_name}:{}),...(t.offered_name?{offeredTo:t.offered_name}:{}),...(t.done_when?{doneWhen:t.done_when}:{}),...(t.files?{files:t.files}:{}),next:t.next})))+closeTasksHint:'';
     const policyHash=[...replyPolicy].reduce((h,ch)=>(Math.imul(h,31)+ch.charCodeAt(0))|0,7)>>>0;
     const compact=Boolean(session.thread);
@@ -3043,10 +3043,11 @@ function assertMeshEditor(room,action){
   if(!m.enabled||m.room!==room||['handoff_list','handoff_history'].includes(action))return;
   if(m.role!=='hub'||!m.updatedAt||Date.now()>=m.leaseExpiresAt||!m.leaseExpiresAt)throw Error('작업 원장 변경은 현재 선출된 허브에서만 가능합니다.');
 }
-const handoff=createHandoff({db,all,one,run,member,checkEditor:assertMeshEditor,nodesForRoom(room){const mesh=getMeshStatus();return mesh.enabled&&mesh.room===room?mesh.nodes:[];},startChild(task,target){
+const handoff=createHandoff({db,all,one,run,member,checkEditor:assertMeshEditor,isLocalNode:id=>getMeshStatus().nodeId===id,nodesForRoom(room){const mesh=getMeshStatus();return mesh.enabled&&mesh.room===room?mesh.nodes:[];},startAccepted(task,target){
   if(!one('SELECT 1 FROM cli_sessions WHERE member=?',target))return null;
-  const body=['[하위 작업 #'+task.id+' · 상위 #'+task.parent_task+'] '+task.next,'담당 범위: '+task.files,'완료 기준: '+task.done_when,task.summary,'끝나면 결과와 검증 근거를 보고하고 [[HANDOFF_COMPLETE:'+task.id+']]로 검증을 요청하세요.'].filter(Boolean).join('\n');
-  const seq=storeMessage(task.room,'system:'+task.room,body,null,target,'handoff-child:'+task.id+':'+task.revision);
+  const label=task.parent_task?'하위 작업 #'+task.id+' · 상위 #'+task.parent_task:'작업 #'+task.id+' 인계 수락';
+  const body=['['+label+'] '+task.next,task.files&&'담당 범위: '+task.files,task.done_when&&'완료 기준: '+task.done_when,task.summary,'끝나면 결과와 검증 근거를 보고하고 [[HANDOFF_COMPLETE:'+task.id+']]로 완료를 요청하세요.'].filter(Boolean).join('\n');
+  const seq=storeMessage(task.room,'system:'+task.room,body,null,target,'handoff-run:'+task.id+':'+task.revision);
   run("INSERT INTO deliveries(seq,member,state,priority) VALUES(?,?,'queued',1)",seq,target);
   setImmediate(dispatchQueuedTurns);
   return seq;
@@ -3735,7 +3736,7 @@ async function applyUpdateRelease(requestedTag,caller=null){
   if(wakeId)savePendingUpdateWake(wakeId,caller?.room||null,update.latest);
   fs.writeFileSync(updateLog,'업데이트 프로그램을 시작하는 중…\n');
   const powershell=path.join(process.env.SystemRoot||'C:/Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
-  const worker=spawn(powershell,['-NoProfile','-NonInteractive','-Command',updaterLaunchCommand(powershell,update.latest)],{stdio:'ignore',windowsHide:true});
+  const worker=spawn(powershell,['-NoProfile','-NonInteractive','-Command',updaterLaunchCommand(powershell,update.latest)],{detached:true,stdio:'ignore',windowsHide:true});
   updating=true;updatePending=true;updaterProcess=worker;updateTarget=targetTag;
   notifyStateChange();
   const stopUpdate=message=>{

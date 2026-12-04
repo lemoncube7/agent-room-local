@@ -14,6 +14,18 @@ const elements={'#remote-questions':inbox,'#remote-question-list':list,'#compose
 const context={document:{querySelector:s=>elements[s]},draft,form,localStorage:{getItem:k=>memory.get(k)||null,setItem:(k,v)=>memory.set(k,v),removeItem:k=>memory.delete(k)},fitDraft(){},renderRemoteSlashMenu(){},el:(t,v)=>Object.assign(new Element(t),{textContent:v||''}),sendControl:async payload=>{sent.push(payload);return true},selected:'r1',lastSnap:{questions:[{id:'q1',room:'r1',name:'Agent',question:'Pick',options:['A','B']}]},lastRooms:[{id:'r1',name:'Room one'},{id:'r2',name:'Room two'}],optimisticHidden:new Set()};
 vm.createContext(context);vm.runInContext(script,context);
 async function test(){
+ const watchCode=html.slice(html.indexOf('const sentWatch=new Map()'),html.indexOf('restoreSentWatch();')+'restoreSentWatch();'.length);
+ const store=new Map(),storage={getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)};
+ const makeWatch=()=>{const ctx=vm.createContext({localStorage:storage,statusLine:{textContent:''}});vm.runInContext(watchCode,ctx);return ctx;};
+ let watcher=makeWatch();
+ vm.runInContext("sentWatch.set('a',{room:'r1',at:1,text:'one',fullText:'one'});sentWatch.set('b',{room:'r2',at:2,text:'two',fullText:'two'});persistSentWatch()",watcher);
+ watcher=makeWatch();
+ assert.equal(vm.runInContext("[...sentWatch.values()].filter(w=>w.room==='r1').length",watcher),1);
+ assert.equal(vm.runInContext("[...sentWatch.values()].filter(w=>w.room==='r2').length",watcher),1);
+ vm.runInContext("reconcileSentWatch([{commandId:'a'}],[])",watcher);
+ watcher=makeWatch();assert.equal(vm.runInContext("sentWatch.has('a')",watcher),false);assert.equal(vm.runInContext("sentWatch.has('b')",watcher),true);
+ vm.runInContext("reconcileSentWatch([],[{kind:'message',id:'b',ok:false,error:'failed'}])",watcher);
+ watcher=makeWatch();assert.equal(vm.runInContext('sentWatch.size',watcher),0);
  assert.equal(vm.runInContext("roomPcFreshness('r1',[{id:'r1',node:'offline'},{id:'r2',node:'online'}],{syncedAt:100000,nodes:[{node:'offline',syncedAt:1000},{node:'online',syncedAt:100000}]},100000)",context),false);
  assert.equal(vm.runInContext("roomPcFreshness('r2',[{id:'r2',node:'online'}],{syncedAt:100000,nodes:[{node:'online',syncedAt:100000}]},100000)",context),true);
  assert.equal(vm.runInContext("roomPcFreshness('r1',[{id:'r1',node:'missing'}],{syncedAt:100000,nodes:[{node:'online',syncedAt:100000}]},100000)",context),null);
