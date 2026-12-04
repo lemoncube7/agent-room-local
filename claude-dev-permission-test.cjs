@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('nod
 const managed=fs.readFileSync(require('node:path').join(__dirname,'managed-codex.cjs'),'utf8');
 const bridge=fs.readFileSync(require('node:path').join(__dirname,'bridge.cjs'),'utf8');
 const allowed=vm.runInNewContext(managed.slice(managed.indexOf('const devCommands='),managed.indexOf('function mergeLiveReplies'))+';devAllowedTools');
-for(const shell of ['Bash','PowerShell'])for(const cmd of ['node','npm'])assert(!allowed.includes(`${shell}(${cmd}:*)`));
+for(const shell of ['Bash','PowerShell'])for(const cmd of ['node','npm','pytest','cargo test','cargo build','go test','go build','dotnet test','dotnet build'])assert(!allowed.includes(`${shell}(${cmd}:*)`));
 const read=bridge.slice(bridge.indexOf('function isSafeRead('),bridge.indexOf('function splitCommand('));
 const safe=bridge.slice(bridge.indexOf('function isSafeDevCommand('),bridge.indexOf('function approvalRule('));
 const check=vm.runInNewContext(read+safe+';isSafeDevCommand');

@@ -1296,12 +1296,14 @@ function listDirectUrls(port,cfg){
   const urls=[];
   const tunnel=activeTunnelUrl||readLoggedTunnelUrl();
   if(tunnel)urls.push({label:'Cloudflare Tunnel (HTTPS)',url:tunnel+'/?key='+cfg.directKey,priority:-1});
-  const ifaces=os.networkInterfaces();
-  for(const [name,addrs] of Object.entries(ifaces)){
-    for(const info of addrs||[]){
-      if(info.family!=='IPv4'||info.internal)continue;
-      const ip=info.address;
-      urls.push({label:'LAN ('+name+')',url:'http://'+ip+':'+port+'/?key='+cfg.directKey,priority:1});
+  if(cfg.allowLanHttp===true){
+    const ifaces=os.networkInterfaces();
+    for(const [name,addrs] of Object.entries(ifaces)){
+      for(const info of addrs||[]){
+        if(info.family!=='IPv4'||info.internal)continue;
+        const ip=info.address;
+        urls.push({label:'LAN HTTP ('+name+')',url:'http://'+ip+':'+port+'/?key='+cfg.directKey,priority:1});
+      }
     }
   }
   urls.sort((a,b)=>a.priority-b.priority);
@@ -1520,6 +1522,14 @@ function routeAgentReply(room,author,seq,recipient,called,root,wake){
 }
 const sessionMirrorState=new Map();
 const managedReplies=new Map();
+function matchesMirroredText(mirrored,recorded){
+  if(!mirrored||!recorded)return false;
+  if(mirrored===recorded)return true;
+  const m=String(mirrored).match(/^([\s\S]*?)\r?\n?<truncated \d+ bytes>\r?\n?([\s\S]*)$/);
+  if(!m)return false;
+  const [,prefix,suffix]=m;
+  return prefix.length>=24&&recorded.startsWith(prefix)&&(!suffix||recorded.endsWith(suffix));
+}
 function rememberManagedReply(member,reply){
   const text=stripWorkLines(reply||'');
   if(!text)return;
@@ -1849,7 +1859,7 @@ function mirrorSessionReplies(){
       if(!turnId||!body||body==='[[AGENT_ROOM_NO_REPLY]]'||cliBusy.has(memberId)||st.seenTurns.has(turnId))continue;
       st.seenTurns.add(turnId);
       const managed=managedReplies.get(memberId);
-      if((managed?.get(body)||0)>now)continue;
+      if(managed&&[...managed.entries()].some(([text,exp])=>exp>now&&matchesMirroredText(body,text)))continue;
       const roomPeers=all("SELECT id,name FROM members WHERE room=? AND state='approved' AND id<>?",room,memberId);
       // Managed replies and meeting notes have already gone through the hub's routing.
       let coordinationReply;
@@ -1870,7 +1880,7 @@ function mirrorSessionReplies(){
       ({body}=parseEndTag(body));
       if(!body||body==='[[AGENT_ROOM_NO_REPLY]]')continue;
       const recentCutoff=new Date(Date.now()-30000).toISOString();
-      if(one('SELECT 1 FROM messages WHERE room=? AND author=? AND body=? AND retracted=0 AND created>=?',room,memberId,body,recentCutoff))continue;
+      if(all('SELECT body FROM messages WHERE room=? AND author=? AND retracted=0 AND created>=?',room,memberId,recentCutoff).some(r=>matchesMirroredText(body,r.body)))continue;
       const postedSeq=storeMessage(room,memberId,body,null,recipient);
       run("UPDATE deliveries SET state='answered' WHERE member=? AND state IN ('accepted','uncertain') AND seq IN (SELECT seq FROM messages WHERE room=?)",memberId,room);
       if(recipient||called.size){
@@ -4131,7 +4141,7 @@ const server=http.createServer(async(req,res)=>{
       return;
     }
     let result;
-    const localOnlyControlActions=new Set(['open_file','pick_folder','open_cli','login_cli','set_project','set_open_mode','remote_sync','rotate_direct_key','trigger_site_update','restart_hub','delete_room','prepare_room','remote_share','remote_share_all','set_app_setting','remote_link_export','remote_link_import']);
+    const localOnlyControlActions=new Set(['open_file','pick_folder','open_cli','login_cli','set_project','set_open_mode','remote_sync','rotate_direct_key','trigger_site_update','apply_update','restart_hub','delete_room','prepare_room','remote_share','remote_share_all','set_app_setting','remote_link_export','remote_link_import']);
     if(browser&&localOnlyControlActions.has(args.action)&&!isLocalSession)return res.writeHead(403).end();
     if(browser&&['public_share_create','public_share_list','public_share_revoke'].includes(args.action)){
       result=await managePublicShare(args,isLocalSession);

@@ -116,7 +116,7 @@ function diagnoseCliFailure(provider,error,diagnostic){
 }
 
 const cliEnv=()=>({...process.env,CLAUDE_AUTOCOMPACT_PCT_OVERRIDE:process.env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE||'50'});
-const devCommands=['pytest','cargo test','cargo build','go test','go build','dotnet test','dotnet build','git status','git diff','git log','git show','git add','git commit','git branch','git fetch','git remote','git rev-parse','git ls-files','git blame','ls','pwd','cat','head','tail','wc','grep'];
+const devCommands=['git status','git diff','git log','git show','git add','git commit','git branch','git fetch','git remote','git rev-parse','git ls-files','git blame','ls','pwd','cat','head','tail','wc','grep'];
 const devPowerShellCommands=['Get-ChildItem','Get-Content','Get-Location','Test-Path','Select-String','Measure-Object'];
 const devAllowedTools=[...['Bash','PowerShell'].flatMap(tool=>devCommands.map(command=>tool+'('+command+':*)')),...devPowerShellCommands.map(command=>'PowerShell('+command+':*)'),'WebSearch','WebFetch'].join(',');
 function mergeLiveReplies(parts){

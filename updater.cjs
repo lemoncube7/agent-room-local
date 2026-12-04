@@ -48,7 +48,7 @@ function updaterLaunchCommand(rootDir, updateLog, powershell, tag) {
   return [
     '$inJob = $false;',
     'try {',
-    '  Add-Type -TypeDefinition "using System; using System.Runtime.InteropServices; public static class ArJob { [DllImport(\\"kernel32.dll\\")] public static extern bool IsProcessInJob(IntPtr h, IntPtr j, out bool r); }" -ErrorAction Stop;',
+    "  Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class ArJob { [DllImport(\"kernel32.dll\")] public static extern bool IsProcessInJob(IntPtr h, IntPtr j, out bool r); }' -ErrorAction Stop;",
     '  [void][ArJob]::IsProcessInJob([Diagnostics.Process]::GetCurrentProcess().Handle, [IntPtr]::Zero, [ref]$inJob);',
     '} catch { }',
     'if ($inJob) {',

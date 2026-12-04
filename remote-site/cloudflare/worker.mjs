@@ -14,10 +14,12 @@ async function sha256Hex(value){
 
 async function sameToken(a,b){
   if(typeof a!=='string'||typeof b!=='string'||!a||!b)return false;
-  const [x,y]=await Promise.all([sha256Hex(a),sha256Hex(b)]);
-  let diff=0;
-  for(let i=0;i<x.length;i++)diff|=x.charCodeAt(i)^y.charCodeAt(i);
-  return diff===0;
+  const enc=new TextEncoder();
+  const [x,y]=await Promise.all([
+    crypto.subtle.digest('SHA-256',enc.encode(a)),
+    crypto.subtle.digest('SHA-256',enc.encode(b))
+  ]);
+  return crypto.subtle.timingSafeEqual(x,y);
 }
 
 function parseCookie(header,name){

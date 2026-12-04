@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.0.71
+- `remote-site/cloudflare/worker.mjs`의 토큰 비교를 `crypto.subtle.timingSafeEqual`로 교체해 ClamAV 오탐(`PUA.Win.Trojan.Xored-1`) 제거
+- Claude Code `dev` 모드 사전 허용에서 코드 실행 명령(`pytest`, `cargo`, `go`, `dotnet` 등) 추가 제거
+- 원격 직결 평문 LAN `http://` 링크 기본 차단 및 직결 세션의 `apply_update` 차단
+- `updater.cjs` 작업 스케줄러 분리 실행의 `Add-Type` 인자 파싱 오류 수정
+- `agy` compact `transcript.jsonl`(`<truncated N bytes>`)으로 인한 `mirrorSessionReplies()` 중복 미러링 방지
+
 ## v1.0.70
 - `v1.0.69`의 WMI(`Win32_Process.Create`) 실행이 `WmiPrvSE.exe` 유휴 정리 시 허브를 함께 종료시키는 문제를 제거하고, 기본 `Start-Process` + Job Object(`IsProcessInJob`) 감지 시에만 시간 무제한 일회성 작업 스케줄러(`Register-ScheduledTask`, `PT0S`)로 분리 실행하도록 수정
 
