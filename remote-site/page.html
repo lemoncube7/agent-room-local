@@ -1005,7 +1005,7 @@ async function refresh(){
    if(bar){
     const labels={codex:'OpenAI',claude:'Anthropic',agy:'Google'};
     const indText={none:'정상',minor:'지연',major:'장애',critical:'심각',maintenance:'점검'};
-    const entries=Object.entries(lastSnap?.serviceStatus||{}).filter(([,v])=>v&&typeof v==='object');
+    const entries=Object.entries(lastSnap?.serviceStatus||{}).filter(([,v])=>v&&typeof v==='object'&&(v.checkFailed===true||String(v.indicator||'none').toLowerCase()!=='none'));
     if(!entries.length){bar.hidden=true;bar.replaceChildren();}
     else{
      bar.hidden=false;
@@ -1052,6 +1052,7 @@ async function refresh(){
   }
   draft.disabled=!selected;
   renderRooms(rooms);renderPanel();renderRemoteQuestions();
+  void syncRemoteNotifications(selected,lastSnap?.approvals);
   const events=selected?mergeEvents(cached,delta):[];
   if(selected&&delta.length)writeCachedEvents(selected,events);
   if(selected&&events.length){
@@ -1115,7 +1116,24 @@ document.querySelector('#close-agents').onclick=()=>{if(mobileView())openMobileP
 document.querySelector('#panel-scrim').onclick=()=>openMobilePane('chat');
 document.addEventListener('keydown',event=>{if(event.key==='Escape'&&mobileView()&&!document.querySelector('#panel-scrim').hidden)openMobilePane('chat');});
 mobileBreakpoint.addEventListener('change',()=>{openMobilePane('chat');if(!mobileView()&&innerWidth>850)showAgentPanel(true);});
+async function syncRemoteNotifications(roomId,approvalsList){
+ if(!navigator.serviceWorker)return;
+ try{
+  const reg=await navigator.serviceWorker.getRegistration();
+  if(!reg?.getNotifications)return;
+  const activeIds=new Set((approvalsList||[]).map(a=>String(a.id)));
+  for(const n of await reg.getNotifications()){
+   const tag=String(n.tag||'');
+   if(!document.hidden&&roomId&&tag==='agent-room-'+roomId){n.close();continue;}
+   if(tag.startsWith('agent-room-approval-')){
+    const id=tag.slice('agent-room-approval-'.length);
+    if(!activeIds.has(id))n.close();
+   }
+  }
+ }catch{}
+}
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&selected)void syncRemoteNotifications(selected,lastSnap?.approvals);});
 const installButton=document.querySelector('#install-app');
 let installPrompt;
 window.addEventListener('beforeinstallprompt',event=>{
@@ -1622,12 +1640,12 @@ function renderRemoteAttachments(){
   const totalB64=remoteAttachments.reduce((s,a)=>s+a.data.length,0);
   const totalKb=Math.max(1,Math.round(totalB64*0.75/1024));
   const onDirect=conn.lastChild.textContent.startsWith('PC 직접 연결');
-  const overDirect=totalB64>11*1024*1024;
+  const overDirect=totalB64>68*1024*1024;
   const overSite=!onDirect&&totalB64>950*1024;
   const hint=el('small',overDirect
-   ?'⚠ 첨부가 8MB(Base64 포함 12MB)를 초과해 전송할 수 없어요.'
+   ?'⚠ 첨부가 50MB(Base64 포함 68MB)를 초과해 전송할 수 없어요.'
    :overSite?'⚠ Site 경유는 D1 제한(~700KB)으로 실패할 수 있어요. PC 직접 연결을 권장합니다. ('+totalKb+'KB)'
-   :(onDirect?'직결 첨부 가능 · 최대 8MB':'Site 경유 권장 ~700KB · 직결 시 최대 8MB')+' ('+totalKb+'KB)');
+   :(onDirect?'직결 첨부 가능 · 최대 50MB':'Site 경유 권장 ~700KB · 직결 시 최대 50MB')+' ('+totalKb+'KB)');
   hint.style.cssText='font-size:11px;color:'+(overDirect||overSite?'#ffb9ad':'var(--muted)');
   chips.push(hint);
  }
@@ -1636,7 +1654,7 @@ function renderRemoteAttachments(){
 async function addRemoteFiles(files){
  if(activeQuestion)return;
  for(const file of files){
-  if(remoteAttachments.length>=5){statusLine.textContent='원격 첨부는 한 번에 최대 5개까지 가능합니다.';break;}
+  if(remoteAttachments.length>=10){statusLine.textContent='원격 첨부는 한 번에 최대 10개까지 가능합니다.';break;}
   const buf=await file.arrayBuffer();
   const bytes=new Uint8Array(buf);let bin='';
   for(let i=0;i<bytes.length;i++)bin+=String.fromCharCode(bytes[i]);

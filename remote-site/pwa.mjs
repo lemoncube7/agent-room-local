@@ -29,8 +29,8 @@ self.addEventListener('push', event => {
   // tag를 방별로 둬서 같은 방 알림은 최신 것으로 교체하고, 다른 방 알림은 따로 쌓인다.
   event.waitUntil(self.registration.showNotification(data?.title || 'Agent Room', {
     body: data?.body || '새 답변이 도착했어요.',
-    icon: '/icons/192.png?v=${iconVersion}', badge: '/icons/badge.png?v=${iconVersion}',
-    tag: 'agent-room-' + (data?.room || 'reply'), renotify: true, timestamp: Date.now()
+    badge: '/icons/badge.png?v=${iconVersion}',
+    tag: data?.tag || ('agent-room-' + (data?.room || 'reply')), renotify: true, timestamp: Date.now()
   }));
 });
 self.addEventListener('notificationclick', event => {

@@ -64,9 +64,12 @@ export function cleanPreview(text){
     .replace(/\[\[[A-Z_]+(?::[^\]]*)?\]\]/g,'')
     .replace(/!\[[^\]]*\]\([^)]*\)/g,'[이미지]').replace(/\[([^\]]+)\]\([^)]*\)/g,'$1') // 링크
     .replace(/`([^`]+)`/g,'$1').replace(/\*\*|__|~~/g,'')
-    .replace(/^\s{0,3}(#{1,6}\s+|>\s?|[-*+]\s+|\d+\.\s+)/gm,'')
+    .replace(/^\s{0,3}#{1,6}\s+/gm,'')
+    .replace(/^\s{0,3}(?:[-*+]|\d+\.)\s+/gm,'• ')
+    .replace(/^\s{0,3}>\s?/gm,'')
     .replace(/^\s*\|?[-:| ]+\|?\s*$/gm,'').replace(/\|/g,' ');
-  return s.replace(/\s+/g,' ').trim()||'새 메시지';
+  const lines=s.split(/\r?\n/).map(l=>l.replace(/[ \t]+/g,' ').trim()).filter(Boolean).slice(0,3);
+  return lines.join('\n')||'새 메시지';
 }
 
 export async function sendReplyPush(db,ownerHash,subject,event,send=fetch,onlyEndpoint=null){

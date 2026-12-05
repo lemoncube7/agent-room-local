@@ -31,6 +31,7 @@
   - `install_cli`를 누르면 `watchCliInstall`이 20초마다 다시 감지하고, 찾으면 감시를 멈추고 화면을 갱신한다. 응답의 `started:true`는 창을 열었다는 뜻일 뿐이다.
 - **Git Bash를 따로 찾는 이유:** `CLAUDE_CODE_GIT_BASH_PATH`, `Program Files`·`Program Files (x86)`·`%LOCALAPPDATA%\Programs` 아래 `Git\bin\bash.exe`, PATH에 있는 `git.exe`에서 추정한 `..\bin\bash.exe` 순서로 찾는다. 마지막 방법은 휴대용 Git이나 다른 위치에 설치한 Git을 잡기 위한 것이다. Claude가 감지되면 자가 진단에 `gitbash` 항목이 생긴다. 이 항목의 동작은 `install_cli` + `provider:'git'`이다. 실행 중 주입은 `managed-codex.cjs`의 `findGitBash`(수소)가 맡는다.
 - **Claude 설치를 winget 실패 시 npm으로 넘기는 이유:** winget이 있어도 원본 약관 동의, 스토어 정책, 네트워크 문제로 실패하는 PC가 있다. 예전에는 winget이 있으면 결과와 상관없이 거기서 끝났다. 이제 `$LASTEXITCODE`가 0이 아니면 같은 창에서 `npm install -g @anthropic-ai/claude-code`를 실행한다. Git Bash가 없으면 같은 창에서 `Git.Git`도 먼저 설치한다.
+- **사용 길잡이를 개발 모드로 돌리는 이유 (오퍼스, 사용자 요청):** 길잡이가 설명만 하면, 새 PC에서 설치 점검이나 CLI·Git 설치처럼 실제로 해야 할 일을 사용자가 직접 해야 한다. 그래서 개발 모드로 돌려 점검과 수정을 직접 실행하게 했다. 위험한 명령은 승인 카드로 묻고, 앱 설정은 여전히 액션 카드로만 바꾸며, Agent Room 프로그램 파일은 고치지 않는다. 기존 길잡이 방은 허브 시작 시 `migrateAssistantDevMode`가 한 번만 바꾼다. 표시 파일 `local/assistant-dev-mode`가 있으면 다시 바꾸지 않아서, 사용자가 대화 모드로 되돌리면 그대로 둔다. v1.0.74~75에서는 💬 버튼으로 길잡이를 다시 열 때만 바뀌어, 업데이트한 PC의 길잡이가 대화 모드로 남았다.
 - **CLI가 0개일 때 길잡이 방에 고정 안내를 남기는 이유:** CLI가 없으면 길잡이 에이전트도 대답할 수 없어서 방이 조용히 멈춘다. `ensureAssistantRoom`은 이때 `system:setup:<room>` 작성자로 설치·로그인 순서를 남긴다. 이 안내는 에이전트에게 전달되지 않고 턴도 만들지 않는다. 마지막 메시지가 이미 이 안내이면 다시 남기지 않는다.
 
 > 상위 목차: [ARCHITECTURE.md](../../ARCHITECTURE.md)

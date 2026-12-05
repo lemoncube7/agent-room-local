@@ -212,6 +212,9 @@ static class Host {
                     if (msg == "flash" && !form.ContainsFocus) {
                         FlashTaskbar(form);
                     }
+                    if (msg == "restart_hub" && (a.Source == BaseUrl || a.Source.StartsWith(BaseUrl + "/", StringComparison.Ordinal))) {
+                        RestartHubFromWindow(form, view);
+                    }
                     if (msg != null && msg.StartsWith("notify:", StringComparison.Ordinal) && (a.Source == BaseUrl || a.Source.StartsWith(BaseUrl + "/", StringComparison.Ordinal))) {
                         if (!form.ContainsFocus) FlashTaskbar(form);
                         string[] parts = msg.Substring(7).Split(new[]{':'}, 2);
@@ -250,6 +253,56 @@ static class Host {
             };
             FlashWindowEx(ref info);
         } catch { }
+    }
+
+    static void RestartHubFromWindow(Form form, Microsoft.Web.WebView2.WinForms.WebView2 view) {
+        System.Threading.ThreadPool.QueueUserWorkItem(_ => {
+            try {
+                string hubJson = Path.Combine(AppDir, "local", "hub.json");
+                if (File.Exists(hubJson)) {
+                    try {
+                        string raw = File.ReadAllText(hubJson);
+                        var m = System.Text.RegularExpressions.Regex.Match(raw, "\"pid\"\\s*:\\s*(\\d+)");
+                        if (m.Success) {
+                            int pid;
+                            if (int.TryParse(m.Groups[1].Value, out pid) && pid > 0) {
+                                try {
+                                    var proc = Process.GetProcessById(pid);
+                                    if (!proc.HasExited) { proc.Kill(); proc.WaitForExit(3000); }
+                                } catch { }
+                            }
+                        }
+                    } catch { }
+                }
+                string node = "node.exe";
+                string pfNode = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs", "node.exe");
+                if (File.Exists(pfNode)) node = pfNode;
+                string hubScript = Path.Combine(AppDir, "hub.cjs");
+                if (File.Exists(hubScript)) {
+                    var psi = new ProcessStartInfo(node, "\"" + hubScript + "\"") {
+                        WorkingDirectory = AppDir,
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        WindowStyle = ProcessWindowStyle.Hidden
+                    };
+                    psi.EnvironmentVariables["AGENT_ROOM_NO_UPDATE_RECOVERY"] = "1";
+                    Process.Start(psi);
+                }
+                for (int i = 0; i < 20; i++) {
+                    System.Threading.Thread.Sleep(500);
+                    try {
+                        var req = System.Net.WebRequest.Create(BaseUrl + "/health");
+                        req.Timeout = 1000;
+                        using (var resp = req.GetResponse()) { break; }
+                    } catch { }
+                }
+                if (form != null && !form.IsDisposed && form.IsHandleCreated) {
+                    form.BeginInvoke((Action)(() => {
+                        try { if (view != null && view.CoreWebView2 != null) view.CoreWebView2.Reload(); } catch { }
+                    }));
+                }
+            } catch { }
+        });
     }
 
     static void OpenExternal(string uri) {

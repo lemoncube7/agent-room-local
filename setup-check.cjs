@@ -11,7 +11,7 @@ const root = __dirname;
 const local = path.join(root,'local');
 const providers = {codex:'Codex CLI',claude:'Claude Code',agy:'Antigravity'};
 const TEST_ROOM = '기능 테스트';
-const HELPER_ROOM = '설치 도우미';
+const HELPER_ROOM = '사용 길잡이';
 const TEST_TEXT = '파일은 수정하지 말고 한 줄로 인사해 주세요.';
 const waitMs = Number(process.env.SETUP_CHECK_WAIT_MS) || 3*60*1000;
 const sleep = ms => new Promise(resolve=>setTimeout(resolve,ms));
@@ -229,9 +229,9 @@ async function adoptSelf({provider,session}) {
   let adopted = {};
   try { adopted = JSON.parse(fs.readFileSync(recordFile,'utf8')); } catch {}
   const already = state.members.find(member=>member.room===room.id && member.id===adopted[picked.id]);
-  const agent = already ? already.id : await addAgent(room.id,{provider,name:'설치 도우미',role:'설치 도우미',thread:picked.id});
+  const agent = already ? already.id : await addAgent(room.id,{provider,name:'사용 길잡이',role:'사용 길잡이 · 설치 도우미',thread:picked.id});
   fs.writeFileSync(recordFile,JSON.stringify({...adopted,[picked.id]:agent}));
-  say(already?'이 세션은 이미 방에 있어요.':'설치 도우미 에이전트를 넣었어요.');
+  say(already?'이 세션은 이미 사용 길잡이 방에 있어요.':'사용 길잡이 방에 현재 설치 담당 에이전트를 넣었어요.');
   say('같은 세션을 지금 이 창과 Agent Room에서 동시에 쓰지 마세요. 이 창의 작업을 마친 뒤 방에서 말을 걸어 주세요.');
   return {ok:true,provider,room:room.id,agent,session:picked.id,reused:Boolean(already)};
 }
