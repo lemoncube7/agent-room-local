@@ -1,4 +1,4 @@
-export const siteVersion='1.0.22';
+export const siteVersion='1.0.23';
 const json=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'private, no-store'}});
 async function sameSecret(a,b){
   if(typeof a!=='string'||typeof b!=='string'||b.length<32)return false;
@@ -367,7 +367,7 @@ export async function handleRoom(request,env){
         }
       }
     }catch{}
-    return json({rooms,events,snapshot});
+    return json({rooms,events,snapshot,siteVersion});
   }
   // Only a Bearer token verified by the standalone Worker may skip the same-origin check.
   const hasBearer=env.BEARER_VERIFIED===true&&Boolean(request.headers.get('authorization')?.startsWith('Bearer '));

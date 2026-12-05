@@ -29,9 +29,10 @@ function cliCommand(provider) {
   const env=process.env['AGENT_ROOM_'+provider.toUpperCase()];
   const saved=cliSettings();
   const npm = process.env.APPDATA ? path.join(process.env.APPDATA,'npm','node_modules') : null;
+  const winget = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA,'Microsoft','WinGet','Links') : null;
   const defaults = provider==='claude'
-    ? [path.join(os.homedir(),'.local','bin','claude.exe'), npm && path.join(npm,'@anthropic-ai','claude-code','cli.js')]
-    : provider==='agy'?[process.env.LOCALAPPDATA&&path.join(process.env.LOCALAPPDATA,'agy','bin','agy.exe')]:[findWindowsStoreCodex(), npm && path.join(npm,'@openai','codex','bin','codex.js')];
+    ? [path.join(os.homedir(),'.local','bin','claude.exe'), winget && path.join(winget,'claude.exe'), npm && path.join(npm,'@anthropic-ai','claude-code','cli.js')]
+    : provider==='agy'?[process.env.LOCALAPPDATA&&path.join(process.env.LOCALAPPDATA,'agy','bin','agy.exe')]:[findWindowsStoreCodex(), winget && path.join(winget,'codex.exe'), npm && path.join(npm,'@openai','codex','bin','codex.js')];
   const executable = env || [saved?.[provider],...defaults].find(candidate=>candidate&&fs.existsSync(candidate));
   if(executable && /\.(?:cjs|mjs|js)$/i.test(executable))return [process.execPath, executable];
   return [executable || provider];
@@ -117,8 +118,10 @@ function diagnoseCliFailure(provider,error,diagnostic){
 
 const cliEnv=()=>({...process.env,CLAUDE_AUTOCOMPACT_PCT_OVERRIDE:process.env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE||'50'});
 const devCommands=['git status','git diff','git log','git show','git add','git commit','git branch','git fetch','git remote','git rev-parse','git ls-files','git blame','ls','pwd','cat','head','tail','wc','grep'];
+const devLocalExtraCommands=['node','npm','npx','pytest','cargo test','cargo build','go test','go build','dotnet test','dotnet build'];
 const devPowerShellCommands=['Get-ChildItem','Get-Content','Get-Location','Test-Path','Select-String','Measure-Object'];
 const devAllowedTools=[...['Bash','PowerShell'].flatMap(tool=>devCommands.map(command=>tool+'('+command+':*)')),...devPowerShellCommands.map(command=>'PowerShell('+command+':*)'),'WebSearch','WebFetch'].join(',');
+const devAllowedToolsExtended=[...['Bash','PowerShell'].flatMap(tool=>[...devCommands,...devLocalExtraCommands].map(command=>tool+'('+command+':*)')),...devPowerShellCommands.map(command=>'PowerShell('+command+':*)'),'WebSearch','WebFetch'].join(',');
 function mergeLiveReplies(parts){
   const usable=parts.map(part=>String(part||'').trim()).filter(part=>part&&part!=='[[AGENT_ROOM_NO_REPLY]]');
   if(!usable.length)return '[[AGENT_ROOM_NO_REPLY]]';
@@ -240,13 +243,24 @@ function refreshAgyLimits(spawnIfStale=true,force=false){
   const [exe]=cliCommand('agy');
   if(!exe||!fs.existsSync(exe))return Promise.resolve(before?importAgyUsageFile(usageFile):false);
   return new Promise(resolve=>{
-    const child=spawn(exe,[],{cwd:os.tmpdir(),windowsHide:true,stdio:'ignore',detached:false});
+    // Windows: agy가 사용량을 쓰는 동안 내부에서 cmd.exe를 띄운다. Node의 windowsHide는 agy를 "콘솔 없이"(CREATE_NO_WINDOW) 시작해서,
+    // 그 cmd.exe에 새 콘솔이 만들어지고 기본 터미널(Windows Terminal) 창이 약 40분마다 떴다. agy에 "숨긴 자기 콘솔"을 주면
+    // cmd.exe가 그 콘솔을 물려받아 새 창이 생기지 않는다. Start-Process -WindowStyle Hidden이 그 방식이다(경로는 환경 변수로 넘겨 따옴표 문제를 피한다).
+    let agyPid=0, child;
+    if(process.platform==='win32'){
+      child=spawn('powershell.exe',['-NoProfile','-NonInteractive','-Command','(Start-Process -FilePath $env:AGENT_ROOM_AGY_EXE -WorkingDirectory $env:TEMP -WindowStyle Hidden -PassThru).Id'],
+        {windowsHide:true,stdio:['ignore','pipe','ignore'],env:{...process.env,AGENT_ROOM_AGY_EXE:exe}});
+      let out='';child.stdout.on('data',d=>{out+=d;});child.on('close',()=>{agyPid=Number(String(out).trim())||0;});
+    }else{
+      child=spawn(exe,[],{cwd:os.tmpdir(),windowsHide:true,stdio:'ignore',detached:false});
+      agyPid=child.pid||0;
+    }
     const started=Date.now();
     const timer=setInterval(()=>{
       const now=fs.existsSync(usageFile)?fs.statSync(usageFile).mtimeMs:0;
       if(now>before||Date.now()-started>25000){
         clearInterval(timer);
-        if(child.pid)try{spawn('taskkill',['/PID',String(child.pid),'/T','/F'],{windowsHide:true,stdio:'ignore'});}catch{}
+        if(agyPid)try{spawn('taskkill',['/PID',String(agyPid),'/T','/F'],{windowsHide:true,stdio:'ignore'});}catch{}
         resolve(now>before?importAgyUsageFile(usageFile):(before?importAgyUsageFile(usageFile):false));
       }
     },1000);
@@ -254,8 +268,10 @@ function refreshAgyLimits(spawnIfStale=true,force=false){
   });
 }
 function cleanInterim(text){
-  const clean=String(text||'').replace(/^(?:\[\[CALL:[^\]\r\n]+\]\]\s*)+/,'').trim();
+  let clean=String(text||'').replace(/^(?:\[\[CALL:[^\]\r\n]+\]\]\s*)+/,'').trim();
   if(!clean||clean.includes('[[AGENT_ROOM_NO_REPLY]]')||/^\[\[(?:TO|HANDOFF_)/.test(clean))return '';
+  // Guard against LLM repetition loops (e.g. hundreds of "~~~" or "---" lines).
+  clean=clean.replace(/(?:\r?\n[ \t]*([~`\-=*_#.]{2,}|[^\r\n]{1,24})[ \t]*)(?:\r?\n[ \t]*\1[ \t]*){3,}/g,'').trim();
   return clean.slice(0,4000);
 }
 function toolLabel(name,input){
@@ -312,7 +328,7 @@ function buildStreamArgs(provider,session,model,effort,options={}){
       args.push('--tools','','--no-session-persistence','--strict-mcp-config');
     }else{
       if(permission==='chat')args.push('--allowedTools','Read,Glob,Grep,WebSearch,WebFetch');
-      else if(permission==='dev')args.push('--allowedTools',devAllowedTools);
+      else if(permission==='dev')args.push('--allowedTools',options.devLocalTools?devAllowedToolsExtended:devAllowedTools);
       if(permission!=='full'&&options.approvalConfig)args.push('--mcp-config',options.approvalConfig,'--permission-prompt-tool','mcp__agent-room-approval__permission_prompt');
     }
     if(model)args.push('--model',model);
@@ -591,10 +607,11 @@ function createAcpHost(file,prefix,project,session,model,effort,options={},onExi
             if(active.needsGap&&active.text&&!/\n$/.test(active.text)&&!/^\n/.test(txt))active.text+='\n\n';
             active.needsGap=false;
             active.text+=txt;active.pendingInterim+=txt;active.writeProgress('답변 작성 중…',txt,true);
+            active.scheduleInterimFlush();
           }
         }else if(kind==='tool_call'||kind==='tool_call_update'){
           if(active.text)active.needsGap=true;
-          if(kind==='tool_call')active.flushInterim();
+          if(active.pendingInterim)active.flushInterim();
           active.writeProgress(toolLabel(u.title||u.kind,u.rawInput));
         }
       }
@@ -619,8 +636,14 @@ function createAcpHost(file,prefix,project,session,model,effort,options={},onExi
       await ready;
       const liveFile=turnOpts.inboxFile?turnOpts.inboxFile+'.live':null;
       const turn={
-        text:'',pendingInterim:'',emittedInterim:false,lastActivity:Date.now(),writeProgress,onApproval:turnOpts.onApproval,
+        text:'',pendingInterim:'',emittedInterim:false,lastActivity:Date.now(),writeProgress,onApproval:turnOpts.onApproval,interimTimer:null,
+        scheduleInterimFlush(){
+          clearTimeout(turn.interimTimer);
+          turn.interimTimer=setTimeout(()=>{if(active===turn&&turn.pendingInterim)turn.flushInterim();},1200);
+          turn.interimTimer.unref?.();
+        },
         flushInterim(){
+          clearTimeout(turn.interimTimer);turn.interimTimer=null;
           const t=cleanInterim(turn.pendingInterim);
           turn.pendingInterim='';
           if(!t)return;
@@ -652,6 +675,7 @@ function createAcpHost(file,prefix,project,session,model,effort,options={},onExi
       }catch(err){
         throw Object.assign(err.cliCode?err:diagnoseCliFailure('agy',err,stderr),{warmReused:turnsCompleted>0});
       }finally{
+        clearTimeout(turn.interimTimer);
         clearInterval(watchdog);
         active=null;
         if(liveFile)fs.rmSync(liveFile,{force:true});
@@ -839,7 +863,7 @@ async function runWarmJudge(room,project,prompt,provider='codex',model=null,effo
 async function runWarmTurn(participant,project,prompt,session,provider,model=null,effort=null,options={}){
   if((provider!=='claude'&&provider!=='agy')||options.rank)return runCodex(project,prompt,session,provider,model,effort,options);
   const useAcp=provider==='agy'&&(options.permission||'dev')!=='full'&&typeof options.onApproval==='function';
-  const cfgKey=JSON.stringify([project,provider,model||'',effort||'',options.permission||'dev',useAcp?'acp':'stream']);
+  const cfgKey=JSON.stringify([project,provider,model||'',effort||'',options.permission||'dev',options.devLocalTools?'ext':'std',useAcp?'acp':'stream']);
   let entry=warmPool.get(participant);
   if(entry&&(!entry.host.alive||entry.host.busy||entry.cfgKey!==cfgKey||(session&&entry.host.session&&entry.host.session!==session))){
     invalidateWarm(participant);
@@ -903,7 +927,7 @@ async function runCodex(project, prompt, session, provider='codex',model=null,ef
   if(options.rank)claudeArgs.push('--tools','','--no-session-persistence','--strict-mcp-config');
   else{
     if(permission==='chat')claudeArgs.push('--allowedTools','Read,Glob,Grep,WebSearch,WebFetch');
-    else if(permission==='dev')claudeArgs.push('--allowedTools',devAllowedTools);
+    else if(permission==='dev')claudeArgs.push('--allowedTools',options.devLocalTools?devAllowedToolsExtended:devAllowedTools);
     if(permission!=='full'&&options.approvalConfig)claudeArgs.push('--mcp-config',options.approvalConfig,'--permission-prompt-tool','mcp__agent-room-approval__permission_prompt');
   }
   const agyPerm=(options.rank||permission==='chat')?['--mode','plan']:permission==='full'?['--dangerously-skip-permissions']:['--mode',permission==='edit'?'accept-edits':'auto'];
@@ -927,8 +951,10 @@ async function runCodex(project, prompt, session, provider='codex',model=null,ef
   }
   const writeProgress=createProgressWriter(options.progressFile);
   const createCodexInterim=(interimFile)=>{
-    let pending='',last='';
+    let pending='',last='',timer=null;
+    const clear=()=>{clearTimeout(timer);timer=null;};
     const flush=()=>{
+      clear();
       if(!interimFile||!pending)return;
       const clean=cleanInterim(pending);
       const raw=pending.trim();
@@ -942,12 +968,15 @@ async function runCodex(project, prompt, session, provider='codex',model=null,ef
       if(phase==='completed'&&type==='agent_message'&&text){
         if(pending)flush();
         pending=text;
+        clear();
+        timer=setTimeout(flush,1200);
+        timer.unref?.();
       }else if((phase==='started'||phase==='completed')&&type&&type!=='agent_message'){
         flush();
       }
     };
     const isDuplicate=reply=>Boolean(last&&typeof reply==='string'&&reply.trim()===last);
-    return {onItem,isDuplicate};
+    return {onItem,isDuplicate,dispose:clear};
   };
   if(provider==='codex'&&!options.rank&&options.inboxFile){
     const args=[...prefix];
@@ -965,9 +994,11 @@ async function runCodex(project, prompt, session, provider='codex',model=null,ef
           interim.onItem(phase,type,item.text);
         }
       });
+      interim.dispose();
       if(interim.isDuplicate(result.reply))result.reply='[[AGENT_ROOM_NO_REPLY]]';
       return result;
     }catch(error){
+      interim.dispose();
       if(!error.beforeTurn)throw diagnoseCliFailure(provider,error,String(error.message));
     }
   }

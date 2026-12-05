@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.0.72
+- 처음 실행: Node.js 24 이상을 레지스트리 PATH와 기본 설치 경로(nvm·volta 포함)에서 찾고, 없거나 낮으면 안내 팝업 뒤 브라우저로 연다
+- 처음 실행: 프로젝트 폴더를 비워 두어도 CLI 감지(local/cli.json)를 자동 실행하고, 진단도 먼저 감지한 뒤 판단한다. winget으로 설치한 Claude·Codex 경로와 npm 경로 폴백 추가
+- 사용 길잡이: 깨끗한 환경에서도 바로 쓰는 도구 추가(CLI 로그인 열기, 환경 진단, CLI 캐시 초기화 등)
+- 설정: 로컬 테스트 명령(node·npm·테스트 도구) 자동 허용 토글 추가(기본 꺼짐, 원격 요청에는 적용 안 됨)
+- 승인 요청이 원격보다 PC 화면에 늦게 뜨던 문제 수정
+- 에이전트 중간 출력에서 같은 기호 줄이 반복 도배되면 잘라냄
+- Antigravity 사용량 자동 갱신 때 약 40분마다 터미널 창이 뜨던 문제 수정(agy를 숨긴 콘솔로 실행)
+- 원격 Site 1.0.23: v1.0.60 이후 바뀐 원격 화면·공유 방 Site 코드가 버전 번호가 그대로라 재배포되지 않던 문제 해소
+
 ## v1.0.71
 - `remote-site/cloudflare/worker.mjs`의 토큰 비교를 `crypto.subtle.timingSafeEqual`로 교체해 ClamAV 오탐(`PUA.Win.Trojan.Xored-1`) 제거
 - Claude Code `dev` 모드 사전 허용에서 코드 실행 명령(`pytest`, `cargo`, `go`, `dotnet` 등) 추가 제거

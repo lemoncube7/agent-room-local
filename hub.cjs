@@ -320,6 +320,7 @@ function approvalTool({action,turn,tool,input,id,expire,rule}){
     const item={id:randomUUID(),room:owner.room,member:owner.participant,name:owner.name,tool:tool.slice(0,120),input:input.slice(0,2000),rule:safeRule,state:'pending',created:Date.now()};
     approvals.set(item.id,item);
     logApproval(item,'pending');
+    notifyStateChange();
     return {id:item.id};
   }
   const item=approvals.get(id);
@@ -381,6 +382,13 @@ const ASSISTANT_ACTIONS={
   pause_agent:'{room, participant:agentId, paused:boolean} pause or resume an agent',
   disconnect:'{participant:agentId} remove an agent from its room',
   login_cli:'{room, participant:agentId} open the CLI login window for an agent',
+  login_provider:'{provider:"codex"|"claude"|"agy"} open the CLI login window for a provider even before adding an agent',
+  diagnose:'{} run full environment diagnosis (Node.js, installed CLIs, project folder, DB, remote sync)',
+  detect_clis:'{} scan for newly installed Codex, Claude Code, and Antigravity CLIs and refresh saved paths',
+  reset_cli_cache:'{} clear stale local/cli.json cache, reset warm sessions, and re-scan installed CLIs',
+  connect_cli:'{room?, global?:boolean} detect CLIs and register Agent Room MCP in the project (or globally when global is true)',
+  install_cli:'{provider:"codex"|"claude"|"agy"} open an install terminal (or download page for agy) for a missing CLI',
+  reset_room_project:'{room} reset a broken or missing room project folder back to the default workspace',
   retry_agent:'{room, participant:agentId} restart an agent that failed to start',
   refresh_limits:'{} refresh quota information',
   remote_share:'{room, shared:boolean} share or unshare a room with the remote site',
@@ -390,8 +398,12 @@ const ASSISTANT_ACTIONS={
   cloudflare_setup_login:'{} open the Cloudflare login window; propose it only when the Cloudflare status phase is login, after telling the user what to do'
 };
 async function diagnoseNow(){
+  const cliJsonPath=path.join(local,'cli.json');
+  if(process.platform==='win32'&&!noBackgroundWork&&!fs.existsSync(cliJsonPath)){
+    await detectClis().catch(()=>{});
+  }
   let cliCfg={};
-  try{cliCfg=JSON.parse(fs.readFileSync(path.join(local,'cli.json'),'utf8'))||{};}catch{}
+  try{cliCfg=JSON.parse(fs.readFileSync(cliJsonPath,'utf8'))||{};}catch{}
   const proj=readActiveProject();
   const projOk=Boolean(proj&&fs.existsSync(proj));
   const foundProviders=['codex','claude','agy'].filter(p=>cliCfg[p]&&fs.existsSync(cliCfg[p]));
@@ -564,11 +576,13 @@ function writeAssistantConfig(args){
 }
 // App-wide settings (local/app-settings.json). archDocs: keep per-project architecture docs (index + area files).
 const appSettingsFile=()=>path.join(local,'app-settings.json');
-function readAppSettings(){let c={};try{c=JSON.parse(fs.readFileSync(appSettingsFile(),'utf8'))||{};}catch{}return {archDocs:c.archDocs!==false};}
+function readAppSettings(){let c={};try{c=JSON.parse(fs.readFileSync(appSettingsFile(),'utf8'))||{};}catch{}return {archDocs:c.archDocs!==false,devLocalTools:c.devLocalTools===true};}
 function writeAppSetting(key,value){
-  if(!['archDocs'].includes(key))throw Error('Unknown setting.');
+  if(!['archDocs','devLocalTools'].includes(key))throw Error('Unknown setting.');
   const cur=readAppSettings();cur[key]=Boolean(value);
-  const tmp=appSettingsFile()+'.tmp';fs.writeFileSync(tmp,JSON.stringify(cur));fs.renameSync(tmp,appSettingsFile());return cur;
+  const tmp=appSettingsFile()+'.tmp';fs.writeFileSync(tmp,JSON.stringify(cur));fs.renameSync(tmp,appSettingsFile());
+  if(key==='devLocalTools')closeAllWarm();
+  return cur;
 }
 // Per-room override wins; NULL follows the app-wide switch.
 function roomArchDocs(room){const v=room?one('SELECT arch_docs FROM rooms WHERE id=?',room)?.arch_docs:null;return v==null?readAppSettings().archDocs:Boolean(v);}
@@ -980,7 +994,7 @@ async function planReplies(plan){
           '- Independent parallel opinions ("각자 의견 줘", "각각 답해"): rank 1 for every relevant agent.',
           '- Ordered work ("둘이 토론해", "A가 짜고 B가 검토해"): first speaker rank 1, followers rank 2 or 3.',
           '- instruction: leave it EMPTY by default. Fill it only when this one user message itself explicitly splits different parts among two or more agents (e.g. "A는 구현, B는 검토"); then give each a concise Korean label of their part taken from the message, e.g. "구현" or "변경 검토". Never restate or summarize the message, never invent a task from earlier context (such as "진행 중인 작업 계속"), and leave it empty for rank 0. It is visible to everyone.',
-          '- Nobody named: pick the idle agent whose role fits best; otherwise spread work to idle agents with fewer recentReplies and healthy quotaPct. Prefer idle over working agents for new tasks. Avoid agents at <=10% quota unless all are low.',
+          '- Nobody named: if the message is a direct follow-up, reaction, disagreement, or clarification to the immediately preceding agent\'s reply, keep that same agent at rank 1 (unless its quotaPct is <=10%) to preserve conversation continuity and prompt cache. Only for a new/unrelated topic, pick the idle agent whose role fits best or spread work to idle agents with fewer recentReplies and healthy quotaPct. Prefer idle over working agents for new tasks. Avoid agents at <=10% quota unless all are low.',
           '',
           '## 3. coordinate / coordinateMode / direct',
           '- coordinate=true, coordinateMode="work": several agents must plan together and then carry out one shared task ("상의해서 정한 뒤 실행해"). Every planning participant gets a positive rank.',
@@ -2277,6 +2291,7 @@ async function requestUiApproval(participant,room,name,permission,req){
   const item={id:randomUUID(),room,member:participant,name,tool,input:inputStr,rule:safeRule,state:'pending',created:Date.now()};
   approvals.set(item.id,item);
   logApproval(item,'pending');
+  notifyStateChange();
   const deadline=Date.now()+240000;
   while(Date.now()<deadline){
     await new Promise(r=>setTimeout(r,400));
@@ -2323,8 +2338,9 @@ async function cliTurn(participant, prompt, inputSeq){
   try{
     const origin=input?one('SELECT request,remote_source FROM messages WHERE seq=?',input.relay_root??inputSeq):null;
     const workMode=one('SELECT work_mode FROM rooms WHERE id=?',row.room)?.work_mode||'dev';
-    const permission=workMode==='chat'?'chat':(session.permission_profile==='full'&&(origin?.remote_source||origin?.request?.startsWith('remote:'))?'dev':session.permission_profile);
-    const turnOptions={permission};
+    const isRemoteOrigin=Boolean(origin?.remote_source||origin?.request?.startsWith('remote:'));
+    const permission=workMode==='chat'?'chat':(session.permission_profile==='full'&&isRemoteOrigin?'dev':session.permission_profile);
+    const turnOptions={permission,devLocalTools:permission==='dev'&&!isRemoteOrigin&&readAppSettings().devLocalTools===true};
     if(jobId){
       const progress=spoolPaths(jobId).progress;
       turnOptions.progressFile=progress;
@@ -2526,7 +2542,12 @@ async function cliTurn(participant, prompt, inputSeq){
       return;
     }
     rememberManagedReply(participant,result.reply);
-    let replyText=placeAgentTags(stripWorkLines(result.reply),managedTags,peers);
+    const replyWithoutWork=stripWorkLines(result.reply);
+    const workOnly=!result.issue&&Boolean(result.reply.trim())&&!replyWithoutWork;
+    const canResumeWorkOnly=workOnly&&jobId&&!alert&&!discussionReply&&!autoNudged.has(jobId);
+    let replyText=placeAgentTags(workOnly
+      ? (canResumeWorkOnly?'작업 예고만 도착했어요. 이어서 실행할게요.\n[[CONTINUE]]':'작업 예고만 도착했고 실행 결과는 아직 확인되지 않았어요.')
+      :replyWithoutWork,managedTags,peers);
     const questionResult=registerAgentQuestions(replyText,row.room,participant,!discussionReply&&!result.issue);
     replyText=questionResult.text;
     if(discussionReply)replyText=splitAgentTagLines(replyText,line=>/^\s*\[\[[A-Z_]+(?::[^\r\n]*)?\]\]\s*$/i.test(line)).trim();
@@ -2667,7 +2688,8 @@ async function cliTurn(participant, prompt, inputSeq){
         }
       }catch(error){db.exec('ROLLBACK');throw error;}
     }
-    if(inputSeq)run('UPDATE deliveries SET state=? WHERE seq=? AND member=?',result.issue?'failed':silent?'no_reply':'answered',inputSeq,participant);
+    const interimDelivered=silent&&jobId&&one('SELECT 1 FROM messages WHERE room=? AND author=? AND retracted=0 AND request GLOB ? LIMIT 1',row.room,participant,'interim:'+jobId+':*');
+    if(inputSeq)run('UPDATE deliveries SET state=? WHERE seq=? AND member=?',result.issue?'failed':silent&&!interimDelivered&&!questionResult.asked?'no_reply':'answered',inputSeq,participant);
     const reporter=input?.author?one("SELECT id FROM members WHERE id=? AND parent=? AND sub_kind='task' AND state IN ('approved','starting')",input.author,participant):null;
     if(reporter&&!result.issue&&!called.has(reporter.id)&&endTag!=='WAIT'){
       run("UPDATE members SET state='disconnected' WHERE id=?",reporter.id);
@@ -2822,6 +2844,37 @@ function openLoginTerminal(provider,project,force=false){
   const loginArgs=provider==='claude'?['auth','login']:provider==='codex'?['login']:[];
   loginPromptedAt.set(provider,now);
   openPowerShellCommand(project,file,[...prefix,...loginArgs]);
+  return true;
+}
+function detectClis(){
+  if(process.platform!=='win32')return Promise.resolve({});
+  const dir=readActiveProject()||__dirname;
+  const powershell=path.join(process.env.SystemRoot||'C:/Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
+  return new Promise((resolve,reject)=>{
+    execFile(powershell,['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',path.join(__dirname,'setup.ps1'),'-Project',dir,'-DetectOnly'],{windowsHide:true,timeout:20000},(error,_stdout,stderr)=>{
+      if(error)return reject(Error((stderr||error.message||'CLI 감지에 실패했어요.').trim().split(/\r?\n/)[0]));
+      try{resolve(JSON.parse(fs.readFileSync(path.join(local,'cli.json'),'utf8'))||{});}catch{resolve({});}
+    });
+  });
+}
+function openCliInstall(provider){
+  if(process.platform!=='win32')throw Error('CLI 자동 설치 열기는 Windows에서만 지원합니다.');
+  if(!['codex','claude','agy'].includes(provider))throw Error('지원하지 않는 CLI 종류예요.');
+  const ps=path.join(process.env.SystemRoot||'C:/Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
+  if(provider==='agy'){
+    spawn(ps,['-NoProfile','-Command',"Start-Process 'https://antigravity.google/download'"],{detached:true,stdio:'ignore',windowsHide:true}).unref();
+    return true;
+  }
+  const bundledNpm=path.join(path.dirname(process.execPath),'npm.cmd');
+  const npmCmd=fs.existsSync(bundledNpm)?bundledNpm:'npm';
+  if(provider==='claude'){
+    const quotedNpm="'"+npmCmd.replace(/'/g,"''")+"'";
+    const cmd='if (Get-Command winget -ErrorAction SilentlyContinue) { winget install --id Anthropic.ClaudeCode --exact } else { & '+quotedNpm+' install -g @anthropic-ai/claude-code }';
+    const encoded=Buffer.from(cmd,'utf16le').toString('base64');
+    spawn('cmd.exe',['/c','start','""',ps,'-NoExit','-EncodedCommand',encoded],{cwd:__dirname,detached:true,stdio:'ignore',windowsHide:true}).unref();
+    return true;
+  }
+  openPowerShellCommand(__dirname,npmCmd,['install','-g','@openai/codex']);
   return true;
 }
 const token = randomBytes(32).toString('hex');
@@ -4141,7 +4194,7 @@ const server=http.createServer(async(req,res)=>{
       return;
     }
     let result;
-    const localOnlyControlActions=new Set(['open_file','pick_folder','open_cli','login_cli','set_project','set_open_mode','remote_sync','rotate_direct_key','trigger_site_update','apply_update','restart_hub','delete_room','prepare_room','remote_share','remote_share_all','set_app_setting','remote_link_export','remote_link_import']);
+    const localOnlyControlActions=new Set(['open_file','pick_folder','open_cli','login_cli','login_provider','detect_clis','reset_cli_cache','connect_cli','install_cli','reset_room_project','set_project','set_open_mode','remote_sync','rotate_direct_key','trigger_site_update','apply_update','restart_hub','delete_room','prepare_room','remote_share','remote_share_all','set_app_setting','remote_link_export','remote_link_import']);
     if(browser&&localOnlyControlActions.has(args.action)&&!isLocalSession)return res.writeHead(403).end();
     if(browser&&['public_share_create','public_share_list','public_share_revoke'].includes(args.action)){
       result=await managePublicShare(args,isLocalSession);
@@ -4452,6 +4505,7 @@ const server=http.createServer(async(req,res)=>{
         }catch(error){db.exec('ROLLBACK');throw error;}
       }
       else if(args.action==='retry_agent'){
+        if(process.platform==='win32'&&!noBackgroundWork)await detectClis().catch(()=>{});
         if(!retryAgent(args.participant,args.room))throw Error('실행에 실패한 에이전트를 선택하세요.');
       }
       else if(args.action==='approval_decide'){
@@ -4484,6 +4538,41 @@ const server=http.createServer(async(req,res)=>{
         const agent=one("SELECT cli_sessions.provider,cli_sessions.project FROM cli_sessions JOIN members ON members.id=cli_sessions.member WHERE member=? AND room=? AND state IN ('approved','start_failed')",args.participant,args.room);
         if(!agent)throw Error('로그인할 에이전트를 찾을 수 없어요.');
         openLoginTerminal(agent.provider,agent.project,true);
+      }
+      else if(args.action==='login_provider'){
+        if(process.platform!=='win32')throw Error('로그인 창 열기는 Windows에서 사용할 수 있어요.');
+        if(!['codex','claude','agy'].includes(args.provider))throw Error('지원하는 CLI(codex, claude, agy)를 선택해 주세요.');
+        openLoginTerminal(args.provider,readActiveProject()||__dirname,true);
+        result={ok:true,provider:args.provider,started:true};
+      }
+      else if(args.action==='detect_clis'){
+        const cliPaths=await detectClis();
+        result={diagnosis:await diagnoseNow(),cliPaths};
+      }
+      else if(args.action==='reset_cli_cache'){
+        fs.rmSync(path.join(local,'cli.json'),{force:true});
+        closeAllWarm();
+        const cliPaths=await detectClis();
+        result={ok:true,cliPaths,diagnosis:await diagnoseNow()};
+      }
+      else if(args.action==='connect_cli'){
+        if(process.platform!=='win32')throw Error('CLI 연결 설정은 Windows에서 사용할 수 있어요.');
+        await detectClis();
+        const roomId=typeof args.room==='string'&&one('SELECT id FROM rooms WHERE id=?',args.room)?args.room:null;
+        const targetDir=(roomId?resolveRoomProject(roomId):readActiveProject())||__dirname;
+        await applyProjectMcp(targetDir,{roomOnly:Boolean(roomId),global:args.global===true});
+        result={ok:true,project:targetDir,global:args.global===true,diagnosis:await diagnoseNow()};
+      }
+      else if(args.action==='install_cli'){
+        openCliInstall(args.provider);
+        result={ok:true,provider:args.provider,started:true};
+      }
+      else if(args.action==='reset_room_project'){
+        if(typeof args.room!=='string'||!one('SELECT id FROM rooms WHERE id=?',args.room))throw Error('Room not found.');
+        run('UPDATE rooms SET project=NULL WHERE id=?',args.room);
+        const fallbackDir=resolveRoomProject(args.room);
+        queueAgentProjectSwitch(args.room,fallbackDir);
+        result={ok:true,room:args.room,project:fallbackDir};
       }
       else if(args.action==='user_message'){
         if(draining)throw Error('업데이트 중이에요. 잠시 후 다시 시도하세요.');

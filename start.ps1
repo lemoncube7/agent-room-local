@@ -66,11 +66,68 @@ function Get-LauncherExePath {
     return (Join-Path (Split-Path -Parent $PSScriptRoot) 'Agent Room.exe')
 }
 
-function Open-WebFallback {
+function Resolve-NodeExe {
+    $candidates = New-Object System.Collections.Generic.List[string]
+    $seen = New-Object System.Collections.Generic.HashSet[string]([StringComparer]::OrdinalIgnoreCase)
+    $add = {
+        param([string]$p)
+        if (-not [string]::IsNullOrWhiteSpace($p) -and (Test-Path -LiteralPath $p -PathType Leaf)) {
+            if ($seen.Add($p)) { [void]$candidates.Add($p) }
+        }
+    }
+    foreach ($cmd in @(Get-Command node.exe -All -ErrorAction SilentlyContinue)) { & $add $cmd.Source }
+    try {
+        $regPaths = @(
+            [Environment]::GetEnvironmentVariable('Path', 'Machine'),
+            [Environment]::GetEnvironmentVariable('Path', 'User')
+        ) -join ';'
+        foreach ($dir in ($regPaths -split ';')) {
+            $d = $dir.Trim().Trim('"')
+            if ($d) { & $add (Join-Path $d 'node.exe') }
+        }
+    } catch { }
+    foreach ($p in @(
+        (Join-Path $env:ProgramFiles 'nodejs\node.exe'),
+        (Join-Path ${env:ProgramFiles(x86)} 'nodejs\node.exe'),
+        (Join-Path $env:LOCALAPPDATA 'Programs\nodejs\node.exe'),
+        $(if ($env:NVM_SYMLINK) { Join-Path $env:NVM_SYMLINK 'node.exe' }),
+        (Join-Path $env:USERPROFILE '.volta\bin\node.exe')
+    )) { & $add $p }
+    $best = $null
+    foreach ($exe in $candidates) {
+        $major = try { [int]((& $exe -p "process.versions.node.split('.')[0]") | Select-Object -First 1) } catch { 0 }
+        if ($major -ge 24) {
+            $dir = Split-Path -Parent $exe
+            if ($dir -and -not (($env:PATH -split ';') -contains $dir)) { $env:PATH = "$dir;$env:PATH" }
+            return [pscustomobject]@{ Source = $exe; Major = $major }
+        }
+        if ($major -gt 0 -and (-not $best -or $major -gt $best.Major)) {
+            $best = [pscustomobject]@{ Source = $exe; Major = $major }
+        }
+    }
+    return $best
+}
+
+function Open-WebFallback([int]$detectedMajor = 0) {
     $url = 'https://nodejs.org/'
+    $hasRemoteSite = $false
     try {
         $rc = Get-Content -LiteralPath (Join-Path $localDir 'remote-config.json') -Raw | ConvertFrom-Json
-        if ($rc.site -and $rc.site -match '^https?://') { $url = $rc.site }
+        if ($rc.site -and $rc.site -match '^https?://') { $url = $rc.site; $hasRemoteSite = $true }
+    } catch { }
+    $reason = if ($detectedMajor -gt 0) {
+        "현재 PC에 Node.js v$detectedMajor 이(가) 감지되었지만, Agent Room은 Node.js 24 이상이 필요합니다."
+    } else {
+        "이 PC에서 Node.js 24 이상을 찾지 못했습니다."
+    }
+    $nextAction = if ($hasRemoteSite) {
+        "Node.js 24가 없어 브라우저에서 원격 페이지로 엽니다."
+    } else {
+        "Node.js 24가 없어 브라우저에서 Node.js 다운로드 페이지(nodejs.org)를 엽니다."
+    }
+    try {
+        Add-Type -AssemblyName PresentationFramework -ErrorAction SilentlyContinue
+        [void][System.Windows.MessageBox]::Show("$reason`n`n$nextAction", 'Agent Room - Node.js 24+ 필요', 'OK', 'Information')
     } catch { }
     Start-Process $url
 }
@@ -102,10 +159,9 @@ function Test-AppWindow {
 }
 
 function Start-AgentRoom([string]$projectDir, [bool]$skipSetupIfConfigured = $false) {
-    $node = Get-Command node.exe -ErrorAction SilentlyContinue
-    if (-not $node) { Open-WebFallback; return }
-    $nodeMajor = [int]((& $node.Source -p "process.versions.node.split('.')[0]") | Select-Object -First 1)
-    if ($nodeMajor -lt 24) { Open-WebFallback; return }
+    $node = Resolve-NodeExe
+    if (-not $node) { Open-WebFallback 0; return }
+    if ($node.Major -lt 24) { Open-WebFallback $node.Major; return }
     if (-not [string]::IsNullOrWhiteSpace($projectDir)) {
         $resolved = (Resolve-Path -LiteralPath $projectDir).Path
         if (-not (Test-Path -LiteralPath $resolved -PathType Container)) {
@@ -122,6 +178,8 @@ function Start-AgentRoom([string]$projectDir, [bool]$skipSetupIfConfigured = $fa
             [IO.File]::WriteAllText($lastProjectFile, $resolved)
         }
         Save-RecentProject $resolved
+    } elseif (-not (Test-Path -LiteralPath (Join-Path $localDir 'cli.json') -PathType Leaf)) {
+        try { & (Join-Path $PSScriptRoot 'setup.ps1') -Project $PSScriptRoot -DetectOnly | Out-Null } catch { }
     }
 
     $hubPath = Join-Path $PSScriptRoot 'hub.cjs'
@@ -256,8 +314,8 @@ foreach ($p in @($lastProject) + @(Read-JsonFile $recentFile @())) {
 foreach ($item in $recent) { [void]$ui.ProjectBox.Items.Add($item) }
 
 
-$nodeInfo = Get-Command node.exe -ErrorAction SilentlyContinue
-$nodeMajorVer = if ($nodeInfo) { try { [int]((& $nodeInfo.Source -p "process.versions.node.split('.')[0]") | Select-Object -First 1) } catch { 0 } } else { 0 }
+$nodeInfo = Resolve-NodeExe
+$nodeMajorVer = if ($nodeInfo) { $nodeInfo.Major } else { 0 }
 $nodeText = if (-not $nodeInfo) { 'Node.js 없음 (24+ 필요)' } elseif ($nodeMajorVer -lt 24) { "Node.js v$nodeMajorVer (24+ 필요)" } else { "Node.js v$nodeMajorVer ✓" }
 $cliBadges = @($nodeText)
 $cliCount = 0
@@ -362,7 +420,7 @@ $ui.OpenBtn.Add_Click({
     $window.Dispatcher.Invoke([Action]{}, [Windows.Threading.DispatcherPriority]::Render)
     try {
         if ($nodeMajorVer -lt 24) {
-            Open-WebFallback
+            Open-WebFallback $nodeMajorVer
             $window.Close()
             return
         }

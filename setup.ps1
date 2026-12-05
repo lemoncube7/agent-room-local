@@ -6,6 +6,7 @@ param(
   [switch]$TrustProject,
   [switch]$SelectProject,
   [switch]$Connect,
+  [switch]$DetectOnly,
   [switch]$Test,
   [string]$CodexCli,
   [ValidateSet('mxc')][string]$CodexSandbox,
@@ -97,6 +98,10 @@ function Sync-CodexMcp($file,$writeChanges,$trustDir=$null) {
 $existingClaude = Sync-ClaudeMcp $claudePath $false
 $existingCodex = Sync-CodexMcp $codexPath $false
 if (($Connect -or $SelectProject) -and -not $Apply) { throw 'Use -Apply with -Connect or -SelectProject.' }
+$machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+$userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+$combinedPath = @($machinePath, $userPath, $env:PATH) | Where-Object { $_ }
+if ($combinedPath) { $env:PATH = ($combinedPath -join ';') }
 function Find-AgentCli($provider) {
     $app = Get-Command "$provider.exe" -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($app) { return $app.Source }
@@ -106,14 +111,16 @@ function Find-AgentCli($provider) {
                 Get-AppxPackage -Name OpenAI.Codex -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.InstallLocation 'app/resources/codex.exe' }
             }
         } catch {}
+        if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Microsoft/WinGet/Links/codex.exe' }
         Join-Path $env:APPDATA 'npm/node_modules/@openai/codex/bin/codex.js'
     } elseif ($provider -eq 'agy') {
-        Join-Path $env:LOCALAPPDATA 'agy/bin/agy.exe'
+        if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'agy/bin/agy.exe' }
     } else {
-        Join-Path $env:USERPROFILE '.local/bin/claude.exe'
-        Join-Path $env:APPDATA 'npm/node_modules/@anthropic-ai/claude-code/cli.js'
+        if ($env:USERPROFILE) { Join-Path $env:USERPROFILE '.local/bin/claude.exe' }
+        if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Microsoft/WinGet/Links/claude.exe' }
+        if ($env:APPDATA) { Join-Path $env:APPDATA 'npm/node_modules/@anthropic-ai/claude-code/cli.js' }
     }
-    $candidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+    $candidates | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1
 }
 
 if ($Apply) {
@@ -155,12 +162,14 @@ if ($Apply -and $Global) {
     if ($LASTEXITCODE) { throw 'Failed to register Agent Room MCP in Antigravity (agy).' }
   }
 }
-if ($Connect -or $SelectProject) {
+if ($Connect -or $SelectProject -or $DetectOnly) {
   if($CodexSandbox){$cliSettings.codexSandbox=$CodexSandbox}
   elseif($savedCli.codexSandbox -eq 'mxc'){$cliSettings.codexSandbox='mxc'}
   $cliJson = ConvertTo-Json -InputObject $cliSettings -Compress
   Save-Config $savedCliPath $cliJson
-  [IO.File]::WriteAllText((Join-Path $roomLocal 'project.txt'), $projectPath)
+  if ($Connect -or $SelectProject) {
+    [IO.File]::WriteAllText((Join-Path $roomLocal 'project.txt'), $projectPath)
+  }
 }
 function Get-VerifiedHub {
   try {

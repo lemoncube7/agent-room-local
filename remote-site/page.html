@@ -274,7 +274,14 @@ body:not(.agents-hidden){grid-template-columns:clamp(170px,18vw,230px) minmax(0,
 <script>
 const historyView=document.querySelector('#history'),statusLine=document.querySelector('#status'),draft=document.querySelector('#draft'),form=document.querySelector('#compose');
 const reloadRemote=document.createElement('button');reloadRemote.type='button';reloadRemote.textContent='화면 새로고침';
-reloadRemote.onclick=async()=>{reloadRemote.disabled=true;try{if('caches' in window)for(const key of await caches.keys())await caches.delete(key);if(navigator.serviceWorker)for(const registration of await navigator.serviceWorker.getRegistrations())await registration.update();}catch{}const url=new URL(location.href);url.searchParams.set('_r',String(Date.now()));location.replace(url.href);};
+let seenSiteVersion='',remoteReloading=false;
+async function hardReloadRemote(){
+ if(remoteReloading)return;
+ remoteReloading=true;
+ try{if('caches' in window)for(const key of await caches.keys())await caches.delete(key);if(navigator.serviceWorker)for(const registration of await navigator.serviceWorker.getRegistrations())await registration.update();}catch{}
+ const url=new URL(location.href);url.searchParams.set('_r',String(Date.now()));location.replace(url.href);
+}
+reloadRemote.onclick=async()=>{reloadRemote.disabled=true;await hardReloadRemote();};
 document.querySelector('#device-settings').append(reloadRemote);
 const conn=document.querySelector('#conn'),roomsNav=document.querySelector('#rooms'),actBox=document.querySelector('#activity'),appBox=document.querySelector('#approvals');
 const agentView=document.querySelector('#agent-view');
@@ -837,7 +844,7 @@ function renderEventsView(events,busy,preserveScroll=false){
  if(key===cursor)return false;
  const nearBottom=historyView.scrollHeight-historyView.scrollTop-historyView.clientHeight<110||!cursor;
  cursor=key;
- const delStatus={queued:'대기 중',working:'작업 중',submitting:'전달 중',accepted:'전달 접수',answered:'답변 완료',ranking:'순위 판정 중',coordination_wait:'조율 대기',coordination_speaking:'조율 중',coordination_done:'조율 완료',no_reply:'응답 생략',context_only:'문맥 전달 · 응답 생략',context_seen:'문맥 확인 · 응답 생략',coordination_blocked:'조율 응답 실패',failed:'전송 실패',uncertain:'응답 확인 중'};
+ const delStatus={queued:'대기 중',working:'작업 중',submitting:'전달 중',accepted:'전달 접수',answered:'답변 완료',ranking:'순위 판정 중',coordination_wait:'조율 대기',coordination_speaking:'조율 중',coordination_done:'조율 완료',no_reply:'별도 답변 없음',context_only:'문맥만 전달',context_seen:'문맥 확인',coordination_blocked:'조율 응답 실패',failed:'전송 실패',uncertain:'응답 확인 중'};
  const nodes=visibleEvents.map(event=>{
   const a=document.createElement('article'),m=lastSnap?.members?.find(x=>x.room===selected&&x.name===event.name),cls=agentCls(event.name,m?.provider);
   const isOwn=cls==='own';
@@ -971,7 +978,14 @@ async function refresh(){
   if(r.status===401||r.status===403)throw Error('이 사이트를 배포한 ChatGPT 계정으로 로그인해 주세요.');
   if(!r.ok)throw Error('원격 상태를 불러오지 못했어요. 잠시 후 다시 시도합니다.');
   const direct=directResponses.has(r);
-  const {events:delta,rooms,snapshot}=await r.json();
+  const {events:delta,rooms,snapshot,siteVersion:srvVer}=await r.json();
+  if(srvVer&&typeof srvVer==='string'){
+   if(!seenSiteVersion)seenSiteVersion=srvVer;
+   else if(seenSiteVersion!==srvVer&&!remoteReloading){
+    if(!draft.value.trim()){void hardReloadRemote();return;}
+    statusLine.textContent='새 원격 화면이 배포됐어요. 입력을 비우거나 전송하면 자동으로 새로고침됩니다.';
+   }
+  }
   if(turn!==request)return;
   if(statusLine.textContent===offlineErrText||statusLine.textContent===netErrText||statusLine.textContent===timeoutErrText||statusLine.textContent==='원격 상태를 불러오지 못했어요. 잠시 후 다시 시도합니다.')statusLine.textContent='';
   const fresh=Number.isFinite(snapshot?.syncedAt)&&Date.now()-snapshot.syncedAt<75000; // relay heartbeats every 60s while a phone is on the direct path
