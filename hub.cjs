@@ -2006,6 +2006,7 @@ function acceptDelegationLines(text,room,author,jobId,root){
       const request='delegation:'+createHash('sha256').update(JSON.stringify([jobId,author,child.id,next,files,doneWhen])).digest('hex');
       if(one('SELECT seq FROM messages WHERE room=? AND author=? AND request=?',room,author,request))continue;
       handoff.change({action:'handoff_create',title:next.slice(0,120),next,files:files==='-'?'':files,doneWhen,target:child.id,verifier:author},author,room,id=>{
+        if(root)run('UPDATE handoff_tasks SET job_seq=? WHERE id=? AND job_seq IS NULL',root,id);
         const instruction='[작업 #'+id+' 위임] '+next+'\n담당 범위: '+files+'\n완료 기준: '+doneWhen+'\n결과를 부모에게 보고하고, 완료 기준을 충족했으면 응답 첫 줄에 [[HANDOFF_COMPLETE:'+id+']]로 검증을 요청하세요.';
         const seq=Number(run('INSERT INTO messages(room,author,request,body,created,relay_root,recipient) VALUES(?,?,?,?,?,?,?)',room,author,request,instruction,new Date().toISOString(),root,child.id).lastInsertRowid);
         run("INSERT INTO deliveries(seq,member,state,priority) VALUES(?,?,'queued',1)",seq,child.id);
@@ -2504,7 +2505,7 @@ async function cliTurn(participant, prompt, inputSeq){
     // 에이전트가 스스로 만든 작업 카드는 이후 턴에서 아무도 상기시켜 주지 않아 열린 채 남았다. 내가 맡은 열린 작업이 있으면 매 턴 닫는 방법을 알려 준다.
     const ownOpenTasks=activeTasks.filter(t=>t.owner===participant&&t.status==='open');
     const closeTasksHint=ownOpenTasks.length?'\nYou own open task'+(ownOpenTasks.length>1?'s':'')+' '+ownOpenTasks.map(t=>'#'+t.id).join(', ')+'. If this reply finishes a task or it is no longer needed, write [[HANDOFF_COMPLETE:<id>]] on its own line (a verifier, if set, is asked automatically). To offer the whole task, use [[HANDOFF_OFFER:<id>:<peer name>]]. To offer an independent part and verify its result yourself, use [[HANDOFF_SPLIT:<id>|<revision>|<peer name>|<next action>|<file scope>|<done criteria>]]. Put an offer on its own line. Any approved peer in this room can accept, including agents outside your subagent tree. Include relevant message references in the next action. Do not leave a task open that you will not finish.':'';
-    const tasksBlock=activeTasks.length?'\nActive room tasks: '+JSON.stringify(activeTasks.map(t=>({id:t.id,title:t.title,status:t.status,owner:t.owner_name||'unassigned',revision:t.revision,...(t.owner_node?{ownerPC:getMeshStatus().nodes.find(n=>n.node_id===t.owner_node)?.label||t.owner_node}:{}),...(t.verifier_name?{verifier:t.verifier_name}:{}),...(t.offered_name?{offeredTo:t.offered_name}:{}),...(t.done_when?{doneWhen:t.done_when}:{}),...(t.files?{files:t.files}:{}),next:t.next})))+closeTasksHint:'';
+    const tasksBlock=jobStatusBlock(participant,row.room)+(activeTasks.length?'\nActive room tasks: '+JSON.stringify(activeTasks.map(t=>({id:t.id,title:t.title,status:t.status,owner:t.owner_name||'unassigned',revision:t.revision,...(t.owner_node?{ownerPC:getMeshStatus().nodes.find(n=>n.node_id===t.owner_node)?.label||t.owner_node}:{}),...(t.verifier_name?{verifier:t.verifier_name}:{}),...(t.offered_name?{offeredTo:t.offered_name}:{}),...(t.done_when?{doneWhen:t.done_when}:{}),...(t.files?{files:t.files}:{}),next:t.next})))+closeTasksHint:'');
     const policyHash=[...replyPolicy].reduce((h,ch)=>(Math.imul(h,31)+ch.charCodeAt(0))|0,7)>>>0;
     const compact=Boolean(session.thread);
     const policyOutdated=compact&&Number(session.policy_version||0)!==policyHash;
@@ -3701,6 +3702,160 @@ function readLauncherMode(){
 function readUiStamp(){
   try{return Math.floor(fs.statSync(path.join(__dirname,'index.html')).mtimeMs);}catch{return null;}
 }
+// ---- Collaborative jobs (협업 작업 묶음) ----
+// Before this, each agent finished its own task without knowing whether the others were done, nobody told the
+// user when a multi-agent request was complete, and a task whose owner ran out of quota just stayed open (user
+// request seq 5648). A job = the tasks spawned from one user request (handoff_tasks.job_seq). The hub watches
+// them, shows the status to every participant, reassigns a task once if its owner is out of quota or its turn
+// failed, and posts one summary that tags the user when all are done.
+db.exec(`CREATE TABLE IF NOT EXISTS collab_jobs(seq INTEGER PRIMARY KEY, room TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'running',
+    started TEXT NOT NULL, done_at TEXT, summary_seq INTEGER);
+  CREATE TABLE IF NOT EXISTS collab_job_reassign(task INTEGER PRIMARY KEY, job INTEGER NOT NULL, from_member TEXT, to_member TEXT, at TEXT NOT NULL);`);
+const JOB_MIN_TASKS=2, JOB_REASSIGN_GRACE_MS=60000;
+const jobBlockedSince=new Map();
+const jobCache=new Map();
+const jobNoCandidate=new Set();
+function jobTaskState(t){
+  if(t.status==='done')return {status:'done',reason:null};
+  if(t.status==='offered')return {status:'open',reason:'offered'};
+  if(t.owner&&quotaExhausted(t.owner))return {status:'blocked',reason:'quota'};
+  const ex=t.execution_state;
+  if(ex==='running'||ex==='queued')return {status:'working',reason:null};
+  if(ex==='verifying'||t.status==='verifying')return {status:'working',reason:'verifying'};
+  if(ex==='blocked')return {status:'blocked',reason:t.execution_reason||'blocked'};
+  if(ex==='waiting'&&t.execution_reason==='completion_pending'&&!t.verifier&&t.owner){
+    // Coordinated work rarely gets an explicit HANDOFF_COMPLETE. Its turn finished: count it done unless the
+    // owner still has queued/running turns here, is waiting on something, or asked the user a question.
+    const busy=one("SELECT 1 FROM deliveries d JOIN messages m ON m.seq=d.seq WHERE d.member=? AND m.room=? AND d.state IN ('queued','working','submitting','accepted') LIMIT 1",t.owner,t.room)
+      ||one('SELECT 1 FROM agent_waits WHERE member=?',t.owner)
+      ||one('SELECT 1 FROM agent_questions WHERE member=? AND room=? AND answered IS NULL',t.owner,t.room);
+    return busy?{status:'working',reason:null}:{status:'done',reason:'turn_finished'};
+  }
+  return {status:'open',reason:null};
+}
+function buildJob(seq){
+  const msg=one('SELECT seq,room,body,created,retracted,recipient FROM messages WHERE seq=?',seq);
+  // A private (recipient-only) request must not leak its text into a room-wide job card or summary.
+  if(!msg||msg.recipient||msg.retracted)return null;
+  const names=new Map(all('SELECT id,name FROM members WHERE room=?',msg.room).map(m=>[m.id,m.name]));
+  const reassigned=new Map(all('SELECT task,from_member,to_member FROM collab_job_reassign WHERE job=?',seq).map(r=>[r.task,r]));
+  const rows=handoff.list(msg.room).filter(t=>t.job_seq===seq).sort((a,b)=>a.id-b.id);
+  const tasks=rows.map(t=>{
+    const st=jobTaskState(t), moved=reassigned.get(t.id);
+    const why=st.reason;
+    if(st.status==='blocked'&&!moved&&jobNoCandidate.has(t.id))st.reason='no_available_agent';
+    // Contract: owner stays the original assignee; a moved task reads 'reassigned' until it is done.
+    return {id:t.id,owner:names.get(moved?.from_member||t.owner)||'미지정',status:moved&&st.status!=='done'?'reassigned':st.status,
+      reason:moved&&st.status!=='done'?st.status+(st.reason?':'+st.reason:''):st.reason,reassignedTo:moved?names.get(moved.to_member)||null:null,
+      _owner:t.owner,_raw:t,_why:why};
+  });
+  const row=one('SELECT status,started,done_at,summary_seq FROM collab_jobs WHERE seq=?',seq);
+  const allDone=tasks.length>0&&tasks.every(t=>t.status==='done');
+  const blocked=tasks.some(t=>t.status==='blocked'&&!reassigned.has(t.id)&&['no_available_agent','paused','unavailable'].includes(String(t.reason)));
+  return {id:seq,room:msg.room,title:String(msg.body||'').replace(/\s+/g,' ').trim().slice(0,60),
+    status:row?.status==='done'?'done':allDone?'done':blocked?'blocked':'running',
+    startedAt:row?.started||msg.created,doneAt:row?.done_at||null,summarySeq:row?.summary_seq||null,retracted:Boolean(msg.retracted),tasks};
+}
+const publicJob=j=>j&&({...j,retracted:undefined,tasks:j.tasks.map(({_owner,_raw,_why,...t})=>t)});
+function ensureJobAuthor(room){
+  const id='system:job:'+room;
+  run("INSERT OR IGNORE INTO members(id,room,name,state) VALUES(?,?,?,'human')",id,room,'협업 작업');
+  return id;
+}
+function reassignJobTask(job,task){
+  const t=task._raw;
+  const taken=new Set(job.tasks.filter(x=>x.status!=='done').map(x=>x._owner));
+  const candidates=all("SELECT m.id,m.name FROM members m JOIN cli_sessions c ON c.member=m.id WHERE m.room=? AND m.state='approved' AND m.paused=0 AND m.id<>?",t.room,t.owner)
+    .filter(m=>!quotaExhausted(m.id));
+  const pick=candidates.find(m=>!taken.has(m.id))||candidates[0];
+  if(!pick)return false;
+  const author=ensureJobAuthor(t.room);
+  const why=task._why==='quota'?'한도 소진':'실행 실패('+task._why+')';
+  const body='[협업 작업 #'+job.id+' 재배정] '+(task.owner||'원래 담당')+'이(가) '+why+'으로 멈춘 작업 #'+t.id+'을 이어서 맡아 주세요.\n할 일: '+t.next
+    +(t.files?'\n담당 범위: '+t.files:'')+'\n이미 된 부분은 파일 상태를 먼저 확인하고 반복하지 마세요. 끝나면 결과를 보고하고 [[HANDOFF_COMPLETE:'+t.id+']]를 쓰세요.';
+  const seq=storeMessage(t.room,author,body,job.id,pick.id,'job-reassign:'+t.id);
+  run("INSERT INTO deliveries(seq,member,state,priority) VALUES(?,?,'queued',1)",seq,pick.id);
+  const at=new Date().toISOString();
+  run("UPDATE handoff_tasks SET owner=?,execution_seq=?,execution_member=?,status='open',revision=revision+1,updated=? WHERE id=?",pick.id,seq,pick.id,at,t.id);
+  run('INSERT INTO handoff_history(task,action,actor,note,created) VALUES(?,?,?,?,?)',t.id,'job_reassign',author,'from '+t.owner+' ('+why+') to '+pick.id,at);
+  run('INSERT OR IGNORE INTO collab_job_reassign(task,job,from_member,to_member,at) VALUES(?,?,?,?,?)',t.id,job.id,t.owner,pick.id,at);
+  setImmediate(dispatchQueuedTurns);
+  return true;
+}
+function finishJob(job){
+  if(one("SELECT 1 FROM collab_jobs WHERE seq=? AND status='done'",job.id))return;
+  const author=ensureJobAuthor(job.room);
+  const request='job-summary:'+job.id;
+  let summary=one('SELECT seq FROM messages WHERE room=? AND request=?',job.room,request)?.seq;
+  // Pick one participant (still usable) to write the readable summary right below the hub's status list.
+  const writer=job.tasks.map(t=>t._raw.owner).find(id=>id&&one("SELECT 1 FROM members WHERE id=? AND state='approved' AND paused=0",id)&&!quotaExhausted(id));
+  if(!summary){
+    const lines=job.tasks.map(t=>'- '+(t.reassignedTo?t.owner+' → '+t.reassignedTo:t.owner)+': 완료');
+    const body='@나 협업 작업이 모두 끝났어요: '+job.title+'\n'+lines.join('\n')
+      +(writer?'\n\n'+(one('SELECT name FROM members WHERE id=?',writer)?.name||'담당')+'이(가) 결과를 정리해 드릴게요.':'');
+    summary=storeMessage(job.room,author,body,job.id,null,request);
+    if(writer)run("INSERT OR IGNORE INTO deliveries(seq,member,state,priority) VALUES(?,?,'queued',1)",summary,writer);
+  }
+  const at=new Date().toISOString();
+  run("UPDATE collab_jobs SET status='done',done_at=?,summary_seq=? WHERE seq=?",at,summary,job.id);
+  // Coordinated tasks are rarely closed explicitly; close the ones the job counted as finished.
+  for(const t of job.tasks)if(t._raw.status==='open'&&!t._raw.verifier){
+    run("UPDATE handoff_tasks SET status='done',revision=revision+1,updated=? WHERE id=? AND status='open'",at,t.id);
+    run('INSERT INTO handoff_history(task,action,actor,note,created) VALUES(?,?,?,?,?)',t.id,'job_auto_complete',author,'job #'+job.id+' finished',at);
+  }
+  setImmediate(dispatchQueuedTurns);
+}
+function checkCollabJobs(){
+  if(draining)return;
+  const active=all(`SELECT job_seq AS seq FROM handoff_tasks WHERE job_seq IS NOT NULL
+    AND job_seq NOT IN (SELECT seq FROM collab_jobs WHERE status='done') GROUP BY job_seq HAVING COUNT(*)>=?`,JOB_MIN_TASKS);
+  let changed=false;
+  for(const {seq} of active){
+    const job=buildJob(seq);
+    if(!job)continue;
+    if(job.retracted){run("INSERT OR IGNORE INTO collab_jobs(seq,room,status,started) VALUES(?,?,'done',?)",seq,job.room,job.startedAt);continue;}
+    run("INSERT OR IGNORE INTO collab_jobs(seq,room,status,started) VALUES(?,?,'running',?)",seq,job.room,job.startedAt);
+    for(const task of job.tasks){
+      const key=task.id;
+      const canMove=task.status==='blocked'&&['quota','failed','start_failed','missing_delivery'].includes(String(task._why));
+      if(!canMove){jobBlockedSince.delete(key);continue;}
+      if(!jobBlockedSince.has(key))jobBlockedSince.set(key,Date.now());
+      if(task._why!=='quota'&&Date.now()-jobBlockedSince.get(key)<JOB_REASSIGN_GRACE_MS)continue;
+      if(one('SELECT 1 FROM collab_job_reassign WHERE task=?',task.id))continue;
+      if(reassignJobTask(job,task)){changed=true;jobBlockedSince.delete(key);jobNoCandidate.delete(key);}
+      else if(!jobNoCandidate.has(key)){jobNoCandidate.add(key);changed=true;}
+    }
+    const fresh=changed?buildJob(seq):job;
+    if(fresh.status==='done'){finishJob(fresh);changed=true;}
+    const prev=jobCache.get(seq);
+    const next=publicJob(buildJob(seq));
+    if(JSON.stringify(prev)!==JSON.stringify(next))changed=true;
+    jobCache.set(seq,next);
+  }
+  if(changed)notifyStateChange();
+}
+function jobsForState(roomId){
+  const visible='FROM collab_jobs j JOIN messages m ON m.seq=j.seq WHERE m.recipient IS NULL AND COALESCE(m.retracted,0)=0';
+  const rows=roomId?all('SELECT j.seq '+visible+' AND j.room=? ORDER BY j.seq DESC LIMIT 20',roomId)
+    :all('SELECT j.seq,j.room '+visible+' ORDER BY j.seq DESC LIMIT 200').filter((r,i,a)=>a.filter(x=>x.room===r.room).indexOf(r)<20);
+  return rows.map(({seq})=>{
+    if(!jobCache.has(seq))jobCache.set(seq,publicJob(buildJob(seq)));
+    return jobCache.get(seq);
+  }).filter(j=>j&&!j.retracted);
+}
+// Prompt block: the other participants' state in the jobs this agent is part of (not finished yet).
+function jobStatusBlock(participant,room){
+  const mine=all(`SELECT DISTINCT t.job_seq AS seq FROM handoff_tasks t LEFT JOIN collab_job_reassign r ON r.task=t.id
+    WHERE t.room=? AND t.job_seq IS NOT NULL AND (t.owner=? OR r.from_member=?) AND t.job_seq NOT IN (SELECT seq FROM collab_jobs WHERE status='done')`,room,participant,participant);
+  const out=[];
+  for(const {seq} of mine){
+    const job=jobCache.get(seq)||publicJob(buildJob(seq));
+    if(!job||job.tasks.length<JOB_MIN_TASKS)continue;
+    out.push('Collaborative job #'+seq+' ("'+job.title+'"): '+job.tasks.map(t=>t.owner+(t.reassignedTo?'→'+t.reassignedTo:'')+' #'+t.id+' '+t.status+(t.reason?' ('+t.reason+')':'')).join('; ')
+      +'. The hub posts the final summary and tags the user when every task is done; do not announce overall completion yourself.');
+  }
+  return out.length?'\n'+out.join('\n'):'';
+}
 function state(roomId=null,options={}){
   const scoped=typeof roomId==='string'&&roomId.trim()?roomId.trim():null;
   const limit=Number.isInteger(options.limit)&&options.limit>0?Math.min(options.limit,5000):0;
@@ -3741,7 +3896,7 @@ function state(roomId=null,options={}){
   const recentPublic=messages.filter(m=>!m.recipient&&!m.retracted&&(m.remote_source||m.request?.startsWith('remote:'))).slice(-40);
   const deliveryHistory=recentPublic.length?all('SELECT h.seq,m.name,h.state,h.at FROM delivery_history h JOIN members m ON m.id=h.member WHERE h.seq IN ('+recentPublic.map(()=>'?').join(',')+') ORDER BY h.id DESC LIMIT 320',...recentPublic.map(m=>m.seq)).reverse():[];
   const updateProgress=readUpdateStatus(updateLog,version,updatePending,updateTarget);
-  return {questions:all("SELECT q.id,q.room,q.question,q.options,q.kind,q.created,m.name FROM agent_questions q JOIN members m ON m.id=q.member AND m.room=q.room JOIN rooms r ON r.id=q.room WHERE q.answered IS NULL AND m.state='approved' ORDER BY q.created,q.rowid"),dbIssue:startupDbIssue,deliveryHistory,version,uiStamp:readUiStamp(),openMode:readLauncherMode(),project:readActiveProject(),recentProjects:readRecentProjects(),approvals:[...approvals.values()].filter(item=>item.state==='pending').map(({id,room,name,tool,input,rule,created})=>({id,room,name,tool,input,rule,created})),approvalRules:all('SELECT member,rule FROM approval_rules'),approvalLogs:includeLogs?(scoped?all('SELECT * FROM approval_logs WHERE room=? ORDER BY created DESC LIMIT 100',scoped):all('SELECT * FROM approval_logs ORDER BY created DESC LIMIT 100')):[],limits:readLimits(),serviceStatus:readServiceStatus(),quotaNotices:quotaNotices.filter(n=>(!scoped||n.room===scoped)&&Date.now()-n.at<3600000),ranking:all('SELECT room,enabled,mode,main_member,judge_provider,judge_model,judge_effort,judge_prompt FROM room_ranking'),replyPlans,remoteConfigured:remoteConfigured(),directSeenAt,appSettings:readAppSettings(),cliSetup:cliSetupState(),gitBash:gitBashState(),restartRecovery:restartRecovery.at?{at:restartRecovery.at,items:restartRecovery.items.map(({seq,member})=>{const d=one('SELECT state FROM deliveries WHERE seq=? AND member=?',seq,member)?.state||'';return {seq,name:one('SELECT name FROM members WHERE id=?',member)?.name||'에이전트',status:d==='answered'?'done':['failed','start_failed','retracted'].includes(d)?'failed':['queued','working','submitting','accepted','uncertain'].includes(d)?'running':'done'};})}:null,remoteShareAll:Boolean(one('SELECT share_all FROM remote_options LIMIT 1')?.share_all),remoteRooms:selectedRemoteRooms(),remoteSync:remoteSyncState(),mesh:getMeshStatus(),taskCopies:handoff.copies(scoped),tasks:handoff.list(scoped),updateStatus:updateProgress.detail||null,updateProgress,rooms:all('SELECT rooms.*,m.latest_incoming_seq FROM rooms LEFT JOIN (SELECT room,MAX(seq) AS last_seq,MAX(CASE WHEN author<>\'human:\'||room AND author NOT LIKE \'system:%\' AND retracted=0 AND request NOT LIKE \'receipt:%\' AND request NOT LIKE \'interim:%\' AND request NOT LIKE \'progress:%\' AND request NOT LIKE \'coord:%\' AND request NOT LIKE \'coord-summary:%\' THEN seq END) AS latest_incoming_seq FROM messages GROUP BY room) m ON m.room=rooms.id ORDER BY COALESCE(m.last_seq,0) DESC, rooms.rowid DESC').map(room=>({...room,default_workspace:isDefaultRoomWorkspace(room)})),
+  return {questions:all("SELECT q.id,q.room,q.question,q.options,q.kind,q.created,m.name FROM agent_questions q JOIN members m ON m.id=q.member AND m.room=q.room JOIN rooms r ON r.id=q.room WHERE q.answered IS NULL AND m.state='approved' ORDER BY q.created,q.rowid"),dbIssue:startupDbIssue,deliveryHistory,version,uiStamp:readUiStamp(),openMode:readLauncherMode(),project:readActiveProject(),recentProjects:readRecentProjects(),approvals:[...approvals.values()].filter(item=>item.state==='pending').map(({id,room,name,tool,input,rule,created})=>({id,room,name,tool,input,rule,created})),approvalRules:all('SELECT member,rule FROM approval_rules'),approvalLogs:includeLogs?(scoped?all('SELECT * FROM approval_logs WHERE room=? ORDER BY created DESC LIMIT 100',scoped):all('SELECT * FROM approval_logs ORDER BY created DESC LIMIT 100')):[],limits:readLimits(),serviceStatus:readServiceStatus(),quotaNotices:quotaNotices.filter(n=>(!scoped||n.room===scoped)&&Date.now()-n.at<3600000),ranking:all('SELECT room,enabled,mode,main_member,judge_provider,judge_model,judge_effort,judge_prompt FROM room_ranking'),replyPlans,remoteConfigured:remoteConfigured(),directSeenAt,appSettings:readAppSettings(),cliSetup:cliSetupState(),gitBash:gitBashState(),restartRecovery:restartRecovery.at?{at:restartRecovery.at,items:restartRecovery.items.map(({seq,member})=>{const d=one('SELECT state FROM deliveries WHERE seq=? AND member=?',seq,member)?.state||'';return {seq,name:one('SELECT name FROM members WHERE id=?',member)?.name||'에이전트',status:d==='answered'?'done':['failed','start_failed','retracted'].includes(d)?'failed':['queued','working','submitting','accepted','uncertain'].includes(d)?'running':'done'};})}:null,remoteShareAll:Boolean(one('SELECT share_all FROM remote_options LIMIT 1')?.share_all),remoteRooms:selectedRemoteRooms(),remoteSync:remoteSyncState(),mesh:getMeshStatus(),taskCopies:handoff.copies(scoped),tasks:handoff.list(scoped),jobs:jobsForState(scoped),updateStatus:updateProgress.detail||null,updateProgress,rooms:all('SELECT rooms.*,m.latest_incoming_seq FROM rooms LEFT JOIN (SELECT room,MAX(seq) AS last_seq,MAX(CASE WHEN author<>\'human:\'||room AND author NOT LIKE \'system:%\' AND retracted=0 AND request NOT LIKE \'receipt:%\' AND request NOT LIKE \'interim:%\' AND request NOT LIKE \'progress:%\' AND request NOT LIKE \'coord:%\' AND request NOT LIKE \'coord-summary:%\' THEN seq END) AS latest_incoming_seq FROM messages GROUP BY room) m ON m.room=rooms.id ORDER BY COALESCE(m.last_seq,0) DESC, rooms.rowid DESC').map(room=>({...room,default_workspace:isDefaultRoomWorkspace(room)})),
     sharedRooms:sharedRoomState(),
     members,
     messages,
@@ -4552,7 +4707,7 @@ const server=http.createServer(async(req,res)=>{
             spawn('notepad.exe',[raw],{detached:true,stdio:'ignore',windowsHide:true}).unref();
           }else{
             const ps=path.join(process.env.SystemRoot||'C:/Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
-            spawn(ps,['-NoProfile','-Command','Start-Process -LiteralPath $env:AR_OPEN_FILE'],{stdio:'ignore',windowsHide:true,env:{...process.env,AR_OPEN_FILE:raw}}).unref();
+            spawn(ps,['-NoProfile','-Command','Invoke-Item -LiteralPath $env:AR_OPEN_FILE'],{stdio:'ignore',windowsHide:true,env:{...process.env,AR_OPEN_FILE:raw}}).unref();
           }
         }
       }
@@ -4889,6 +5044,7 @@ function onHubListening(){
     if(proj)prewarmJudge(r.room,proj,r.judge_provider||'codex',r.judge_model||null,r.judge_effort||'low');
   }
   setInterval(()=>{if(!draining){drainOutbox();dispatchRankings();dispatchEventWaits();dispatchQueuedTurns();dispatchDesktop();mirrorSessionReplies();}},1000).unref();
+  setInterval(()=>{try{checkCollabJobs();}catch(error){console.error('collab job check failed',error);}},5000).unref();
   let sharedTicks=0;
   setInterval(()=>{
     const pollLegacy=++sharedTicks%5===0;

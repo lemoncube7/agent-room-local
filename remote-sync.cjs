@@ -101,7 +101,9 @@ async function main(){
         workModes:state.rooms.filter(room=>allowed.has(room.id)).map(({id,work_mode})=>({room:id,workMode:work_mode==='chat'?'chat':'dev'})),
         // Direct (LAN/tunnel) links so the signed-in phone page can switch to the PC path without manual pasting.
         directLinks:(state.remoteSync?.directUrls||[]).map(({label,url})=>({label,url})).slice(0,6),
-        controlResults:[...controlResults.values()].filter(item=>item.room===null||allowed.has(item.room))
+        controlResults:[...controlResults.values()].filter(item=>item.room===null||allowed.has(item.room)),
+        // Collaborative jobs (same shape as /state.jobs). The Site shows the card and sends the job_done push on summarySeq.
+        jobs:(state.jobs||[]).filter(j=>allowed.has(j.room)).slice(0,40)
       };
       const messages=state.messages.filter(m=>allowed.has(m.room)&&m.seq>floors.get(m.room));
       const syncKey=JSON.stringify({rooms,snapshot});

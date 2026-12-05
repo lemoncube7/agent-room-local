@@ -147,7 +147,7 @@ async function ensureStateTable(db){
   }
   stateTableReady=true;
 }
-const ARRAY_KEYS=['members','questions','approvals','deliveries','deliveryHistory','quotaNotices','ranking','workModes','controlResults'];
+const ARRAY_KEYS=['members','questions','approvals','deliveries','deliveryHistory','quotaNotices','ranking','workModes','controlResults','jobs'];
 // PC별 스냅샷을 휴대폰이 보는 하나의 스냅샷으로 합친다. 직결 링크는 살아 있는 PC가 하나일 때만 준다
 // (직결은 한 PC로만 가므로, 두 대가 켜져 있으면 다른 PC 방의 요청이 엉뚱한 PC로 가는 것을 막는다).
 function mergeSnapshots(list){
@@ -269,9 +269,9 @@ export async function handleRoom(request,env){
     // node: 이 PC의 고정 ID(중계가 local/remote-node.json에 저장). 없으면 예전 단일 PC 방식.
     const node=typeof payload.node==='string'&&/^[0-9a-f-]{8,64}$/.test(payload.node)?payload.node:null;
     await ensureStateTable(env.DB);
-    let previousApprovals=[],previousQuestions=[];
-    if((env.onNewApproval||env.onNewQuestion)&&payload.snapshot){
-      try{const old=node?await env.DB.prepare('SELECT data FROM remote_node_state WHERE node=?').bind(node).first():await env.DB.prepare('SELECT data FROM remote_state WHERE id=1').first();const previous=JSON.parse(old?.data||'{}');previousApprovals=previous.approvals||[];previousQuestions=previous.questions||[];}catch{}
+    let previousApprovals=[],previousQuestions=[],previousJobs=[];
+    if((env.onNewApproval||env.onNewQuestion||env.onJobDone)&&payload.snapshot){
+      try{const old=node?await env.DB.prepare('SELECT data FROM remote_node_state WHERE node=?').bind(node).first():await env.DB.prepare('SELECT data FROM remote_state WHERE id=1').first();const previous=JSON.parse(old?.data||'{}');previousApprovals=previous.approvals||[];previousQuestions=previous.questions||[];previousJobs=previous.jobs||[];}catch{}
     }
     const actions=[];
     if(!payload.heartbeat){
@@ -329,6 +329,15 @@ export async function handleRoom(request,env){
     if(env.onNewQuestion&&Array.isArray(payload.snapshot?.questions)){
       const previous=new Set(previousQuestions.map(item=>item.id));
       for(const item of payload.snapshot.questions)if(item?.id&&ids.has(item.room)&&!previous.has(item.id))env.onNewQuestion(item);
+    }
+    if(env.onJobDone&&Array.isArray(payload.snapshot?.jobs)){
+      await env.DB.prepare('CREATE TABLE IF NOT EXISTS remote_job_notifications (room TEXT NOT NULL, job_id TEXT NOT NULL, PRIMARY KEY(room,job_id))').run();
+      for(const job of payload.snapshot.jobs){
+        if(!job||!ids.has(job.room)||!job.summarySeq||job.id==null)continue;
+        const inserted=await env.DB.prepare('INSERT OR IGNORE INTO remote_job_notifications(room,job_id) VALUES(?,?) RETURNING job_id').bind(job.room,String(job.id)).first();
+        const before=previousJobs.find(item=>item.room===job.room&&String(item.id)===String(job.id));
+        if(inserted&&(!before||!before.summarySeq))env.onJobDone(job);
+      }
     }
     const newestReply=env.onNewReply&&payload.events.findLast((event,index)=>{
       const age=Date.now()-Date.parse(event.created);

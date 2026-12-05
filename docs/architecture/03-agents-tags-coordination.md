@@ -80,6 +80,31 @@
 - 종료는 `endCoordination(plan, kind)`가 `⏹ 조율 종료 · 합의 완료 / 사용자 중단 / N라운드 소진`으로 표시한다. 중단·소진이면 마지막 발언자에게 `[조율 정리 요청]`을 보내 합의된 점·남은 이견·실행 여부를 한 번 정리시킨다(작업 시작 금지). 회의 합의는 허브의 종료 표시 다음에 정리 요청을 한 번 보내고, 작업 합의는 작업 보고로 대신한다.
 - 변경 없는 동의는 note를 정확히 `[AGREED]`로만 쓰게 하고, 이때 앞 라운드에서 정한 files·work를 유지한다.
 
+## 3.4c 협업 작업 묶음과 완료 알림 (`hub.cjs` `checkCollabJobs`, 오퍼스)
+- **왜:** 예전에는 각 에이전트가 자기 일만 끝내고 다른 사람이 끝났는지 몰랐어요. 그래서 "다 끝났다"를 아무도 사용자에게 알리지 않았어요. 한도가 끝난 에이전트의 일(예: agy 소네트의 `plan.md`)은 열린 채 남았어요 (사용자 요청 seq 5648).
+- **묶음 단위:** 한 사용자 요청 seq에서 생긴 작업이 한 묶음이에요. 기준은 `handoff_tasks.job_seq`예요.
+  - 조율로 배정된 작업은 `recordCoordinated`가 요청 seq를 넣어요.
+  - `[[DELEGATE]]`로 만든 위임 작업은 그 턴의 `relay_root`를 넣어요.
+  - 작업이 2개 이상일 때만 묶음으로 봐요 (`JOB_MIN_TASKS`). 혼자 하는 일에는 알림을 보내지 않아요. 이 기능 이전의 작업은 `job_seq`가 비어 있어 대상이 아니에요.
+- **작업 상태 판정 (`jobTaskState`):**
+  - 작업 카드가 `done`이면 완료예요.
+  - 조율 작업은 `HANDOFF_COMPLETE`로 닫히는 일이 드물어요. 그래서 실행 턴이 끝났고, 담당이 같은 방에서 대기·실행 중인 턴이나 `WAIT`나 답을 기다리는 질문이 없으면 완료로 봐요. 검증자가 있는 위임 작업은 이렇게 보지 않고, 검증을 거쳐 `done`이 되어야 완료예요.
+  - 담당의 한도가 0%이면 `blocked:quota`예요. 실행이 실패하면 그 이유로 `blocked`예요.
+- **재배정:** 5초마다 검사해요.
+  - 한도 소진은 바로, 실행 실패는 60초 동안 이어지면 재배정해요.
+  - 같은 방에서 승인·미정지·한도가 남은 에이전트를 골라요. 이 묶음에서 아직 일하지 않는 사람을 먼저 골라요.
+  - 받은 사람에게 이어서 할 일, 파일 범위, "이미 된 부분은 반복하지 말 것"을 담은 지정 메시지를 보내요. 작업 소유자와 실행 전달도 그 사람으로 옮겨요.
+  - 작업마다 **한 번만** 옮겨요 (`collab_job_reassign`).
+  - 받을 사람이 없으면 `no_available_agent`로 막힘 표시를 하고, 묶음은 `blocked`가 돼요. 일시정지된 담당은 사용자가 멈춘 것이라 옮기지 않아요.
+- **완료:** 모든 작업이 완료면 허브가 `system:job:<room>` 이름으로 정리 메시지를 한 번 남겨요.
+  - 정리 메시지는 request `job-summary:<seq>`이고, 첫 줄은 `@나 협업 작업이 모두 끝났어요: …`예요. `collab_jobs.summary_seq`에 저장해서 재시작해도 반복하지 않아요.
+  - 이어서 한도가 남은 참여자 한 명에게 그 메시지를 전달해 결과를 사람이 읽기 좋게 정리하게 해요.
+  - 끝났다고 본 열린 조율 작업은 `job_auto_complete`로 닫아요.
+- **에이전트가 서로의 상태를 아는 방법:** 묶음에 참여한 에이전트의 턴 프롬프트에 `Collaborative job #<seq>: 이름 #작업 상태 (이유); …` 블록이 들어가요. 전체 완료 선언은 허브가 하니 각자 하지 말라는 안내도 함께 들어가요.
+- **외부 계약:** `/state.jobs` = `[{id, room, title, status:running|blocked|done, startedAt, doneAt, summarySeq, tasks:[{id, owner, status:open|working|done|blocked|reassigned, reason, reassignedTo}]}]`예요. 방마다 최근 20개예요.
+  - 옮겨진 작업은 owner가 원래 담당이고, 끝나기 전까지 `reassigned`예요. reason에는 현재 상태가 들어가요.
+  - 원격 Site에는 `remote-sync.cjs`가 같은 모양으로 스냅샷 `jobs`에 실어요. Site는 `summarySeq`가 생길 때 `job_done` 푸시를 보내요 (테라).
+
 ## 3.5 아키텍처 문서 자동 관리 (`archDocs`)
 - 앱 설정(`local/app-settings.json`의 `archDocs`, 기본 켜짐, 앱 설정 > 실행 · 연결에서 토글, `set_app_setting` 액션)으로 켜고 끈다.
 - 켜져 있으면 DEV 모드 턴마다 `ensureArchitectureDocs(project)`가 작업 폴더에 `ARCHITECTURE.md`가 없을 때 목차 틀을 만든다(첫 줄 `<!-- agent-room:architecture-skeleton -->`). 정책 문구에 "목차와 영역 문서를 읽고, 바꾸면 같은 변경에서 영역 문서를 갱신하고, 틀 표시가 남아 있으면 코드를 읽고 채운 뒤 표시를 지우라"는 지시가 들어간다.

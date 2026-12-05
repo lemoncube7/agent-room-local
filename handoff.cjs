@@ -35,6 +35,9 @@ function createHandoff({db,all,one,run,member,notify,startAccepted,isLocalNode=(
   if(!hasCol('execution_seq'))db.exec('ALTER TABLE handoff_tasks ADD COLUMN execution_seq INTEGER');
   if(!hasCol('execution_member'))db.exec('ALTER TABLE handoff_tasks ADD COLUMN execution_member TEXT');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS handoff_execution ON handoff_tasks(execution_seq,execution_member)');
+  // Collaborative job (협업 작업 묶음): the user request seq a task was spawned from. Tasks sharing it form one job.
+  if(!hasCol('job_seq'))db.exec('ALTER TABLE handoff_tasks ADD COLUMN job_seq INTEGER');
+  db.exec('CREATE INDEX IF NOT EXISTS handoff_job ON handoff_tasks(job_seq)');
   function execution(task){
     if(task.status==='done')return {...task,execution_state:'done',execution_reason:null};
     if(task.status==='verifying')return {...task,execution_state:'verifying',execution_reason:null};
@@ -54,8 +57,8 @@ function createHandoff({db,all,one,run,member,notify,startAccepted,isLocalNode=(
   // Called inside the coordination transaction. The execution is the original room delivery.
   function recordCoordinated(room,seq,owner,next,files){
     const updated=now();
-    const result=run(`INSERT OR IGNORE INTO handoff_tasks(room,title,summary,next,owner,status,revision,updated,files,mesh_uid,execution_seq,execution_member)
-      VALUES(?,?,'',?,?,'open',1,?,?,lower(hex(randomblob(16))),?,?)`,room,next.slice(0,120),next,owner,updated,files,seq,owner);
+    const result=run(`INSERT OR IGNORE INTO handoff_tasks(room,title,summary,next,owner,status,revision,updated,files,mesh_uid,execution_seq,execution_member,job_seq)
+      VALUES(?,?,'',?,?,'open',1,?,?,lower(hex(randomblob(16))),?,?,?)`,room,next.slice(0,120),next,owner,updated,files,seq,owner,seq);
     if(result.changes)run('INSERT INTO handoff_history(task,action,actor,note,created) VALUES(?,?,?,?,?)',Number(result.lastInsertRowid),'handoff_create','human:'+room,'coordination:'+seq,updated);
   }
   function history(id,room){

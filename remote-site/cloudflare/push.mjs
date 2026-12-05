@@ -73,6 +73,7 @@ export function cleanPreview(text){
 }
 
 export async function sendReplyPush(db,ownerHash,subject,event,send=fetch,onlyEndpoint=null){
+  if(event?.kind==='job_done')event={...event,id:String(event.jobId??event.id??''),name:'협업 작업 완료',text:event.title||'요청하신 작업이 끝났어요.'};
   const {results}=await db.prepare('SELECT endpoint,p256dh,auth FROM remote_push_subscriptions WHERE owner_hash=? AND expires_at>? AND (? IS NULL OR endpoint=?)').bind(ownerHash,Date.now(),onlyEndpoint,onlyEndpoint).all();
   if(!results.length)return {accepted:0,failed:0};
   const {private_jwk,public_key}=await signingKey(db);

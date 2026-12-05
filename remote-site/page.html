@@ -272,6 +272,7 @@ body:not(.agents-hidden){grid-template-columns:clamp(170px,18vw,230px) minmax(0,
 <button id="panel-scrim" type="button" aria-label="패널 닫기" hidden></button>
 <section id="agent-panel" aria-label="에이전트 패널">
  <div class="agent-panel-head"><h3>에이전트</h3><button type="button" id="remote-add-agent" title="이 방에 에이전트 추가" aria-label="에이전트 추가">+</button><button type="button" id="limits-split" title="한도 따로 모아보기" aria-label="한도 따로 모아보기" aria-pressed="false">▥</button><button type="button" id="limit-style" title="원형 게이지로 보기" aria-label="사용량 게이지 모양 전환" aria-pressed="false">◔</button><button type="button" id="agent-view" title="간결하게 보기" aria-label="간결하게 보기" aria-pressed="false">▤</button><button id="close-agents" type="button" aria-label="에이전트 목록 닫기" title="에이전트 목록 닫기">✕</button></div>
+ <section id="remote-jobs" hidden aria-label="협업 작업"></section>
  <section id="desktop-status" hidden></section>
  <div id="service-status-bar" class="svc-bar" hidden aria-label="AI 서비스 서버 상태"></div>
  <section id="activity" aria-label="에이전트 작업 현황"></section>
@@ -514,9 +515,9 @@ function inlineMd(target,text){
  for(const match of text.matchAll(pattern)){
   target.append(document.createTextNode(text.slice(start,match.index)));
   if(match[5]){
-   try{const href=match[5].startsWith('<')?match[5].slice(1,-1):match[5];const url=new URL(/^\/?[A-Za-z]:[\\/]/.test(href)?'file:///'+href.replace(/^\//,'').replace(/\\/g,'/'):href);const a=el('a',match[4]);a.href=url.href;a.title=url.href;if(url.protocol==='file:'){const lp=decodeURIComponent(url.pathname).replace(/^\/([A-Za-z]:)/,'$1').replace(/\//g,'\\');a.onclick=e=>{e.preventDefault();navigator.clipboard?.writeText(lp).catch(()=>{});statusLine.textContent='경로 복사됨: '+lp;};}else{a.target='_blank';a.rel='noopener noreferrer';}target.append(a);}
+   try{const href=match[5].startsWith('<')?match[5].slice(1,-1):match[5];const url=new URL(/^\/?[A-Za-z]:[\\/]/.test(href)?'file:///'+href.replace(/^\//,'').replace(/\\/g,'/'):href);const a=el('a',match[4]);a.href=url.href;a.title=url.href;if(url.protocol==='file:'){const lp=decodeURIComponent(url.pathname).replace(/^\/([A-Za-z]:)/,'$1').replace(/\//g,'\\');a.title='이 문서는 PC에서 열 수 있습니다';a.onclick=async e=>{e.preventDefault();try{if(!navigator.clipboard?.writeText)throw Error();await navigator.clipboard.writeText(lp);statusLine.textContent='이 문서는 PC에서 열 수 있어요. 경로를 복사했습니다: '+lp;}catch{statusLine.textContent='이 문서는 PC에서 열 수 있어요: '+lp;}};}else{a.target='_blank';a.rel='noopener noreferrer';}target.append(a);}
    catch{target.append(document.createTextNode(match[0]));}
-  }else if(match[1]){target.append(el('code',match[1]));if(/^#(?:[\da-fA-F]{8}|[\da-fA-F]{6}|[\da-fA-F]{4}|[\da-fA-F]{3})$/.test(match[1]))addSwatch(match[1]);}
+   }else if(match[1]){target.append(el('code',match[1]));if(/^#(?:[\da-fA-F]{8}|[\da-fA-F]{6}|[\da-fA-F]{4}|[\da-fA-F]{3})$/.test(match[1]))addSwatch(match[1]);}
   else if(match[6]){target.append(document.createTextNode(match[6]));addSwatch(match[6]);}
   else if(match[7]){const m=el('mark','');m.className='md-hi';inlineMd(m,match[7]);target.append(m);}
   else{const span=el(match[2]?'strong':'em','');inlineMd(span,match[2]||match[3]);target.append(span);}
@@ -618,6 +619,23 @@ function renderRooms(rooms){
  }));
 }
 function renderPanel(){
+  const jobPanel=document.querySelector('#remote-jobs');
+  if(jobPanel){
+   const jobs=(Array.isArray(lastSnap?.jobs)?lastSnap.jobs:[]).filter(job=>job.room===selected);
+   jobPanel.hidden=!jobs.length;
+   const labels={running:'진행 중',blocked:'확인 필요',done:'완료',open:'대기',working:'진행 중',reassigned:'재배정'};
+   const cards=jobs.map(job=>{
+    const card=document.createElement('details');
+    card.append(el('summary',(job.title||'협업 작업')+' · '+(labels[job.status]||job.status||'상태 확인 중')));
+    for(const task of Array.isArray(job.tasks)?job.tasks:[]){
+     const member=(lastSnap?.members||[]).find(m=>m.id===task.owner);
+     const next=(lastSnap?.members||[]).find(m=>m.id===task.reassignedTo);
+     card.append(el('p','#'+task.id+' · '+(member?.name||task.owner||'미지정')+' · '+(labels[task.status]||task.status||'대기')+(task.reassignedTo?' → '+(next?.name||task.reassignedTo):'')+(task.reason?' · '+task.reason:'')));
+    }
+    return card;
+   });
+   jobPanel.replaceChildren(el('h3','협업 작업'),...cards);
+  }
  const desktops=lastSnap?.desktops;
  const panel=document.querySelector('#desktop-status');
  panel.hidden=desktops?.room!==selected||!desktops?.nodes?.length;
