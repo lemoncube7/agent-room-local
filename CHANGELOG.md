@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.0.78
+- 에이전트 카드에 5분간 진행 갱신이 없을 때 알림과 상태 재확인·계속 대기 동작 추가
+- 저장 가능한 원격 승인에 항상 허용 추가 및 최초 요청 승인과 이후 규칙 재사용 처리
+- 설명이 붙은 CALL 태그를 최종 답변과 중간 보고에서 인식하고 인용문·코드 블록 예시는 보존
+- 상주 서브에이전트 위임 지침 복구 및 Cloudflare 설정 회귀 테스트 보완
+
 ## v1.0.77
 - 업데이트 중 작업 스케줄러가 `cmd.exe`/`node.exe`를 직접 띄워 검은 콘솔 창이 보이던 문제를 `conhost.exe --headless`로 해결(`updater.cjs`, `update.ps1`)
 - Codex App Server(`codex-app-server.cjs`, `managed-codex.cjs`) 실행·재개 시 `approvalPolicy: 'never'`를 함께 전달해 `dev` 모드 파일 쓰기/명령 실행이 `-32601` 승인 거절로 막히지 않도록 수정

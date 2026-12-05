@@ -741,9 +741,10 @@ function renderPanel(){
  }
  appBox.replaceChildren(...(lastSnap?.approvals||[]).filter(item=>item.room===selected&&!optimisticHidden.has('a:'+item.id)).map(item=>{
   const box=document.createElement('div'),roomName=lastRooms.find(r=>r.id===item.room)?.name||'',btns=document.createElement('footer');
-  const decide=allow=>()=>void sendControl({room:item.room,control:'approval_decide',id_target:item.id,allow},'a:'+item.id);
+  const decide=(allow,always=false)=>()=>void sendControl({room:item.room,control:'approval_decide',id_target:item.id,allow,...(always?{always:true}:{})},'a:'+item.id);
   const deny=el('button','거부'),allow=el('button','이번만 허용');deny.type='button';allow.type='button';
   deny.onclick=decide(false);allow.onclick=decide(true);btns.append(deny,allow);
+  if(item.rule){const always=el('button','항상 허용');always.type='button';always.title='이 에이전트의 이 규칙을 이후에도 허용: '+item.rule;always.onclick=decide(true,true);btns.append(always);}
   for(const b of btns.children)b.disabled=[...controlRequests.values()].some(entry=>entry.target===item.id);
   box.append(el('strong',item.name+' · '+item.tool+' 실행 허용 요청'),el('small',' '+roomName),el('pre',item.input),btns);
   return box;

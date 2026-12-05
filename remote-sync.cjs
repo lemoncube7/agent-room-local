@@ -90,7 +90,7 @@ async function main(){
         updateProgress:state.updateProgress?.phase==='running'?{phase:'running'}:null,
         members:(state.members||[]).filter(m=>allowed.has(m.room)&&m.state!=='disconnected').map(({id,room,name,state:st,provider,model,paused,busy,progress,conflict,cliError,effort,role,parent})=>({id,room,name,state:st,provider,model,paused,busy,progress,conflict,cliError,effort,role,parent})),
         questions:(state.questions||[]).filter(q=>allowed.has(q.room)),
-        approvals:(state.approvals||[]).filter(a=>allowed.has(a.room)).map(({id,room,name,tool,input,created})=>({id,room,name,tool,input:String(input||'').slice(0,800),created})),
+        approvals:(state.approvals||[]).filter(a=>allowed.has(a.room)).map(({id,room,name,tool,input,rule,created})=>({id,room,name,tool,input:String(input||'').slice(0,800),rule:rule||null,created})),
         deliveries,
         deliveryHistory:(state.deliveryHistory||[]).filter(h=>state.messages.some(m=>m.seq===h.seq&&allowed.has(m.room)&&!m.recipient&&!m.retracted&&m.seq>selection.find(x=>x.room===m.room).since)),
         desktops:state.mesh?.enabled&&allowed.has(state.mesh.room)?{room:state.mesh.room,host:state.mesh.hostNodeId,tasks:(state.tasks||[]).filter(t=>t.room===state.mesh.room&&t.status!=='done').slice(0,40).map(({id,title,next,owner_node,status,revision})=>({id,title,next,owner_node,status,revision})),nodes:state.mesh.nodes.map(({node_id,label,last_seen,report})=>({node_id,label,last_seen,report}))}:null,
@@ -141,8 +141,8 @@ async function main(){
               try{
                 const allowedControls=['approval_decide','retry_agent','pause_agent','room_ranking','create','rename_room','edit_agent','set_work_mode','answer_question','dismiss_question','new_agent','set_agent_parent'];
                 if(!allowedControls.includes(ctrl.control))throw Object.assign(Error('Unsupported control'),{status:400});
-                const {control,name,id,answer,allow,participant,paused,enabled,mode,mainMember,model,effort,role,workMode,provider,parent}=ctrl;
-                const result=await request(hub.url+'/tool',post({Authorization:'Bearer '+hub.token},{action:'remote_control',room:command.room,control,name,id,answer,allow,participant,paused,enabled,mode,mainMember,model,effort,role,workMode,provider,parent,request:command.id}));
+                const {control,name,id,answer,allow,always,participant,paused,enabled,mode,mainMember,model,effort,role,workMode,provider,parent}=ctrl;
+                const result=await request(hub.url+'/tool',post({Authorization:'Bearer '+hub.token},{action:'remote_control',room:command.room,control,name,id,answer,allow,always,participant,paused,enabled,mode,mainMember,model,effort,role,workMode,provider,parent,request:command.id}));
                 ok=result.scheduled?'scheduled':true;
               }catch(error){if(error.status!==400&&error.status!==403)throw error;}
             }

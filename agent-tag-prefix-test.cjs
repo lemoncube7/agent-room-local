@@ -1,0 +1,12 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const source=fs.readFileSync(require('node:path').join(__dirname,'hub.cjs'),'utf8');
+const extract=(a,b)=>source.slice(source.indexOf(a),source.indexOf(b,source.indexOf(a)));
+const code=extract('function splitAgentTagLines(', 'function parseTextTool(')+extract('function expandRoutingTagPrefixes(', 'const mirrorTags=')+extract('function normalizeTagTargets(', 'function clipContext(');
+const place=vm.runInNewContext(code+';placeAgentTags');
+const allowed=new Set(['CALL','AFTER','TO','FORWARD','NEXT']);const peers=[{name:'테라 6.1',id:'id1'}];
+const out=place('[[CALL:테라 6.1]] 부탁합니다',allowed,peers);
+assert.equal(out,'[[CALL:id1]]\n부탁합니다');
+assert.equal(place('  [[ call : 테라 6.1 ]] 설명',allowed,peers),'[[CALL:id1]]\n설명');
+for(const text of ['> [[CALL:테라 6.1]] 예시','```\n[[CALL:테라 6.1]] 예시\n```','문장 [[CALL:테라 6.1]] 예시'])assert.equal(place(text,allowed,peers),text);
+console.log('Passed: routing tag prefix and literal examples.');

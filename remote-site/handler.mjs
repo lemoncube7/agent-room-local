@@ -399,7 +399,7 @@ export async function handleRoom(request,env){
         if(!validParent(payload.parent)||payload.parent===payload.participant)return json({error:'Invalid parent agent'},400);
       }
       const parentVal='parent' in payload?(payload.parent||null):undefined;
-      storedText=JSON.stringify({__control:true,provider:payload.provider,name:payload.name,model:payload.model,effort:payload.effort,role:payload.role,...(parentVal!==undefined?{parent:parentVal}:{}),control:payload.control,id:payload.id_target,answer:payload.answer,allow:payload.allow,participant:payload.participant,paused:payload.paused,enabled:payload.enabled,mode:payload.mode,mainMember:payload.mainMember,workMode:payload.workMode});
+      storedText=JSON.stringify({__control:true,provider:payload.provider,name:payload.name,model:payload.model,effort:payload.effort,role:payload.role,...(parentVal!==undefined?{parent:parentVal}:{}),control:payload.control,id:payload.id_target,answer:payload.answer,allow:payload.allow,...(payload.always===true?{always:true}:{}),participant:payload.participant,paused:payload.paused,enabled:payload.enabled,mode:payload.mode,mainMember:payload.mainMember,workMode:payload.workMode});
     }
   }else{
     const rawAttachments=Array.isArray(payload.attachments)?payload.attachments:[];

@@ -2,6 +2,8 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {DatabaseSync}=require('node:sqlite');
+const {timingSafeEqual}=require('node:crypto');
+if(typeof crypto?.subtle?.timingSafeEqual!=='function')crypto.subtle.timingSafeEqual=(a,b)=>timingSafeEqual(new Uint8Array(a),new Uint8Array(b));
 const {createSetup}=require('./cloudflare-setup.cjs');
 const {pathToFileURL}=require('node:url');
 async function main(){

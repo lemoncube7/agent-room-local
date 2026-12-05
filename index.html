@@ -1651,6 +1651,52 @@ function renderServiceStatus(statusMap){
   return a;
  }));
 }
+const stalledAgentDelay=5*60*1000;
+const stalledAgentObservations=new Map();
+function stalledAgentNotice(member,blocked,now=Date.now()){
+ const id=member.id;
+ if(!member.busy||member.paused||blocked){
+  stalledAgentObservations.delete(id);
+  return null;
+ }
+ const updatedAt=Number(member.progress?.updatedAt||member.progress?.startedAt);
+ const stamp=Number.isFinite(updatedAt)&&updatedAt>0?updatedAt:0;
+ let observation=stalledAgentObservations.get(id);
+ if(!observation||observation.stamp!==stamp){
+  observation={stamp,since:stamp&&stamp<=now?stamp:now,dismissed:false};
+  stalledAgentObservations.set(id,observation);
+ }
+ return !observation.dismissed&&now-observation.since>=stalledAgentDelay?observation:null;
+}
+function appendStalledAgentNotice(row,member,blocked){
+ const observation=stalledAgentNotice(member,blocked);
+ if(!observation)return;
+ const box=document.createElement('div');
+ box.className='preset-row';
+ const message=el('span','5분 이상 진행 소식이 없어요.');
+ message.setAttribute('role','status');
+ const retry=el('button','다시 시도'), keep=el('button','계속 대기');
+ retry.type=keep.type='button';
+ retry.title='상태를 다시 확인하고, 실패한 작업만 재시도합니다.';
+ keep.onclick=()=>{
+  observation.dismissed=true;
+  box.remove();
+ };
+ retry.onclick=async()=>{
+  retry.disabled=true;
+  await refresh();
+  if(serverLost||fallbackMode){err('PC 연결을 확인한 뒤 다시 시도해 주세요.');retry.disabled=false;return;}
+  const latest=snapshot?.members?.find(item=>item.id===member.id&&item.room===member.room);
+  if(latest&&!latest.busy&&!latest.paused&&(latest.state==='start_failed'||latest.cliError)){
+   await control({action:'retry_agent',room:member.room,participant:member.id});
+  }else if(latest?.busy){
+   err('아직 작업 중입니다. 실행을 중단하지 않았어요.');
+  }
+  retry.disabled=false;
+ };
+ box.append(message,retry,keep);
+ row.append(box);
+}
 function renderActivity(members,messages,mainMember){
  renderServiceStatus(snapshot?.serviceStatus);
  const box=byId('activity');
@@ -1760,6 +1806,7 @@ function renderActivity(members,messages,mainMember){
    row.append(head);
    if(parent){row.classList.add('subagent');const sub=el('div','↳ '+parent.name+'의 '+(m.sub_kind==='task'?'임시 작업자':'상주 서브에이전트'));sub.className='act-parent';row.append(sub);}
    row.append(step);
+   appendStalledAgentNotice(row,m,Boolean(pendingApproval||m.conflict||fallbackMode||serverLost));
    // One-click recovery right next to the error, no menu digging.
    if(m.cliError&&!m.busy){
     const code=String(m.cliError.code||'');
