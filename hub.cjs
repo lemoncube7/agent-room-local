@@ -1010,6 +1010,7 @@ async function planReplies(plan){
           '## 1. Hard rules (apply first)',
           '- An agent named in the message (or clearly meant by recentMessages, e.g. "쟤", "이어서") gets rank 1, even if it is working.',
           '- Include every roster name exactly once.',
+          '- Short answer to a question: when the message is a brief yes/no or go-ahead ("어", "응", "네", "해", "올려", "아니", "ok") and a recent agent message asked the user a question or offered to do something, give rank 1 only to the agent that asked, even if it asked in plain text, other agents posted around it, or another agent is the lead or parent. If several asked, choose the latest one.',
           '- Do not give rank 1 to an agent only because it is busy with earlier work or appears in recentMessages. An agent that this message does not address, and whose ongoing work it does not change, gets rank 0 (it keeps working without a new turn).',
           '- See "This judgement" at the end for whether the message is from the user or an agent.',
           '',

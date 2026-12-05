@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.0.77
+- 업데이트 중 작업 스케줄러가 `cmd.exe`/`node.exe`를 직접 띄워 검은 콘솔 창이 보이던 문제를 `conhost.exe --headless`로 해결(`updater.cjs`, `update.ps1`)
+- Codex App Server(`codex-app-server.cjs`, `managed-codex.cjs`) 실행·재개 시 `approvalPolicy: 'never'`를 함께 전달해 `dev` 모드 파일 쓰기/명령 실행이 `-32601` 승인 거절로 막히지 않도록 수정
+- 자동순위 판정 프롬프트에 직전 질문 에이전트의 짧은 승낙·거절 우선 배정 지침 추가(`hub.cjs`)
+- 업데이트 완료/실패 배너에 완료 시각 표시 추가(`index.html`)
+
 ## v1.0.76
 - 사용 길잡이 방 시작 시 개발(`dev`) 모드 1회 자동 전환(사용자 변경 보존), 질문 카드 객관식/OX 선호 지침, 방 전체 권한 일괄 해제 및 서버 상태 오류만 표시
 - `setup-check.cjs` 기본 `사용 길잡이` 등록 및 `README.md` 설치 절차 보강

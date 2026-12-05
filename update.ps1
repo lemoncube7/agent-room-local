@@ -33,11 +33,18 @@ function Start-RoomHub {
     if ($inJob) {
         try {
             $tn = 'AgentRoomHub_' + [guid]::NewGuid().ToString('N').Substring(0,8)
-            $act = New-ScheduledTaskAction -Execute $NodePath -Argument ('"' + $hubScript + '"') -WorkingDirectory $PSScriptRoot
+            $conhost = Join-Path $env:SystemRoot 'System32\conhost.exe'
+            $act = New-ScheduledTaskAction -Execute $conhost -Argument ('--headless "' + $NodePath + '" "' + $hubScript + '"') -WorkingDirectory $PSScriptRoot
             $set = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
             Register-ScheduledTask -TaskName $tn -Action $act -Settings $set -Force | Out-Null
             Start-ScheduledTask -TaskName $tn
-            Start-Sleep -Milliseconds 600
+            for ($i = 0; $i -lt 60; $i++) {
+                Start-Sleep -Milliseconds 250
+                $st = (Get-ScheduledTask -TaskName $tn -ErrorAction SilentlyContinue).State
+                $lr = (Get-ScheduledTaskInfo -TaskName $tn -ErrorAction SilentlyContinue).LastTaskResult
+                if ($st -eq 'Running' -or ($lr -ne $null -and $lr -ne 267011)) { break }
+            }
+            Start-Sleep -Milliseconds 400
             Unregister-ScheduledTask -TaskName $tn -Confirm:$false -ErrorAction SilentlyContinue
             $escHub = [regex]::Escape($hubScript)
             $started = Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.ProcessId -ne $HubId -and $_.CommandLine -match $escHub } | Sort-Object CreationDate -Descending | Select-Object -First 1

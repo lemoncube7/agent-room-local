@@ -826,7 +826,8 @@ function renderUpdateNotice(progress,disconnected=false){
  let phase='', title='', detail='', noticeKey='';
  if(terminal){
   phase=progress.phase;
-  title=phase==='done'?'업데이트 완료 · '+progress.target:'업데이트 실패';
+  const atText=progress.at?' ('+new Date(progress.at).toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false})+')':'';
+  title=(phase==='done'?'업데이트 완료 · '+progress.target:'업데이트 실패')+atText;
   detail=phase==='done'?'새 버전으로 앱에 다시 연결됐어요.'+recoverySummary():progress.error||progress.detail;
   noticeKey=phase+':'+progress.at;
   if(request)rememberUpdate(null);

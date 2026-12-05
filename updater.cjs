@@ -44,7 +44,8 @@ function updaterLaunchCommand(rootDir, updateLog, powershell, tag) {
     '-NodePath', '"' + process.execPath + '"'
   ].join(' ');
   const cmdExe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'cmd.exe');
-  const cmdArgs = '/d /c ""' + powershell + '" ' + args + ' > "' + updateLog + '" 2> "' + updateLog + '.err""';
+  const conhostExe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'conhost.exe');
+  const conhostArgs = '--headless "' + cmdExe + '" /d /c ""' + powershell + '" ' + args + ' > "' + updateLog + '" 2> "' + updateLog + '.err""';
   return [
     '$inJob = $false;',
     'try {',
@@ -54,7 +55,7 @@ function updaterLaunchCommand(rootDir, updateLog, powershell, tag) {
     'if ($inJob) {',
     '  try {',
     "    $tn = 'AgentRoomUpdater_' + [guid]::NewGuid().ToString('N').Substring(0,8);",
-    '    $act = New-ScheduledTaskAction -Execute ' + quote(cmdExe) + ' -Argument ' + quote(cmdArgs) + ' -WorkingDirectory ' + quote(rootDir) + ';',
+    '    $act = New-ScheduledTaskAction -Execute ' + quote(conhostExe) + ' -Argument ' + quote(conhostArgs) + ' -WorkingDirectory ' + quote(rootDir) + ';',
     '    $set = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries;',
     '    Register-ScheduledTask -TaskName $tn -Action $act -Settings $set -Force | Out-Null;',
     '    Start-ScheduledTask -TaskName $tn;',

@@ -999,11 +999,12 @@ async function runCodex(project, prompt, session, provider='codex',model=null,ef
   if(provider==='codex'&&!options.rank&&options.inboxFile){
     const args=[...prefix];
     if(codexArgs[0]==='-c')args.push(...codexArgs.slice(0,2));
-    args.push('-c','sandbox_mode='+JSON.stringify(permission==='chat'?'read-only':permission==='full'?'danger-full-access':'workspace-write'));
+    const appSandbox=permission==='chat'?'read-only':permission==='full'?'danger-full-access':'workspace-write';
+    args.push('-c','sandbox_mode='+JSON.stringify(appSandbox),'-c','approval_policy="never"');
     const interim=createCodexInterim(options.interimFile);
     try{
       const result=await require('./codex-app-server.cjs').runAppServer({
-        file,args,project,env:cliEnv(),session,prompt,model,effort,inbox:options.inboxFile,sandbox:permission==='chat'?'read-only':permission==='full'?'danger-full-access':'workspace-write',
+        file,args,project,env:cliEnv(),session,prompt,model,effort,inbox:options.inboxFile,sandbox:appSandbox,approvalPolicy:'never',
         onItem(method,item){
           const type=item.type.replace(/[A-Z]/g,letter=>'_'+letter.toLowerCase());
           const progress=describeStreamProgress({type:method.replace('/','.'),item:{...item,type}});
