@@ -220,6 +220,11 @@ body:not(.agents-hidden){grid-template-columns:clamp(170px,18vw,230px) minmax(0,
 @media(max-width:720px){.agent-panel-head button{width:44px;height:44px}}
 .remote-site-version{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
 #agent-panel.compact-view .act-meta,#agent-panel.compact-view .act-step{display:none}
+#agent-panel.compact-view .act-card{padding:6px 8px;gap:3px}
+.act-card.subagent{margin-left:18px;border-left:2px dashed var(--line)}
+.limit-strip{display:grid;gap:6px;margin-bottom:8px}
+.limit-strip .pool{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:6px 8px;display:grid;gap:4px}
+.limit-strip .pool-title{font-size:11.5px;font-weight:600;color:var(--muted)}
 .svc-bar{display:flex;flex-wrap:wrap;gap:5px;padding:0 12px 8px}.svc-bar[hidden]{display:none}
 .svc-chip{display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border-radius:999px;background:var(--raised);border:1px solid var(--line);color:var(--muted);font-size:11px;text-decoration:none;line-height:1.2}
 .svc-dot{width:7px;height:7px;border-radius:50%;flex:none;background:var(--muted)}.svc-dot.ok{background:#4fd1a5}.svc-dot.warn{background:#f5c451}.svc-dot.err{background:#ff7b72}
@@ -266,7 +271,7 @@ body:not(.agents-hidden){grid-template-columns:clamp(170px,18vw,230px) minmax(0,
 </main>
 <button id="panel-scrim" type="button" aria-label="패널 닫기" hidden></button>
 <section id="agent-panel" aria-label="에이전트 패널">
- <div class="agent-panel-head"><h3>에이전트</h3><button type="button" id="remote-add-agent" title="이 방에 에이전트 추가" aria-label="에이전트 추가">+</button><button type="button" id="limit-style" title="원형 게이지로 보기" aria-label="사용량 게이지 모양 전환" aria-pressed="false">◔</button><button type="button" id="agent-view" title="간결하게 보기" aria-label="간결하게 보기" aria-pressed="false">▤</button><button id="close-agents" type="button" aria-label="에이전트 목록 닫기" title="에이전트 목록 닫기">✕</button></div>
+ <div class="agent-panel-head"><h3>에이전트</h3><button type="button" id="remote-add-agent" title="이 방에 에이전트 추가" aria-label="에이전트 추가">+</button><button type="button" id="limits-split" title="한도 따로 모아보기" aria-label="한도 따로 모아보기" aria-pressed="false">▥</button><button type="button" id="limit-style" title="원형 게이지로 보기" aria-label="사용량 게이지 모양 전환" aria-pressed="false">◔</button><button type="button" id="agent-view" title="간결하게 보기" aria-label="간결하게 보기" aria-pressed="false">▤</button><button id="close-agents" type="button" aria-label="에이전트 목록 닫기" title="에이전트 목록 닫기">✕</button></div>
  <section id="desktop-status" hidden></section>
  <div id="service-status-bar" class="svc-bar" hidden aria-label="AI 서비스 서버 상태"></div>
  <section id="activity" aria-label="에이전트 작업 현황"></section>
@@ -286,8 +291,12 @@ document.querySelector('#device-settings').append(reloadRemote);
 const conn=document.querySelector('#conn'),roomsNav=document.querySelector('#rooms'),actBox=document.querySelector('#activity'),appBox=document.querySelector('#approvals');
 const agentView=document.querySelector('#agent-view');
 let compactAgentView=false;try{compactAgentView=localStorage.getItem('agentRoomRemoteAgentView')==='compact';}catch{}
-function applyAgentView(){document.querySelector('#agent-panel').classList.toggle('compact-view',compactAgentView);agentView.setAttribute('aria-pressed',String(compactAgentView));agentView.title=compactAgentView?'자세히 보기':'간결하게 보기';agentView.setAttribute('aria-label',agentView.title);try{localStorage.setItem('agentRoomRemoteAgentView',compactAgentView?'compact':'normal');}catch{}}
+function applyAgentView(){document.querySelector('#agent-panel').classList.toggle('compact-view',compactAgentView);agentView.setAttribute('aria-pressed',String(compactAgentView));agentView.style.color=compactAgentView?'var(--accent)':'';agentView.style.borderColor=compactAgentView?'var(--accent)':'';agentView.title=compactAgentView?'자세히 보기':'간결하게 보기';agentView.setAttribute('aria-label',agentView.title);try{localStorage.setItem('agentRoomRemoteAgentView',compactAgentView?'compact':'normal');}catch{}}
 agentView.onclick=()=>{compactAgentView=!compactAgentView;applyAgentView();};applyAgentView();
+const limitsSplitBtn=document.querySelector('#limits-split');
+let splitLimitView=false;try{splitLimitView=localStorage.getItem('agentRoomRemoteLimitsSplit')==='1';}catch{}
+function applyLimitsSplit(){limitsSplitBtn.setAttribute('aria-pressed',String(splitLimitView));limitsSplitBtn.style.color=splitLimitView?'var(--accent)':'';limitsSplitBtn.style.borderColor=splitLimitView?'var(--accent)':'';limitsSplitBtn.title=splitLimitView?'에이전트 카드 안에 한도 보기':'한도 따로 모아보기';limitsSplitBtn.setAttribute('aria-label',limitsSplitBtn.title);try{localStorage.setItem('agentRoomRemoteLimitsSplit',splitLimitView?'1':'0');}catch{}}
+limitsSplitBtn.onclick=()=>{splitLimitView=!splitLimitView;applyLimitsSplit();if(lastSnap)render();};applyLimitsSplit();
 const limitStyleBtn=document.querySelector('#limit-style');
 let ringLimitStyle=false;try{ringLimitStyle=localStorage.getItem('agentRoomRemoteLimitsStyle')==='ring';}catch{}
 function applyLimitStyle(){limitStyleBtn.setAttribute('aria-pressed',String(ringLimitStyle));limitStyleBtn.style.color=ringLimitStyle?'var(--accent)':'';limitStyleBtn.style.borderColor=ringLimitStyle?'var(--accent)':'';limitStyleBtn.title=ringLimitStyle?'막대 게이지로 보기':'원형 게이지로 보기';limitStyleBtn.setAttribute('aria-label',limitStyleBtn.title);try{localStorage.setItem('agentRoomRemoteLimitsStyle',ringLimitStyle?'ring':'bar');}catch{}}
@@ -643,25 +652,94 @@ function renderPanel(){
   if(/gpt|codex|o[134]/i.test(mod))return 'name-codex';
   return '';
  };
- actBox.replaceChildren(...members.map(m=>{
+ const memberIds=new Set(members.map(m=>m.id));
+ const orderedMembers=members.filter(m=>!m.parent||!memberIds.has(m.parent)).flatMap(m=>[m,...members.filter(child=>child.parent===m.id)]);
+ const parseMemberLimits=m=>{
+  const lim=m.provider?lastSnap?.limits?.[m.provider]:null;
+  const rawW=lim?.windows&&typeof lim.windows==='object'?lim.windows:null;
+  const entries=!rawW?[]:m.provider==='agy'?((!m.model||/gemini/i.test(m.model))?['gemini-5h','gemini-weekly']:['3p-5h','3p-weekly']).filter(k=>rawW[k]&&typeof rawW[k]==='object').map(k=>[k,rawW[k]]):Object.entries(rawW).filter(([,w])=>w&&typeof w==='object');
+  const parsed=entries.map(([k,w])=>{
+   const raw=w.resets_at??w.resetsAt, ms=typeof raw==='number'?(raw<1e12?raw*1000:raw):Date.parse(raw);
+   const expired=Number.isFinite(ms)&&ms<=Date.now();
+   const rem=expired?100:Math.max(0,Math.min(100,Math.round((100-(Number(w.utilization)||0)*100)*10)/10));
+   return {k,w,raw,ms,expired,rem};
+  });
+  return {lim,parsed};
+ };
+ const buildLimitsBox=(parsedLimits,updatedAt)=>{
+  const lb=document.createElement('div');lb.className='act-limits'+(ringLimitStyle?' ring':'');
+  for(const {k,w,raw,ms,expired,rem} of parsedLimits){
+   const reset=expired?'초기화됨':fmtReset(raw).replace(/\s*초기화$/,'').replace(/^(\d+)\.\s*(\d+)\.\s*/,'$1/$2 ');
+   const hoursLeft=!expired&&Number.isFinite(ms)?(ms-Date.now())/3600000:0;
+   const isWeekly=/seven_day|secondary|weekly/i.test(k);
+   const totalHours=isWeekly?168:5;
+   const elapsedHours=Math.max(0,totalHours-hoursLeft);
+   const usedPct=expired?0:Math.max(0,Math.min(100,(Number(w.utilization)||0)*100));
+   const pacePct=(!expired&&Number.isFinite(ms)&&elapsedHours>0.05)?Math.round((usedPct*totalHours)/elapsedHours):null;
+   const paceTxt=pacePct!==null?' · 속도 '+pacePct+'%':'';
+   let rateTxt='';
+   if(rem>0&&isWeekly&&hoursLeft>=24){const d=rem/(hoursLeft/24);rateTxt=' · '+(d>=10?Math.round(d):d.toFixed(1))+'%/일';}
+   else if(rem>0&&!isWeekly&&hoursLeft>=1){const h=rem/hoursLeft;rateTxt=' · '+(h>=10?Math.round(h):h.toFixed(1))+'%/h';}
+   const cls=rem<=10?'critical':rem<=25?'low':'';
+   const row=document.createElement('div');row.className='act-limit';
+   if(ringLimitStyle){
+    row.title=(winNames[k]||k)+' '+rem.toFixed(1)+'% · '+reset+' 초기화';
+    const gauge=document.createElement('div');gauge.className='act-gauge';
+    const r=14,c=2*Math.PI*r,offset=c*(1-rem/100);
+    const pctTxt=(rem>0&&rem<10?rem.toFixed(1):Math.round(rem))+'%';
+    gauge.innerHTML='<svg viewBox="0 0 36 36" aria-hidden="true"><circle class="act-ring-bg" cx="18" cy="18" r="14"/><circle class="act-ring-fill '+cls+'" cx="18" cy="18" r="14" stroke-dasharray="'+c.toFixed(2)+'" stroke-dashoffset="'+offset.toFixed(2)+'"/></svg><span class="act-gauge-val '+cls+'">'+pctTxt+'</span>';
+    const meta=document.createElement('div');meta.className='act-limit-meta';
+    const top=document.createElement('div');top.className='act-limit-row';
+    top.append(el('span',winNames[k]||k),el('span',reset));
+    const detail=(rateTxt+paceTxt).replace(/^ · /,'');
+    meta.append(top);
+    if(detail)meta.append(el('small',detail));
+    row.append(gauge,meta);
+   }else{
+    const top=document.createElement('div');top.className='act-limit-row';
+    top.append(el('span',(winNames[k]||k)+' '+rem.toFixed(1)+'%'+rateTxt+paceTxt),el('span',reset));
+    const bar=document.createElement('div');bar.className='act-bar';
+    const fill=document.createElement('i');fill.style.width=rem+'%';if(cls)fill.className=cls;
+    bar.append(fill);row.append(top,bar);
+   }
+   lb.append(row);
+  }
+  const ageTxt=fmtAge(updatedAt);
+  if(ageTxt){const age=el('div',ageTxt);age.className='act-meta';lb.append(age);}
+  return lb;
+ };
+ const stripPools=new Map();
+ if(splitLimitView){
+  for(const m of orderedMembers){
+   const {lim,parsed}=parseMemberLimits(m);
+   if(!parsed.length)continue;
+   const poolKey=m.provider==='agy'?((!m.model||/gemini/i.test(m.model))?'agy:gemini':'agy:3p'):(m.provider||m.id);
+   const poolLabel=poolKey==='codex'?'Codex':poolKey==='claude'?'Claude':poolKey==='agy:gemini'?'Antigravity · Gemini':poolKey==='agy:3p'?'Antigravity · 외부 모델':m.name;
+   if(!stripPools.has(poolKey))stripPools.set(poolKey,{label:poolLabel,parsed,updatedAt:lim?.updatedAt});
+  }
+ }
+ const stripEl=splitLimitView&&stripPools.size?(()=>{
+  const wrap=document.createElement('div');wrap.className='limit-strip';
+  for(const pool of stripPools.values()){
+   const box=document.createElement('div');box.className='pool';
+   box.append(el('div',pool.label));box.firstChild.className='pool-title';
+   box.append(buildLimitsBox(pool.parsed,pool.updatedAt));
+   wrap.append(box);
+  }
+  return wrap;
+ })():null;
+ actBox.replaceChildren(...(stripEl?[stripEl]:[]),...orderedMembers.map(m=>{
   const card=document.createElement('div');
   const cls=agentCls('',m.provider)||agentCls(m.name);
-  card.className='act-card'+(cls?' '+cls:'');
+  const parent=m.parent?(members.find(p=>p.id===m.parent)||(lastSnap?.members||[]).find(p=>p.id===m.parent)):null;
+  card.className='act-card'+(cls?' '+cls:'')+(parent?' subagent':'');
   const pa=(lastSnap?.approvals||[]).find(a=>a.room===selected&&a.name===m.name);
   const dot=document.createElement('span');
   dot.className='act-dot'+(pa||m.conflict?' approval':m.busy?' busy':m.cliError||m.state==='start_failed'?' error':'');
   const name=el('span',m.name+(mainMember?.id===m.id?' [메인]':''));
   const nb=modelBrand(m.provider,m.model);
   name.className='act-name'+(nb?' '+nb:'');name.prepend(dot);
-  const lim=m.provider?lastSnap?.limits?.[m.provider]:null;
-  const rawW=lim?.windows&&typeof lim.windows==='object'?lim.windows:null;
-  const entries=!rawW?[]:m.provider==='agy'?((!m.model||/gemini/i.test(m.model))?['gemini-5h','gemini-weekly']:['3p-5h','3p-weekly']).filter(k=>rawW[k]&&typeof rawW[k]==='object').map(k=>[k,rawW[k]]):Object.entries(rawW).filter(([,w])=>w&&typeof w==='object');
-  const parsedLimits=entries.map(([k,w])=>{
-   const raw=w.resets_at??w.resetsAt, ms=typeof raw==='number'?(raw<1e12?raw*1000:raw):Date.parse(raw);
-   const expired=Number.isFinite(ms)&&ms<=Date.now();
-   const rem=expired?100:Math.max(0,Math.min(100,Math.round((100-(Number(w.utilization)||0)*100)*10)/10));
-   return {k,w,raw,ms,expired,rem};
-  });
+  const {lim,parsed:parsedLimits}=parseMemberLimits(m);
   const head=document.createElement('div');head.className='act-head';head.append(name);
   const actions=document.createElement('div');actions.className='act-head-actions';
   if(m.provider&&m.state==='approved'){
@@ -682,7 +760,6 @@ function renderPanel(){
   const stepText=pa?'허용 요청 대기: '+pa.tool:m.conflict?'⚠ 동시 수정 주의: '+m.conflict:m.paused?'일시정지됨':m.busy?(m.progress?.task||m.progress?.step||'작업 진행 중…')+(elapsed>=2?' ('+elapsed+'초'+staleHint+')':''):m.cliError?m.cliError.message:labels[m.state]||'대기 중';
   const step=el('div',stepText);step.className='act-step';step.title=stepText;
   card.append(head);
-  const parent=m.parent?(lastSnap?.members||[]).find(p=>p.id===m.parent):null;
   if(parent){const sub=el('div','↳ '+parent.name+'의 서브에이전트');sub.className='act-meta';card.append(sub);}
   card.append(step);
   if((m.state==='start_failed'||(m.cliError&&!m.busy))&&m.provider){
@@ -691,48 +768,7 @@ function renderPanel(){
    retry.onclick=async()=>{retry.disabled=true;if(!await sendControl({control:'retry_agent',participant:m.id}))retry.disabled=false;};
    card.append(retry);
   }
-  if(parsedLimits.length){
-   const lb=document.createElement('div');lb.className='act-limits'+(ringLimitStyle?' ring':'');
-   for(const {k,w,raw,ms,expired,rem} of parsedLimits){
-    const reset=expired?'초기화됨':fmtReset(raw).replace(/\s*초기화$/,'').replace(/^(\d+)\.\s*(\d+)\.\s*/,'$1/$2 ');
-    const hoursLeft=!expired&&Number.isFinite(ms)?(ms-Date.now())/3600000:0;
-    const isWeekly=/seven_day|secondary|weekly/i.test(k);
-    const totalHours=isWeekly?168:5;
-    const elapsedHours=Math.max(0,totalHours-hoursLeft);
-    const usedPct=expired?0:Math.max(0,Math.min(100,(Number(w.utilization)||0)*100));
-    const pacePct=(!expired&&Number.isFinite(ms)&&elapsedHours>0.05)?Math.round((usedPct*totalHours)/elapsedHours):null;
-    const paceTxt=pacePct!==null?' · 속도 '+pacePct+'%':'';
-    let rateTxt='';
-    if(rem>0&&isWeekly&&hoursLeft>=24){const d=rem/(hoursLeft/24);rateTxt=' · '+(d>=10?Math.round(d):d.toFixed(1))+'%/일';}
-    else if(rem>0&&!isWeekly&&hoursLeft>=1){const h=rem/hoursLeft;rateTxt=' · '+(h>=10?Math.round(h):h.toFixed(1))+'%/h';}
-    const cls=rem<=10?'critical':rem<=25?'low':'';
-    const row=document.createElement('div');row.className='act-limit';
-    if(ringLimitStyle){
-     row.title=(winNames[k]||k)+' '+rem.toFixed(1)+'% · '+reset+' 초기화';
-     const gauge=document.createElement('div');gauge.className='act-gauge';
-     const r=14,c=2*Math.PI*r,offset=c*(1-rem/100);
-     const pctTxt=(rem>0&&rem<10?rem.toFixed(1):Math.round(rem))+'%';
-     gauge.innerHTML='<svg viewBox="0 0 36 36" aria-hidden="true"><circle class="act-ring-bg" cx="18" cy="18" r="14"/><circle class="act-ring-fill '+cls+'" cx="18" cy="18" r="14" stroke-dasharray="'+c.toFixed(2)+'" stroke-dashoffset="'+offset.toFixed(2)+'"/></svg><span class="act-gauge-val '+cls+'">'+pctTxt+'</span>';
-     const meta=document.createElement('div');meta.className='act-limit-meta';
-     const top=document.createElement('div');top.className='act-limit-row';
-     top.append(el('span',winNames[k]||k),el('span',reset));
-     const detail=(rateTxt+paceTxt).replace(/^ · /,'');
-     meta.append(top);
-     if(detail)meta.append(el('small',detail));
-     row.append(gauge,meta);
-    }else{
-     const top=document.createElement('div');top.className='act-limit-row';
-     top.append(el('span',(winNames[k]||k)+' '+rem.toFixed(1)+'%'+rateTxt+paceTxt),el('span',reset));
-     const bar=document.createElement('div');bar.className='act-bar';
-     const fill=document.createElement('i');fill.style.width=rem+'%';if(cls)fill.className=cls;
-     bar.append(fill);row.append(top,bar);
-    }
-    lb.append(row);
-   }
-   const ageTxt=fmtAge(lim?.updatedAt);
-   if(ageTxt){const age=el('div',ageTxt);age.className='act-meta';lb.append(age);}
-   card.append(lb);
-  }
+  if(!splitLimitView&&parsedLimits.length)card.append(buildLimitsBox(parsedLimits,lim?.updatedAt));
   return card;
  }));
  if(!members.length){
