@@ -27,17 +27,32 @@ self.addEventListener('push', event => {
   try { data=event.data?.json(); } catch {}
   // badge는 상태바 작은 아이콘: 흰 실루엣 PNG여야 한다(컬러 아이콘은 흰 박스로 보임).
   // tag를 방별로 둬서 같은 방 알림은 최신 것으로 교체하고, 다른 방 알림은 따로 쌓인다.
-  event.waitUntil(self.registration.showNotification(data?.title || 'Agent Room', {
+  const room=data?.room;
+  const item=data?.item;
+  const preview=typeof room==='string'&&room&&item?.id&&['message','approval','question'].includes(item.kind)
+    ? {room,kind:item.kind,id:String(item.id),title:data.title||'Agent Room',body:data.body||'',at:Date.now()} : null;
+  const save=preview?(async()=>{
+    const cache=await caches.open('agent-room-push-previews-v1');
+    const key='/__agent_room_push_preview__/'+encodeURIComponent(JSON.stringify([room,preview.kind,preview.id]));
+    await cache.put(key,new Response(JSON.stringify(preview)));
+    const keys=await cache.keys();
+    await Promise.all(keys.slice(0,Math.max(0,keys.length-64)).map(key=>cache.delete(key)));
+    const list=await self.clients.matchAll({type:'window'});
+    list.forEach(client=>client.postMessage({type:'agent-room-push-preview',preview}));
+  })().catch(()=>{}):Promise.resolve();
+  event.waitUntil(Promise.all([save,self.registration.showNotification(data?.title || 'Agent Room', {
     body: data?.body || '새 답변이 도착했어요.',
     badge: '/icons/badge.png?v=${iconVersion}',
-    tag: data?.tag || ('agent-room-' + (data?.room || 'reply')), renotify: true, timestamp: Date.now()
-  }));
+    tag: data?.tag || ('agent-room-' + (data?.room || 'reply')), renotify: true, timestamp: Date.now(),data:{room}
+  })]));
 });
 self.addEventListener('notificationclick', event => {
   event.notification.close();
   event.waitUntil(self.clients.matchAll({type: 'window', includeUncontrolled: true}).then(list => {
     const open = list.find(c => new URL(c.url).origin === self.location.origin);
-    return open ? open.focus() : self.clients.openWindow('/');
+    const room=event.notification.data?.room;
+    if(open){if(room)open.postMessage({type:'agent-room-open-push-room',room});return open.focus();}
+    return self.clients.openWindow(room?'/?pushRoom='+encodeURIComponent(room):'/');
   }));
 });
 self.addEventListener('fetch', event => {

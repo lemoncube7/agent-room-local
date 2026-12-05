@@ -1416,6 +1416,20 @@ async function runDedicatedSiteUpdate(targetTag,reason='manual'){
   if(!cfg.site)throw Error('연결된 원격 Site 주소가 없습니다.');
   if(siteUpdateJob.state==='running')return siteUpdateJob;
   if(reason==='auto'&&siteUpdateAttemptedTag===targetTag)return siteUpdateJob;
+  if(new URL(cfg.site).hostname.endsWith('.workers.dev')){
+    siteUpdateAttemptedTag=targetTag;
+    if(targetTag!=='v'+version){
+      siteUpdateJob={state:'waiting',targetTag,message:'PC 앱을 '+targetTag+'로 먼저 업데이트한 뒤 원격 Site 업데이트를 실행해 주세요.',updatedAt:Date.now()};
+      return siteUpdateJob;
+    }
+    siteUpdateJob={state:'running',targetTag,message:'기존 Cloudflare Worker와 D1을 확인하고 업데이트 중…',updatedAt:Date.now()};
+    void require('./cloudflare-setup.cjs').updateExistingWorker({root:__dirname,local,site:cfg.site}).then(result=>{
+      siteUpdateJob={state:'done',targetTag,message:'운영 Site '+result.siteVersion+' 응답 확인 완료',updatedAt:Date.now()};
+    }).catch(error=>{
+      siteUpdateJob={state:error.code==='AUTH_REQUIRED'?'waiting':'failed',targetTag,message:error.message,updatedAt:Date.now()};
+    });
+    return siteUpdateJob;
+  }
   const provider=Object.hasOwn(providerNames,cfg.siteUpdaterProvider)?cfg.siteUpdaterProvider:'codex';
   siteUpdateAttemptedTag=targetTag;
   siteUpdateJob={state:'running',targetTag,provider,message:targetTag+' 원격 Site 업데이트 전용 세션을 실행 중…',updatedAt:Date.now()};

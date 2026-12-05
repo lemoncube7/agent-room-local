@@ -88,7 +88,10 @@ export async function sendReplyPush(db,ownerHash,subject,event,send=fetch,onlyEn
   let roomName='';
   if(event.room)try{roomName=(await db.prepare('SELECT name FROM remote_rooms WHERE id=?').bind(event.room).first())?.name||'';}catch{}
   // 제목은 "보낸 사람 · 방", 본문은 태그·마크다운을 걷어 낸 미리보기. 앱 이름은 Android가 머리줄에 따로 붙인다.
-  const payload=JSON.stringify({title:event.name+(roomName?' · '+roomName:''),body:preview.length>140?preview.slice(0,140).join('')+'…':preview.join(''),room:event.room||''});
+  const payload=JSON.stringify({title:event.name+(roomName?' · '+roomName:''),body:preview.length>140?preview.slice(0,140).join('')+'…':preview.join(''),room:event.room||'',item:event.kind&&event.id?{kind:event.kind,id:event.id}:Number.isSafeInteger(event.seq)&&event.seq>0?{kind:'message',id:String(event.seq)}:undefined});
+  const topic=event.room&&(event.id||event.seq)
+    ?base64url(new Uint8Array(await crypto.subtle.digest('SHA-256',encode.encode(JSON.stringify([event.room,event.kind||'message',event.id||event.seq]))))).slice(0,32)
+    :'agent-room-reply';
   const outcomes=await Promise.allSettled(results.map(async ({endpoint,p256dh,auth})=>{
     const url=pushEndpoint(endpoint);
     if(!url)return;
@@ -96,7 +99,7 @@ export async function sendReplyPush(db,ownerHash,subject,event,send=fetch,onlyEn
     const body=p256dh&&auth?await encryptPushPayload(payload,p256dh,auth):undefined;
     const response=await send(url,{method:'POST',body,redirect:'manual',signal:AbortSignal.timeout(8000),headers:{
       Authorization:'vapid t='+await tokens.get(url.origin)+', k='+public_key,
-      TTL:'300',Urgency:'normal',Topic:'agent-room-reply',...(body?{'Content-Encoding':'aes128gcm','Content-Type':'application/octet-stream'}:{})
+      TTL:'300',Urgency:'normal',Topic:topic,...(body?{'Content-Encoding':'aes128gcm','Content-Type':'application/octet-stream'}:{})
     }});
     if(response.status===404||response.status===410){
       await db.prepare('DELETE FROM remote_push_subscriptions WHERE endpoint=? AND owner_hash=?').bind(endpoint,ownerHash).run();

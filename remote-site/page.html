@@ -303,6 +303,42 @@ function applyLimitStyle(){limitStyleBtn.setAttribute('aria-pressed',String(ring
 limitStyleBtn.onclick=()=>{ringLimitStyle=!ringLimitStyle;applyLimitStyle();if(lastSnap)render();};applyLimitStyle();
 const modeSel=document.querySelector('#mode-sel'),mainSel=document.querySelector('#main-sel'),agentToggle=document.querySelector('#fab-agents'),titleEl=document.querySelector('#title');
 let cursor='',pending,selected='',request=0,lastSnap=null,lastRooms=[],showAct=!matchMedia('(max-width:850px)').matches;
+const pushPreviewCache='agent-room-push-previews-v1';
+const pushPreviews=new Map();
+let pushRoom=new URLSearchParams(location.search).get('pushRoom')||'';
+let pushSiteFirst=Boolean(pushRoom), pushPreviewRestore;
+const pushPreviewKey=item=>JSON.stringify([item.room,item.kind,item.id]);
+function rememberPushPreview(item){
+ if(!item?.room||!item.id||!['message','approval','question'].includes(item.kind)||!(Date.now()-item.at<600000))return;
+ pushPreviews.set(pushPreviewKey(item),item);
+}
+async function restorePushPreviews(){
+ if(!globalThis.caches)return;
+ try{
+  const cache=await caches.open(pushPreviewCache);
+  const keys=await cache.keys();
+  await Promise.all(keys.map(async key=>{
+   try{
+    const item=await (await cache.match(key))?.json();
+    if(!item||Date.now()-item.at>=600000)await cache.delete(key);
+    else rememberPushPreview(item);
+   }catch{}
+  }));
+ }catch{}
+}
+function reconcilePushPreviews(room,events,snapshot,snapshotCheckedAt){
+ let cache;
+ for(const [key,item] of pushPreviews){
+  const found=item.kind==='message'&&item.room===room&&events.some(event=>String(event.seq)===item.id);
+  const checked=item.room===room&&item.kind!=='message'&&snapshot&&item.at<=snapshotCheckedAt;
+  if(!found&&!checked)continue;
+  pushPreviews.delete(key);
+  if(globalThis.caches){
+   cache??=caches.open(pushPreviewCache);
+   void cache.then(store=>store.delete('/__agent_room_push_preview__/'+encodeURIComponent(key))).catch(()=>{});
+  }
+ }
+}
 const remoteDraftPrefix='agentRoomRemoteDraft:';
 // A merged snapshot's newest heartbeat may belong to a different PC.
 function roomPcFreshness(roomId,rooms,snapshot,now=Date.now()){
@@ -877,7 +913,8 @@ function renderEventsView(events,busy,preserveScroll=false){
  const delMap=new Map();
  for(const d of lastSnap?.deliveries||[]){if(!delMap.has(d.seq))delMap.set(d.seq,[]);delMap.get(d.seq).push(d);}
  const delSig=visibleEvents.map(e=>(delMap.get(e.seq)||[]).map(d=>[d.member,d.state,d.priority]));
- const key=JSON.stringify([selected,hiddenCount,visibleEvents.map(e=>[e.seq,e.siteAcceptedAt,e.remoteSource]),lastSnap?.deliveryHistory,delSig,busy.map(b=>[b.id,b.progress?.updatedAt,b.progress?.step]),[...optimisticMsgs.keys()],[...sentWatch.keys()]]);
+ const previews=[...pushPreviews.values()].filter(item=>item.room===selected&&Date.now()-item.at<600000);
+ const key=JSON.stringify([selected,previews.map(pushPreviewKey),hiddenCount,visibleEvents.map(e=>[e.seq,e.siteAcceptedAt,e.remoteSource]),lastSnap?.deliveryHistory,delSig,busy.map(b=>[b.id,b.progress?.updatedAt,b.progress?.step]),[...optimisticMsgs.keys()],[...sentWatch.keys()]]);
  if(key===cursor)return false;
  const nearBottom=historyView.scrollHeight-historyView.scrollTop-historyView.clientHeight<110||!cursor;
  cursor=key;
@@ -955,6 +992,11 @@ function renderEventsView(events,busy,preserveScroll=false){
   }
   return a;
  });
+ for(const item of previews){
+  const a=el('article','');
+  a.append(el('strong',item.title),el('p',item.body),el('small','알림 미리보기 · 최신 상태 확인 중'));
+  nodes.push(a);
+ }
  for(const [cmdId,w] of sentWatch){
   if(w.room!==selected||visibleEvents.some(e=>e.commandId===cmdId))continue;
   const a=document.createElement('article');a.className='own';a.style.opacity='.82';
@@ -1003,13 +1045,24 @@ async function refresh(){
  let nextDelay=5000;
  try{
   const turn=++request;
+  await (pushPreviewRestore??=restorePushPreviews());
+  if(turn!==request)return;
+  if(pushRoom){
+   if(selected!==pushRoom){selectDraftRoom(pushRoom);cursor='';}
+   pushRoom='';
+  }else if(!selected&&pushPreviews.size){
+   const newest=[...pushPreviews.values()].sort((a,b)=>b.at-a.at)[0];
+   if(newest){selectDraftRoom(newest.room);pushSiteFirst=true;}
+  }
   const cached=readCachedEvents(selected);
-  if(selected&&!cursor&&cached.length)renderEventsView(cached,[]);
+  if(selected&&(!cursor||pushSiteFirst)&&(cached.length||pushPreviews.size))renderEventsView(cached,[]);
   const since=cached.length?cached[cached.length-1].seq:0;
   const qs=selected?('?room='+encodeURIComponent(selected)+(since>0?'&since='+since:'')):'';
   const options={cache:'no-store',signal:AbortSignal.timeout(12000)};
   const siteForControl=controlRequests.size>0;
-  const r=siteForControl?await fetch('/api/room/browser'+qs,options):await roomRequest(qs,options);
+  const useSite=siteForControl||pushSiteFirst||[...pushPreviews.values()].some(item=>item.room===selected&&Date.now()-item.at<600000);
+  const snapshotCheckedAt=Date.now();
+  const r=useSite?await fetch('/api/room/browser'+qs,options):await roomRequest(qs,options);
   if(turn!==request)return;
   if(r.status===404&&selected){selectDraftRoom('');cursor='';historyView.replaceChildren();void refresh();return;}
   if(r.status===401||r.status===403)throw Error('이 사이트를 배포한 ChatGPT 계정으로 로그인해 주세요.');
@@ -1030,6 +1083,9 @@ async function refresh(){
   if(snapshot&&Array.isArray(snapshot.directLinks))adoptAutoLinks(snapshot.directLinks);
   if(siteForControl){
    conn.title='Site에서 설정 변경 결과를 확인 중이에요.';
+  }else if(useSite){
+   conn.className=fresh?'pill':'pill err';
+   conn.lastChild.textContent='Site 경유 · 알림 기록 확인'+(fresh?'':' · PC 동기화 대기');
   }else{
    const reason=!currentDirect()?'직결 주소 없음':attemptReason||'PC 직결 확인 중';
    conn.className=direct||fresh?'pill':'pill err';
@@ -1092,6 +1148,8 @@ async function refresh(){
   void syncRemoteNotifications(selected,lastSnap?.approvals);
   const events=selected?mergeEvents(cached,delta):[];
   if(selected&&delta.length)writeCachedEvents(selected,events);
+  reconcilePushPreviews(selected,events,useSite?snapshot:null,snapshotCheckedAt);
+  if(useSite)pushSiteFirst=false;
   if(selected&&events.length){
    const prevMax=seenMaxSeq.get(selected);
    const maxSeq=events[events.length-1].seq;
@@ -1169,7 +1227,24 @@ async function syncRemoteNotifications(roomId,approvalsList){
   }
  }catch{}
 }
-if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
+if('serviceWorker' in navigator){
+ navigator.serviceWorker.register('/sw.js').catch(()=>{});
+ navigator.serviceWorker.addEventListener('message',event=>{
+  const data=event.data;
+  if(data?.type==='agent-room-push-preview'){
+   rememberPushPreview(data.preview);
+   if(selected===data.preview?.room){
+    const events=readCachedEvents(selected);
+    reconcilePushPreviews(selected,events,null,0);
+    renderEventsView(events,renderedHistory?.busy||[]);
+    pushSiteFirst=true;
+    if(!document.hidden)void refresh();
+   }
+  }else if(data?.type==='agent-room-open-push-room'&&data.room){
+   pushRoom=data.room;pushSiteFirst=true;void refresh();
+  }
+ });
+}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&selected)void syncRemoteNotifications(selected,lastSnap?.approvals);});
 const installButton=document.querySelector('#install-app');
 let installPrompt;

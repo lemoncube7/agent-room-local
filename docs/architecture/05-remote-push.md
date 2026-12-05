@@ -1,5 +1,7 @@
 # 원격 접속, 직결 터널, Cloudflare 자동 설정, Web Push
 
+- **푸시 미리보기:** 답변·승인·질문 알림에 방과 항목 ID를 넣는다. 서비스 워커는 받은 미리보기를 별도 캐시에 보관하고 열린 화면에 전달한다. 화면은 먼저 Site 기록과 현재 승인·질문 상태를 조회해 실제 항목으로 교체한다. 미리보기는 채팅 조회 커서에 포함하지 않고 실제 승인·질문 조작도 서버 상태에서만 연다.
+
 - **릴리스 Site 버전 검사:** 배포용 `remote-site/` 파일이 이전 앱 릴리스와 달라지면 `remote-site/release.json`의 `siteVersion`을 올려야 한다. 테스트 파일만 바뀐 경우는 제외한다.
 
 - 원격 승인 카드의 요청에 저장 가능한 `rule`이 있으면 `항상 허용`을 표시한다. 해당 버튼은 `allow:true, always:true`를 보내며 Site와 PC 중계가 값을 보존한다. 허브는 해당 에이전트의 규칙만 저장한다. 규칙이 없는 요청에는 버튼을 표시하지 않는다.
@@ -43,6 +45,7 @@
 
 ## 5.2 Cloudflare Workers + D1 원클릭 자동 설정 (`cloudflare-setup.cjs`)
 - `npx wrangler@4`로 OAuth 로그인 후 Cloudflare API(`/client/v4`)를 통해 계정 선택 → `workers.dev` 서브도메인 확인 또는 `agent-room-<12hex>` 자동 등록 → D1 DB(`agent-room-db`) 생성 및 `schema.sql`~`0007_web_push_payload.sql` 적용 → Worker 업로드(`worker.mjs`, `handler.mjs`, `page.html`, `pwa.mjs`, `icons.mjs`, `push.mjs`, `push-payload.mjs`) → 실제 인증·DB 응답 확인 후 `remote-config.json` 전환.
+- 자동 설정으로 만든 `workers.dev` Site의 코드 업데이트는 허브가 Cloudflare API로 실행한다. PC 앱을 대상 릴리스로 업데이트한 뒤, 저장된 주소와 기존 Worker의 D1 바인딩을 확인하고 그대로 사용한다. 기존 Worker 시크릿은 유지한다. 배포용 `CLOUDFLARE_API_TOKEN`이 있으면 우선 사용하고, 없으면 허브를 실행한 계정의 Wrangler 로그인을 사용한다. 운영 주소의 인증된 응답에서 `remote-site/release.json`과 같은 버전을 확인하면 완료로 표시한다. D1 스키마 변경이 필요한 릴리스는 별도 마이그레이션이 필요하다.
 - **로그인 창은 사용자가 눌러야 열린다(`phase:'login'`):** Wrangler 로그인 토큰이 없으면 `cloudflare-setup.cjs`는 브라우저(`wrangler login`)를 바로 열지 않고 `login` 단계에서 멈춘다. 메시지는 (1) 아래 버튼을 누르면 브라우저에 로그인 창이 열린다, (2) 로그인(없으면 무료 가입), (3) Allow로 권한 승인, (4) 승인하면 앱이 나머지를 자동으로 이어 한다는 순서를 안내한다. 사용자가 `Cloudflare 로그인 창 열기`를 누르면(`cloudflare_setup_login` → `createSetup().login()`) 다음 한 번의 `provision`에서만 로그인을 허용하고 이어서 진행한다(허용은 한 번만 쓰이며, 토큰이 다시 없어지면 또 안내에서 멈춘다). 이유: 사용자가 [실행]을 눌렀더니 아무 설명 없이 로그인 창이 열려 무엇을 해야 하는지 몰라 당황했다. 화면은 원격 설정 창의 `#cf-start` 버튼(문구가 `Cloudflare 로그인 창 열기`로 바뀜)과 길잡이 카드(`cfCardRun`)에서 같은 안내와 버튼을 보여 준다. `cloudflare-setup-test.cjs`가 "토큰이 없으면 login에서 멈추고 cli login을 부르지 않는다 / login 호출 뒤에는 불리고 이어서 진행한다"를 검증한다.
 
 ## 5.3 백그라운드 Web Push (`remote-site/cloudflare/push.mjs`, `push-payload.mjs`)

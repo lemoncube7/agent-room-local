@@ -1,4 +1,5 @@
-export const siteVersion='1.0.24';
+import release from './release.json' with {type:'json'};
+export const siteVersion=release.siteVersion;
 const json=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'private, no-store'}});
 async function sameSecret(a,b){
   if(typeof a!=='string'||typeof b!=='string'||b.length<32)return false;
@@ -268,9 +269,9 @@ export async function handleRoom(request,env){
     // node: 이 PC의 고정 ID(중계가 local/remote-node.json에 저장). 없으면 예전 단일 PC 방식.
     const node=typeof payload.node==='string'&&/^[0-9a-f-]{8,64}$/.test(payload.node)?payload.node:null;
     await ensureStateTable(env.DB);
-    let previousApprovals=[];
-    if(env.onNewApproval&&payload.snapshot){
-      try{const old=node?await env.DB.prepare('SELECT data FROM remote_node_state WHERE node=?').bind(node).first():await env.DB.prepare('SELECT data FROM remote_state WHERE id=1').first();previousApprovals=JSON.parse(old?.data||'{}').approvals||[];}catch{}
+    let previousApprovals=[],previousQuestions=[];
+    if((env.onNewApproval||env.onNewQuestion)&&payload.snapshot){
+      try{const old=node?await env.DB.prepare('SELECT data FROM remote_node_state WHERE node=?').bind(node).first():await env.DB.prepare('SELECT data FROM remote_state WHERE id=1').first();const previous=JSON.parse(old?.data||'{}');previousApprovals=previous.approvals||[];previousQuestions=previous.questions||[];}catch{}
     }
     const actions=[];
     if(!payload.heartbeat){
@@ -324,6 +325,10 @@ export async function handleRoom(request,env){
     if(env.onNewApproval&&Array.isArray(payload.snapshot?.approvals)){
       const previous=new Set(previousApprovals.map(item=>item.id));
       for(const item of payload.snapshot.approvals)if(item?.id&&ids.has(item.room)&&!previous.has(item.id))env.onNewApproval(item);
+    }
+    if(env.onNewQuestion&&Array.isArray(payload.snapshot?.questions)){
+      const previous=new Set(previousQuestions.map(item=>item.id));
+      for(const item of payload.snapshot.questions)if(item?.id&&ids.has(item.room)&&!previous.has(item.id))env.onNewQuestion(item);
     }
     const newestReply=env.onNewReply&&payload.events.findLast((event,index)=>{
       const age=Date.now()-Date.parse(event.created);

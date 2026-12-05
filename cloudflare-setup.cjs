@@ -19,15 +19,21 @@ async function wrangler(args){
   }catch{throw Error('Wrangler를 실행하지 못했습니다. 인터넷 연결과 Cloudflare 브라우저 승인을 확인한 뒤 다시 시도하세요.');}
 }
 
-function workerUpload(root,state){
+function workerUpload(root,state,updating=false){
   const parts=new FormData();
   const metadata={main_module:'worker.mjs',compatibility_date:'2026-01-01',bindings:[
     {type:'d1',name:'DB',id:state.db},{type:'secret_text',name:'REMOTE_DEVICE_KEY',text:state.key},
     {type:'secret_text',name:'REMOTE_ACCESS_PASSWORD',text:state.password}]};
+  if(updating){metadata.bindings=metadata.bindings.slice(0,1);metadata.keep_bindings=['secret_text'];}
   parts.append('metadata',new Blob([JSON.stringify(metadata)],{type:'application/json'}),'metadata.json');
   const read=file=>fs.readFileSync(path.join(root,'remote-site',file),'utf8');
+  const version=JSON.parse(read('release.json')).siteVersion;
+  if(typeof version!=='string'||!/^\d+\.\d+\.\d+$/.test(version))throw Error('배포할 Site 버전이 올바르지 않아요.');
+  const source=read('handler.mjs');
+  const handler=source.replace(/^import release from '\.\/release\.json' with \{type:'json'\};/m,"import release from './release-metadata.mjs';");
+  if(handler===source)throw Error('Worker에 사용할 Site 버전 모듈을 연결하지 못했어요.');
   const main=read('cloudflare/worker.mjs').replace("'../handler.mjs'","'./handler.mjs'").replace("'../page.html'","'./page.html'").replace("'../pwa.mjs'","'./pwa.mjs'").replace("'../icons.mjs'","'./icons.mjs'").replace("'../shared-room.mjs'","'./shared-room.mjs'");
-  for(const [name,type,body] of [['worker.mjs','application/javascript+module',main],['push.mjs','application/javascript+module',read('cloudflare/push.mjs')],['push-payload.mjs','application/javascript+module',read('cloudflare/push-payload.mjs')],['handler.mjs','application/javascript+module',read('handler.mjs')],['shared-room.mjs','application/javascript+module',read('shared-room.mjs')],['shared-witness.mjs','application/javascript+module',read('shared-witness.mjs')],['page.html','text/plain',read('page.html')],['pwa.mjs','application/javascript+module',read('pwa.mjs')],['icons.mjs','application/javascript+module',read('icons.mjs')]]){
+  for(const [name,type,body] of [['worker.mjs','application/javascript+module',main],['push.mjs','application/javascript+module',read('cloudflare/push.mjs')],['push-payload.mjs','application/javascript+module',read('cloudflare/push-payload.mjs')],['handler.mjs','application/javascript+module',handler],['release-metadata.mjs','application/javascript+module','export default '+JSON.stringify({siteVersion:version})+';'],['shared-room.mjs','application/javascript+module',read('shared-room.mjs')],['shared-witness.mjs','application/javascript+module',read('shared-witness.mjs')],['page.html','text/plain',read('page.html')],['pwa.mjs','application/javascript+module',read('pwa.mjs')],['icons.mjs','application/javascript+module',read('icons.mjs')]]){
     parts.append(name,new Blob([body],{type}),name);
   }
   return parts;
@@ -163,4 +169,51 @@ function createSetup({root,local,connect,fetcher=fetch,cli=wrangler}){
     link(){const s=read();if(!s?.site)throw Error('원격 설정을 먼저 완료하세요.');return s.site+'/_connect#'+s.password;}
   };
 }
-module.exports={createSetup};
+async function updateExistingWorker({root,local,site,fetcher=fetch,cli=wrangler}){
+  const saved=JSON.parse(fs.readFileSync(path.join(local,'cloudflare-setup.json'),'utf8'));
+  const target=new URL(site), registered=new URL(saved.site);
+  if(target.href!==registered.href||target.protocol!=='https:'||target.pathname!=='/'||target.search||target.hash||
+     !/^[0-9a-f]{32}$/i.test(saved.account||'')||!/^[a-z0-9-]+$/.test(saved.name||'')||
+     !/^[0-9a-f-]{36}$/i.test(saved.db||'')||target.hostname.split('.')[0]!==saved.name||
+     !/^[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/.test(target.hostname)||!saved.password)
+    throw Error('현재 원격 주소와 이 PC에 저장된 Cloudflare 배포 정보가 일치하지 않아요.');
+  const expected=JSON.parse(fs.readFileSync(path.join(root,'remote-site','release.json'),'utf8')).siteVersion;
+  if(!/^\d+\.\d+\.\d+$/.test(expected))throw Error('배포할 Site 버전이 올바르지 않아요.');
+  let token=process.env.CLOUDFLARE_API_TOKEN;
+  if(!token){
+    try{token=JSON.parse(await cli(['auth','token','--json'])).token;}catch{}
+  }
+  if(!token)throw Object.assign(Error('기존 Worker를 관리하는 계정으로 Wrangler에 로그인하거나 배포 세션에 API 토큰을 설정해 주세요.'),{code:'AUTH_REQUIRED'});
+  const endpoint=cloud+'/accounts/'+saved.account+'/workers/scripts/'+saved.name;
+  async function api(suffix,options={}){
+    const res=await fetcher(endpoint+suffix,{...options,headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(60000)});
+    const data=await res.json().catch(()=>null);
+    if(!res.ok||data?.success!==true){
+      const stage=options.method==='PUT'?'코드 업로드':'설정 조회';
+      const codes=Array.isArray(data?.errors)?data.errors.slice(0,4).map(error=>error?.code).filter(Number.isInteger):[];
+      const auth=[401,403].includes(res.status)||codes.includes(10000)||codes.includes(9109);
+      const detail='HTTP '+res.status+(codes.length?', Cloudflare '+codes.join(', '):'');
+      throw Object.assign(Error('Cloudflare Worker '+stage+' 실패 ('+detail+').'+(auth?' 배포 계정과 권한을 확인해 주세요.':'')),{code:auth?'AUTH_REQUIRED':'DEPLOY_FAILED'});
+    }
+    return data.result;
+  }
+  const settings=await api('/settings');
+  const bindings=settings?.bindings;
+  if(!Array.isArray(bindings)||!bindings.some(b=>b.name==='DB'&&b.type==='d1'&&(b.id||b.database_id)===saved.db)||
+     !['REMOTE_DEVICE_KEY','REMOTE_ACCESS_PASSWORD'].every(name=>bindings.some(b=>b.type==='secret_text'&&b.name===name))||
+     bindings.some(b=>b.type!=='secret_text'&&b.name!=='DB'))
+    throw Error('운영 Worker의 D1 또는 바인딩 구성이 저장된 설정과 달라 배포를 중단했어요.');
+  async function liveVersion(){
+    const response=await fetcher(new URL('/api/room/browser',target),{headers:{Authorization:'Bearer '+saved.password},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(6000)});
+    return response.ok?(await response.json()).siteVersion:null;
+  }
+  if(!await liveVersion().catch(()=>null))throw Error('현재 원격 주소에서 저장된 접속 정보로 Site 응답을 확인하지 못했어요.');
+  await api('',{method:'PUT',body:workerUpload(root,saved,true)});
+  for(let attempt=0;attempt<8;attempt++){
+    if(await liveVersion().catch(()=>null)===expected)return {site:target.origin,siteVersion:expected};
+    if(attempt<7)await new Promise(resolve=>setTimeout(resolve,2000));
+  }
+  throw Error('Worker 업로드는 완료됐지만 운영 주소의 Site '+expected+' 응답을 확인하지 못했어요.');
+}
+
+module.exports={createSetup,updateExistingWorker};

@@ -4,7 +4,7 @@ const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {DatabaseSync}=require('node:sqlite');
 const {timingSafeEqual}=require('node:crypto');
 if(typeof crypto?.subtle?.timingSafeEqual!=='function')crypto.subtle.timingSafeEqual=(a,b)=>timingSafeEqual(new Uint8Array(a),new Uint8Array(b));
-const {createSetup}=require('./cloudflare-setup.cjs');
+const {createSetup,updateExistingWorker}=require('./cloudflare-setup.cjs');
 const {pathToFileURL}=require('node:url');
 async function main(){
  const local=fs.mkdtempSync(path.join(os.tmpdir(),'ar-cf-test-'));
@@ -71,6 +71,42 @@ async function main(){
   const signed=await worker.fetch(new Request(link.origin+'/_login',{method:'POST',body:new URLSearchParams({password:link.hash.slice(1)})}),env);
   assert.equal(signed.status,302);assert.ok(signed.headers.has('Set-Cookie'));
   assert.equal((await worker.fetch(new Request(link.origin+'/api/room/setup-check'),env)).status,403);
+  const saved=JSON.parse(fs.readFileSync(path.join(local,'cloudflare-setup.json'),'utf8'));
+  saved.account='a'.repeat(32);saved.db='b'.repeat(8)+'-bbbb-bbbb-bbbb-'+'b'.repeat(12);
+  fs.writeFileSync(path.join(local,'cloudflare-setup.json'),JSON.stringify(saved));
+  const release=require('./remote-site/release.json');
+  let updated=false,wrongDatabase=true,uploadCount=0,failStage='';
+  const update=site=>updateExistingWorker({root:__dirname,local,site,cli,fetcher:async(u,opts)=>{
+   const url=new URL(u);
+   if(url.origin===link.origin){
+    assert.equal(opts.headers.Authorization,'Bearer '+saved.password);
+    return Response.json({siteVersion:updated?release.siteVersion:'1.0.24'});
+   }
+   const stage=url.pathname.endsWith('/settings')?'settings':'upload';
+   if(stage===failStage)return Response.json({success:false,errors:[{code:10021,message:'mock details'}]},{status:400});
+   if(stage==='settings')return success({bindings:[
+    {type:'d1',name:'DB',id:wrongDatabase?'other':saved.db},
+    {type:'secret_text',name:'REMOTE_DEVICE_KEY'},{type:'secret_text',name:'REMOTE_ACCESS_PASSWORD'}]});
+   assert.equal(opts.method,'PUT');assert.ok(url.pathname.endsWith('/scripts/'+saved.name));
+   uploadCount++;
+   const meta=JSON.parse(await opts.body.get('metadata').text());
+   assert.deepEqual(meta.bindings,[{type:'d1',name:'DB',id:saved.db}]);
+   assert.deepEqual(meta.keep_bindings,['secret_text']);
+   assert.equal(opts.body.get('release-metadata.mjs').type,'application/javascript+module');
+   assert.equal(opts.body.has('release.json'),false);
+   updated=true;return success({});
+  }});
+  await assert.rejects(update('https://other.example'),/일치하지/);
+  await assert.rejects(update(link.origin),/바인딩/);
+  assert.equal(uploadCount,0);
+  wrongDatabase=false;
+  failStage='settings';
+  await assert.rejects(update(link.origin),{code:'DEPLOY_FAILED',message:/설정 조회.*HTTP 400.*10021/});
+  failStage='upload';
+  await assert.rejects(update(link.origin),{code:'DEPLOY_FAILED',message:/코드 업로드.*HTTP 400.*10021/});
+  failStage='';
+  assert.deepEqual(await update(link.origin),{site:link.origin,siteVersion:release.siteVersion});
+  assert.equal(uploadCount,1);
   // 한 번 허용한 로그인은 한 번만 쓰인다: 토큰이 다시 사라지면 또 안내에서 멈춘다.
   {
    const calls=[];let tokenOk=false;
