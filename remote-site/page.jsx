@@ -22,7 +22,7 @@ function fmtReset(raw){
   return (d.toDateString()===now.toDateString()?t:d.toLocaleDateString('ko-KR',{month:'numeric',day:'numeric'})+' '+t)+' 초기화';
 }
 function renderInline(text){
-  const pattern=/`([^`\n]+)`|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*|\[([^\]\n]+)\]\((<\/[A-Za-z]:\/[^>\r\n]+>|(?:https?:\/\/|file:\/\/\/?|\/[A-Za-z]:\/)[^\s)]+)\)|(?<![\w/#])(#(?:[\da-fA-F]{8}|[\da-fA-F]{6}|[\da-fA-F]{4}|[\da-fA-F]{3}))(?![\w/-])/g;
+  const pattern=/`([^`\n]+)`|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*|\[([^\]\n]+)\]\((<\/[A-Za-z]:\/[^>\r\n]+>|(?:https?:\/\/|file:\/\/\/?|\/[A-Za-z]:\/)[^\s)]+)\)|(?<![\w/#])(#(?=[\da-fA-F]*[a-fA-F])(?:[\da-fA-F]{8}|[\da-fA-F]{6}|[\da-fA-F]{4}|[\da-fA-F]{3}))(?![\w/-])/g;
   const swatch=color=><span aria-hidden="true" style={{display:"inline-block",width:".8em",height:".8em",marginInlineStart:".35em",boxSizing:"border-box",border:"1px solid currentColor",borderRadius:2,backgroundColor:color}}/>;
   const out=[];let start=0,k=0;
   for(const m of String(text||'').matchAll(pattern)){
@@ -33,7 +33,7 @@ function renderInline(text){
       const isFile=href.startsWith('file:');
       out.push(<a key={k++} href={href} title={href} target={isFile?undefined:'_blank'} rel={isFile?undefined:'noopener noreferrer'} onClick={isFile?e=>{e.preventDefault();try{const u=new URL(href);navigator.clipboard?.writeText(decodeURIComponent(u.pathname).replace(/^\/([A-Za-z]:)/,'$1').replace(/\//g,'\\')).catch(()=>{});}catch{}}:undefined} style={{color:P.accent}}>{m[4]}</a>);
     }
-    else if(m[1])out.push(<span key={k++}><code style={{background:P.raised,borderRadius:4,padding:'1px 5px',fontSize:'0.92em'}}>{m[1]}</code>{/^#(?:[\da-fA-F]{8}|[\da-fA-F]{6}|[\da-fA-F]{4}|[\da-fA-F]{3})$/.test(m[1])&&swatch(m[1])}</span>);
+    else if(m[1])out.push(<span key={k++}><code style={{background:P.raised,borderRadius:4,padding:'1px 5px',fontSize:'0.92em'}}>{m[1]}</code>{/^#(?=[\da-fA-F]*[a-fA-F])(?:[\da-fA-F]{8}|[\da-fA-F]{6}|[\da-fA-F]{4}|[\da-fA-F]{3})$/.test(m[1])&&swatch(m[1])}</span>);
     else if(m[6])out.push(<span key={k++}>{m[6]}{swatch(m[6])}</span>);
     else if(m[2])out.push(<strong key={k++}>{renderInline(m[2])}</strong>);
     else out.push(<em key={k++}>{renderInline(m[3])}</em>);

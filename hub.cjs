@@ -1499,7 +1499,7 @@ function addQuotaNotice(room,provider,names,message){
   notifyStateChange();
 }
 function resumeOpenHandoffTask(memberId,reasonLabel){
-  if(!memberId||cliBusy.has(memberId)||quotaExhausted(memberId))return false;
+  if(!memberId||cliBusy.has(memberId)||quotaExhausted(memberId)||quotaPaused.has(memberId))return false;
   const m=one("SELECT m.id,m.room,m.paused FROM members m JOIN cli_sessions c ON c.member=m.id WHERE m.id=? AND m.state='approved'",memberId);
   if(!m||m.paused)return false;
   const task=one("SELECT id,title,summary,next,done_when,files FROM handoff_tasks WHERE room=? AND owner=? AND status='open' ORDER BY id LIMIT 1",m.room,m.id);
@@ -1508,6 +1508,77 @@ function resumeOpenHandoffTask(memberId,reasonLabel){
     +(task.summary?'\n내용: '+task.summary:'')+'\n다음 행동: '+task.next
     +(task.done_when?'\n완료 기준: '+task.done_when:'')+(task.files?'\n담당 파일: '+task.files:'');
   setImmediate(()=>{if(!draining&&!cliBusy.has(m.id))void cliTurn(m.id,prompt,null);});
+  return true;
+}
+// Quota return: while an agent is out of quota its queued work piles up. When the quota comes back we send ONE
+// briefing turn instead of replaying each item (recovery notice, wrap-up, peer messages) as separate turns.
+// member -> {at, seq}: when the limit hit and the room's last seq at that moment.
+const quotaPaused=new Map();
+function markQuotaPaused(memberId,room){
+  if(!memberId||quotaPaused.has(memberId))return;
+  const seq=one('SELECT MAX(seq) AS s FROM messages WHERE room=?',room)?.s||0;
+  quotaPaused.set(memberId,{at:Date.now(),seq});
+}
+function staleQueuedReason(memberId,row){
+  if(one('SELECT 1 FROM messages WHERE seq=? AND retracted=1',row.seq))return '철회됨';
+  if(one('SELECT 1 FROM messages WHERE relay_root=? AND author=? AND retracted=0',row.seq,memberId))return '이미 답함';
+  if(one('SELECT 1 FROM messages WHERE room=? AND author=? AND seq>? AND recipient IS NULL AND retracted=0 AND request NOT LIKE ?',row.room,memberId,row.seq,'interim:%')&&!String(row.author).startsWith('human:'))return '이후에 이미 답함';
+  if(one("SELECT 1 FROM collab_jobs WHERE seq=? AND status='done'",row.relay_root||row.seq))return '협업 작업 완료됨';
+  return null;
+}
+function cardStaleHints(task,project){
+  const hints=[];
+  const since=task.updated||'';
+  if(task.job_seq&&one("SELECT 1 FROM collab_jobs WHERE seq=? AND status='done'",task.job_seq))hints.push('이 카드가 속한 협업 작업은 이미 완료로 기록됨');
+  const mentions=all("SELECT m.seq,mem.name FROM messages m JOIN members mem ON mem.id=m.author WHERE m.room=? AND m.author<>? AND m.retracted=0 AND m.created>? AND (m.body LIKE ? OR m.body LIKE ?) ORDER BY m.seq DESC LIMIT 3",task.room,task.owner,since,'%#'+task.id+'%','%HANDOFF_COMPLETE:'+task.id+'%');
+  if(mentions.length)hints.push('그 뒤 다른 참여자가 #'+task.id+'을 언급함: '+mentions.map(x=>x.name+'(seq '+x.seq+')').join(', '));
+  const changed=[];
+  for(const f of String(task.files||'').split(/,\s*/).filter(Boolean).slice(0,12)){
+    try{const st=fs.statSync(path.resolve(project||'',f.trim()));if(since&&st.mtime.toISOString()>since)changed.push(path.basename(f.trim()));}catch{}
+  }
+  if(changed.length)hints.push('카드 갱신 뒤 담당 파일이 바뀜: '+changed.join(', '));
+  return hints;
+}
+// Returns true when the member needs no further handling (briefing sent or nothing to do).
+function resumeAfterQuota(memberId){
+  const pause=quotaPaused.get(memberId)||{at:0,seq:0};
+  if(cliBusy.has(memberId)||quotaExhausted(memberId))return false;
+  const m=one("SELECT m.id,m.room,m.name,m.paused,c.project FROM members m JOIN cli_sessions c ON c.member=m.id WHERE m.id=? AND m.state='approved'",memberId);
+  if(!m)return true;
+  if(m.paused)return false;
+  // B. Drop queued items that are already handled; keep the rest for one briefing turn.
+  const queued=all("SELECT d.seq,d.priority,msg.body,msg.room,msg.author,msg.request,msg.relay_root,msg.remote_source,a.name AS sender FROM deliveries d JOIN messages msg ON msg.seq=d.seq JOIN members a ON a.id=msg.author WHERE d.member=? AND d.state='queued' ORDER BY d.seq",memberId);
+  const dropped=[],pending=[];
+  for(const row of queued){
+    const why=staleQueuedReason(memberId,row);
+    if(why){dropped.push({seq:row.seq,why});run("UPDATE deliveries SET state='context_only',priority=0 WHERE seq=? AND member=? AND state='queued'",row.seq,memberId);}
+    else pending.push(row);
+  }
+  // C. Open cards with hints that they may already be finished.
+  const cards=all("SELECT id,room,owner,title,next,files,job_seq,updated FROM handoff_tasks WHERE room=? AND owner=? AND status='open' ORDER BY id LIMIT 5",m.room,memberId);
+  if(!pending.length&&!cards.length){quotaPaused.delete(memberId);return true;}
+  // A. What happened in the room while the agent was away.
+  const activity=all("SELECT m.seq,mem.name,m.body FROM messages m JOIN members mem ON mem.id=m.author WHERE m.room=? AND m.seq>? AND m.author<>? AND m.retracted=0 AND (m.recipient IS NULL OR m.recipient=?) AND m.request NOT LIKE 'interim:%' ORDER BY m.seq DESC LIMIT 15",m.room,pause.seq,memberId,memberId).reverse();
+  const chosen=pending.at(-1)||null;
+  for(const row of pending)if(row!==chosen)run("UPDATE deliveries SET state='context_only',priority=0 WHERE seq=? AND member=? AND state='queued'",row.seq,memberId);
+  const clip=t=>String(t||'').replace(/\s+/g,' ').slice(0,220);
+  let prompt='[Agent Room 한도 복귀 브리핑] 사용량 한도로 멈춘 동안 쌓인 일을 한 번에 정리합니다. 항목을 하나씩 다시 처리하지 말고 먼저 이미 끝났는지 확인하세요.\n'
+    +'- 이미 끝난 카드는 확인 후 [[HANDOFF_COMPLETE:id]]로 닫으세요.\n- 이미 답한 내용은 반복하지 마세요. 남은 일만 이어서 하세요.\n- 할 일이 없으면 [[AGENT_ROOM_NO_REPLY]]만 출력하세요.\n';
+  if(activity.length)prompt+='\n[자리 비운 동안 방에서 있었던 일]\n'+activity.map(a=>'- seq '+a.seq+' · '+a.name+': '+clip(a.body)).join('\n')+'\n';
+  if(cards.length)prompt+='\n[내 열린 카드]\n'+cards.map(t=>{
+    const hints=cardStaleHints(t,m.project);
+    return '- #'+t.id+' '+clip(t.title).slice(0,100)+'\n  다음 행동: '+clip(t.next)+(t.files?'\n  담당 파일: '+t.files:'')+(hints.length?'\n  ⚠ 끝났을 수 있음: '+hints.join(' / '):'');
+  }).join('\n')+'\n';
+  if(dropped.length)prompt+='\n[처리된 것으로 보고 건너뛴 대기 항목] '+dropped.map(d=>'seq '+d.seq+'('+d.why+')').join(', ')+'\n';
+  if(pending.length>1)prompt+='\n[아직 답하지 않은 다른 요청] '+pending.filter(r=>r!==chosen).map(r=>'seq '+r.seq+' · '+r.sender+': '+clip(r.body).slice(0,120)).join('\n')+'\n';
+  if(chosen){
+    run("UPDATE deliveries SET state='submitting' WHERE seq=? AND member=?",chosen.seq,memberId);
+    const routeLabel=remoteSourceLabel(chosen.remote_source);
+    const viaRemote=routeLabel?' ('+routeLabel+')':String(chosen.request||'').startsWith('remote:')?' (원격)':'';
+    prompt+='\nCurrent request (seq '+chosen.seq+') from '+(String(chosen.author).startsWith('human:')?'the user ("'+chosen.sender+'")'+viaRemote:'agent '+JSON.stringify(chosen.sender))+':\n'+chosen.body;
+  }
+  quotaPaused.delete(memberId);
+  setImmediate(()=>{if(!draining)void cliTurn(memberId,prompt,chosen?.seq??null);});
   return true;
 }
 function wsSendFrame(socket,text){
@@ -2782,6 +2853,7 @@ async function cliTurn(participant, prompt, inputSeq){
     if(error.cliCode)run('UPDATE cli_sessions SET last_cli_error=? WHERE member=?',JSON.stringify({code:error.cliCode,message:errMsg}),participant);
     if(error.cliCode==='auth_expired')openLoginTerminal(session.provider,session.project);
     const limitUntil=error.cliCode==='usage_limit'?recordQuotaLimit(session.provider,session.model,error):null;
+    if(error.cliCode==='usage_limit')markQuotaPaused(participant,row.room);
     if(limitUntil&&inputSeq&&row.state==='approved'){
       const until=limitUntil;
       cliCooldown.set(participant,until);
@@ -3960,6 +4032,8 @@ function dispatchQueuedTurns(){
   const isProtected=row=>isAlert(row)||isQuestionAnswer(row)||isCoordinated(row)||isWake(row);
   for(const [participant,queued] of byMember){
     if(hasActiveWatcher(participant))continue;
+    // Out-of-quota agents get one briefing turn on return (resumeAfterQuota) instead of item-by-item replay.
+    if(quotaPaused.has(participant))continue;
     for(const item of queued)if(item.priority===0&&!isAlert(item))run("UPDATE deliveries SET state='context_only' WHERE seq=? AND member=? AND state='queued'",item.seq,participant);
     const active=queued.filter(item=>item.priority!==0||isAlert(item));
     const runnable=active.filter(item=>{
@@ -5065,13 +5139,16 @@ function onHubListening(){
     try{
       const recovered=new Map();
       for(const m of all("SELECT m.id,m.room,m.name,m.paused,c.provider FROM members m JOIN cli_sessions c ON c.member=m.id WHERE m.state='approved'")){
-        if(quotaExhausted(m.id)){exhaustedMembers.add(m.id);continue;}
-        if(!exhaustedMembers.delete(m.id))continue;
-        const key=m.room+'\n'+m.provider;
-        if(!recovered.has(key))recovered.set(key,{room:m.room,provider:m.provider,names:[]});
-        recovered.get(key).names.push(m.name);
-        if(!m.paused)resumeOpenHandoffTask(m.id,'복구');
+        if(quotaExhausted(m.id)){exhaustedMembers.add(m.id);markQuotaPaused(m.id,m.room);continue;}
+        if(exhaustedMembers.delete(m.id)){
+          const key=m.room+'\n'+m.provider;
+          if(!recovered.has(key))recovered.set(key,{room:m.room,provider:m.provider,names:[]});
+          recovered.get(key).names.push(m.name);
+        }
+        // One briefing turn replaces the old card-only recovery and the item-by-item queue replay.
+        if(quotaPaused.has(m.id)&&(cliCooldown.get(m.id)||0)<=Date.now()&&resumeAfterQuota(m.id))setImmediate(dispatchQueuedTurns);
       }
+      for(const id of quotaPaused.keys())if(!one("SELECT 1 FROM members WHERE id=? AND state='approved'",id))quotaPaused.delete(id);
       for(const {room,provider,names} of recovered.values()){
         addQuotaNotice(room,provider,names,(providerNames[provider]||provider)+' 사용량 한도가 돌아왔어요. '+names.join(', ')+' 다시 응답할 수 있어요.');
       }
