@@ -101,6 +101,12 @@
 - **원형 한도 카드 2줄 개행 (`index.html`):** 간결·원형 한도 카드에서 `5h · 04:48`(1줄)과 `22%/h · 속도 86%`(2줄, `word-break: keep-all`, `white-space: nowrap`)를 `<br class="compact-limit-detail">`로 분리해 단어 중간 끊김을 방지한다.
 - **update.ps1은 Get-FileHash·Expand-Archive를 쓰지 않는다:** 일부 PC에서 두 명령이 "인식되지 않습니다"로 실패했다(새 환경 PC, 1.0.54 업데이트). 둘 다 스크립트 모듈 함수라, PowerShell 7과 5.1 경로가 섞인 PSModulePath 등에서 로드되지 않을 수 있다. SHA-256은 .NET `SHA256`, 압축 풀기는 `System.IO.Compression.ZipFile`로 직접 처리한다. 이미 옛 update.ps1이 설치된 PC는 이 수정을 받기 위해 한 번은 ZIP을 직접 풀어 덮어써야 한다.
 - **허브가 Windows 작업 개체(Job) 안에서 돌 때의 업데이트 실행 (`updaterLaunchCommand`):** 허브를 종료하면 같은 작업 개체 안의 업데이트 프로그램도 함께 죽을 수 있다. 그래서 작업 개체 안이면 임시 예약 작업으로 `update.ps1`을 밖에서 띄운다. 예전에는 `Start-ScheduledTask` 뒤 0.3초 만에 예약 작업을 지웠는데, 작업이 아직 시작되기 전에 지워지면 업데이트가 아예 실행되지 않고 "30초 안에 업데이트 프로그램이 시작되지 않았어요"로 끝났다. v1.0.72 업데이트에서 실제로 발생했고, Antigravity에서 띄운 허브가 작업 개체 안이었다. update.log에 한 줄도 쓰이지 않고 `.err`도 새로 생기지 않았다. 지금은 상태가 `Running`이 되거나 마지막 실행 결과가 267011(아직 실행 안 됨)이 아닐 때까지 최대 15초 기다린 뒤에 지운다. 이 수정은 그 다음 업데이트부터 효과가 있다. 이미 옛 버전이 설치된 PC에서 같은 실패가 나면, 같은 방식의 예약 작업을 실행 확인 후 지우도록 수동으로 띄워 업데이트한다.
+- **PowerShell·cmd를 `detached:true`로 띄우지 않는 이유 (오퍼스, v1.0.73→v1.0.74 업데이트 실패 추적):** 위 예약 작업 수정 뒤에도 같은 "30초" 실패가 다시 났다. 원인은 따로 있었다. 지금 Windows 빌드에서는 콘솔 프로그램(PowerShell, cmd)을 `DETACHED_PROCESS`로 띄우면 아무것도 실행하지 않고 종료 코드 0으로 끝난다. 허브가 업데이트 실행기를 `spawn(powershell,…,{detached:true})`로 띄우고 있어서 업데이트 프로그램이 아예 시작되지 않았다.
+  - 증거: update.log에 한 줄도 쓰이지 않았고, `.err`도 새로 생기지 않았고, PowerShell 로그에도 실행 기록이 없었다.
+  - 같은 조건에서 비교했다. 작업 스케줄러에서 띄운 Node, 곧 허브와 같은 환경에서 detached PowerShell·cmd는 실행되지 않았고, detached가 아닌 PowerShell과 detached Node·GUI 프로그램은 정상이었다.
+  - 그래서 업데이트 실행기, CLI 로그인 창, 설치 창, Antigravity 다운로드 열기, 파일 열기의 PowerShell·cmd 실행에서 `detached`를 뺐다. 짧게 끝나는 실행기라 허브와 분리할 필요가 없다. 새 창은 `cmd /c start`가 따로 띄운다.
+  - 다시 들어오지 않도록 `smoke-test.cjs`가 `hub.cjs`의 PowerShell·cmd `spawn`에 `detached:true`가 없는지 검사한다.
+  - 이 수정은 고친 버전이 설치된 뒤부터 효과가 있다. 옛 버전이 설치된 PC는 수동으로 업데이트해야 한다.
 
 - 로컬 WebView2 창은 질문·승인·완료 등 알림을 로컬 주소에서 온 WebMessage로 받아 Windows 알림 영역의 NotifyIcon 알림으로 표시한다. 브라우저 실행은 기존 Notification API를 사용한다. 앱 알림 끄기 설정을 따른다. 실제 Windows 표시와 알림 클릭은 별도 실기 확인이 필요하다.
 

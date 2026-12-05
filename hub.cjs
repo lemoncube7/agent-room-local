@@ -2848,7 +2848,7 @@ function openPowerShellCommand(cwd,file,cmdArgs){
   const psCmd='& '+[file,...cmdArgs].map(psQuote).join(' ');
   const encoded=Buffer.from(psCmd,'utf16le').toString('base64');
   const powershell=path.join(process.env.SystemRoot||'C:/Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
-  const child=spawn('cmd.exe',['/c','start','""',powershell,'-NoExit','-EncodedCommand',encoded],{cwd:cwd&&fs.existsSync(cwd)?cwd:__dirname,detached:true,stdio:'ignore',windowsHide:true});
+  const child=spawn('cmd.exe',['/c','start','""',powershell,'-NoExit','-EncodedCommand',encoded],{cwd:cwd&&fs.existsSync(cwd)?cwd:__dirname,stdio:'ignore',windowsHide:true});
   child.unref();
 }
 function openLoginTerminal(provider,project,force=false){
@@ -2879,13 +2879,13 @@ function openCliInstall(provider){
   if(!['codex','claude','agy','git'].includes(provider))throw Error('지원하지 않는 CLI 종류예요.');
   const ps=path.join(process.env.SystemRoot||'C:/Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
   if(provider==='agy'){
-    spawn(ps,['-NoProfile','-Command',"Start-Process 'https://antigravity.google/download'"],{detached:true,stdio:'ignore',windowsHide:true}).unref();
+    spawn(ps,['-NoProfile','-Command',"Start-Process 'https://antigravity.google/download'"],{stdio:'ignore',windowsHide:true}).unref();
     return true;
   }
   const bundledNpm=path.join(path.dirname(process.execPath),'npm.cmd');
   const npmCmd=fs.existsSync(bundledNpm)?bundledNpm:'npm';
   const quotedNpm="'"+npmCmd.replace(/'/g,"''")+"'";
-  const openScript=cmd=>spawn('cmd.exe',['/c','start','""',ps,'-NoExit','-EncodedCommand',Buffer.from(cmd,'utf16le').toString('base64')],{cwd:__dirname,detached:true,stdio:'ignore',windowsHide:true}).unref();
+  const openScript=cmd=>spawn('cmd.exe',['/c','start','""',ps,'-NoExit','-EncodedCommand',Buffer.from(cmd,'utf16le').toString('base64')],{cwd:__dirname,stdio:'ignore',windowsHide:true}).unref();
   if(provider==='git'){
     // Claude Code on Windows needs Git Bash. No winget (older/locked-down PCs) → open the download page instead.
     openScript("if (Get-Command winget -ErrorAction SilentlyContinue) { winget install --id Git.Git --exact --accept-source-agreements --accept-package-agreements; if ($LASTEXITCODE -ne 0) { Write-Host 'winget 설치 실패 - 다운로드 페이지를 엽니다.'; Start-Process 'https://git-scm.com/download/win' } } else { Start-Process 'https://git-scm.com/download/win' }");
@@ -3872,7 +3872,9 @@ async function applyUpdateRelease(requestedTag,caller=null){
   if(wakeId)savePendingUpdateWake(wakeId,caller?.room||null,update.latest);
   fs.writeFileSync(updateLog,'업데이트 프로그램을 시작하는 중…\n');
   const powershell=path.join(process.env.SystemRoot||'C:/Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
-  const worker=spawn(powershell,['-NoProfile','-NonInteractive','-Command',updaterLaunchCommand(powershell,update.latest)],{detached:true,stdio:'ignore',windowsHide:true});
+  // No detached:true. On current Windows builds a console program (powershell/cmd) started with DETACHED_PROCESS
+  // exits 0 without running anything, so the update silently never started (v1.0.72/v1.0.74 "30초 안에 시작되지 않았어요").
+  const worker=spawn(powershell,['-NoProfile','-NonInteractive','-Command',updaterLaunchCommand(powershell,update.latest)],{stdio:'ignore',windowsHide:true});
   updating=true;updatePending=true;updaterProcess=worker;updateTarget=targetTag;
   notifyStateChange();
   const stopUpdate=message=>{
@@ -4510,7 +4512,7 @@ const server=http.createServer(async(req,res)=>{
             spawn('notepad.exe',[raw],{detached:true,stdio:'ignore',windowsHide:true}).unref();
           }else{
             const ps=path.join(process.env.SystemRoot||'C:/Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
-            spawn(ps,['-NoProfile','-Command','Start-Process -LiteralPath $env:AR_OPEN_FILE'],{detached:true,stdio:'ignore',windowsHide:true,env:{...process.env,AR_OPEN_FILE:raw}}).unref();
+            spawn(ps,['-NoProfile','-Command','Start-Process -LiteralPath $env:AR_OPEN_FILE'],{stdio:'ignore',windowsHide:true,env:{...process.env,AR_OPEN_FILE:raw}}).unref();
           }
         }
       }

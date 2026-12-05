@@ -679,6 +679,10 @@ async function main(){
   },500);
   assert.equal(resumedMeeting.plan.coordinate_mode,'discuss','재시작 뒤에도 회의 모드가 유지돼야 한다');
   assert.ok(resumedMeeting.state.messages.filter(m=>m.relay_root===pendingMeetingSeq&&m.body.startsWith('조율(회의)')).length>=2);
+  // Detached powershell/cmd children exit 0 without running on current Windows builds (broke in-app updates, login and install windows).
+  const hubSource=require('node:fs').readFileSync(require('node:path').join(__dirname,'hub.cjs'),'utf8');
+  const detachedShell=hubSource.split('\n').filter(line=>/spawn\((?:'cmd\.exe'|'powershell\.exe'|ps|powershell)\b/.test(line)&&/detached:\s*true/.test(line));
+  assert.deepEqual(detachedShell,[],'powershell/cmd must not be spawned with detached:true');
   console.log('Passed: room approval, one channel push, reply, receipt, one-use subagent invitation, separate authorship, inherited revocation, room-wide broadcast, managed Codex and Claude creation and resume, durable outbox across hub restart, shared agent replies, room-scoped state, safe upload headers, and project switching.');
 }
 main().catch(err=>{console.error(err);process.exitCode=1;}).finally(()=>procs.forEach(p=>p.kill()));
