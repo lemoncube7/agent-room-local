@@ -346,7 +346,7 @@ function buildStreamArgs(provider,session,model,effort,options={}){
       args.push('--tools','','--no-session-persistence','--strict-mcp-config');
     }else{
       if(permission==='chat')args.push('--allowedTools','Read,Glob,Grep,WebSearch,WebFetch');
-      else if(permission==='dev')args.push('--allowedTools',options.devLocalTools?devAllowedToolsExtended:devAllowedTools);
+      else if(permission==='dev'||permission==='dev_net')args.push('--allowedTools',options.devLocalTools?devAllowedToolsExtended:devAllowedTools);
       if(permission!=='full'&&options.approvalConfig)args.push('--mcp-config',options.approvalConfig,'--permission-prompt-tool','mcp__agent-room-approval__permission_prompt');
     }
     if(model)args.push('--model',model);
@@ -940,12 +940,12 @@ async function runCodex(project, prompt, session, provider='codex',model=null,ef
     codexArgs.splice(-1,0,'--ephemeral');
   }
   // Resumed dev turns must restore write access explicitly; the thread otherwise keeps a prior read-only mode.
-  else if(session&&provider==='codex')codexArgs.unshift('-c','sandbox_mode='+JSON.stringify(permission==='full'?'danger-full-access':'workspace-write'));
+  else if(session&&provider==='codex')codexArgs.unshift('-c','sandbox_mode='+JSON.stringify(permission==='full'||permission==='dev_net'?'danger-full-access':'workspace-write'));
   const claudeArgs=['--print','--output-format','json','--permission-mode',(options.rank||permission==='chat')?'plan':permission==='full'?'bypassPermissions':'acceptEdits',...(session?['--resume',session]:[])];
   if(options.rank)claudeArgs.push('--tools','','--no-session-persistence','--strict-mcp-config');
   else{
     if(permission==='chat')claudeArgs.push('--allowedTools','Read,Glob,Grep,WebSearch,WebFetch');
-    else if(permission==='dev')claudeArgs.push('--allowedTools',options.devLocalTools?devAllowedToolsExtended:devAllowedTools);
+    else if(permission==='dev'||permission==='dev_net')claudeArgs.push('--allowedTools',options.devLocalTools?devAllowedToolsExtended:devAllowedTools);
     if(permission!=='full'&&options.approvalConfig)claudeArgs.push('--mcp-config',options.approvalConfig,'--permission-prompt-tool','mcp__agent-room-approval__permission_prompt');
   }
   const agyPerm=(options.rank||permission==='chat')?['--mode','plan']:permission==='full'?['--dangerously-skip-permissions']:['--mode',permission==='edit'?'accept-edits':'auto'];
@@ -999,7 +999,7 @@ async function runCodex(project, prompt, session, provider='codex',model=null,ef
   if(provider==='codex'&&!options.rank&&options.inboxFile){
     const args=[...prefix];
     if(codexArgs[0]==='-c')args.push(...codexArgs.slice(0,2));
-    const appSandbox=permission==='chat'?'read-only':permission==='full'?'danger-full-access':'workspace-write';
+    const appSandbox=permission==='chat'?'read-only':permission==='full'||permission==='dev_net'?'danger-full-access':'workspace-write';
     args.push('-c','sandbox_mode='+JSON.stringify(appSandbox),'-c','approval_policy="never"');
     const interim=createCodexInterim(options.interimFile);
     try{

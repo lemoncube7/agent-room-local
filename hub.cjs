@@ -2392,8 +2392,8 @@ async function cliTurn(participant, prompt, inputSeq){
     const origin=input?one('SELECT request,remote_source FROM messages WHERE seq=?',input.relay_root??inputSeq):null;
     const workMode=one('SELECT work_mode FROM rooms WHERE id=?',row.room)?.work_mode||'dev';
     const isRemoteOrigin=Boolean(origin?.remote_source||origin?.request?.startsWith('remote:'));
-    const permission=workMode==='chat'?'chat':(session.permission_profile==='full'&&isRemoteOrigin?'dev':session.permission_profile);
-    const turnOptions={permission,devLocalTools:permission==='dev'&&!isRemoteOrigin&&readAppSettings().devLocalTools===true};
+    const permission=workMode==='chat'?'chat':((session.permission_profile==='full'||session.permission_profile==='dev_net')&&isRemoteOrigin?'dev':session.permission_profile);
+    const turnOptions={permission,devLocalTools:(permission==='dev'||permission==='dev_net')&&!isRemoteOrigin&&readAppSettings().devLocalTools===true};
     if(jobId){
       const progress=spoolPaths(jobId).progress;
       turnOptions.progressFile=progress;
@@ -4693,7 +4693,7 @@ const server=http.createServer(async(req,res)=>{
       }
       else if(args.action==='set_room_permission'){
         if(typeof args.room!=='string'||!one('SELECT id FROM rooms WHERE id=?',args.room))throw Error('Room not found.');
-        if(!['edit','dev','full'].includes(args.permission))throw Error('Invalid permission profile.');
+        if(!['edit','dev','dev_net','full'].includes(args.permission))throw Error('Invalid permission profile.');
         const updated=run('UPDATE cli_sessions SET permission_profile=? WHERE member IN (SELECT id FROM members WHERE room=?)',args.permission,args.room).changes;
         closeAllWarm();
         notifyStateChange();

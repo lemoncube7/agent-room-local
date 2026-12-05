@@ -13,7 +13,7 @@ const normalizeEffort = value => {
 
 const normalizePermission = value => {
   if (value === undefined || value === null || value === '') return 'dev';
-  if (!['edit', 'dev', 'full'].includes(value)) throw Error('Unsupported permission level.');
+  if (!['edit', 'dev', 'dev_net', 'full'].includes(value)) throw Error('Unsupported permission level.');
   return value;
 };
 
