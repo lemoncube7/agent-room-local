@@ -309,6 +309,58 @@ async function loadFirstRunDiag(force=false){
  }catch(e){firstRunDiag=null;firstRunDiagError=e.message;}
  finally{firstRunDiagLoading=false;if(snapshot)render();}
 }
+const firstRunProviders=[['codex','Codex CLI'],['claude','Claude Code'],['agy','Antigravity']];
+let firstRunCliPaths=null,firstRunCliBusy=false,firstRunCliNotice='';
+const firstRunInstallOpened=new Set();
+async function firstRunCliAction(action,provider){
+ if(firstRunCliBusy)return;
+ firstRunCliBusy=true;
+ firstRunCliNotice='';
+ render();
+ try{
+  const response=await fetch('/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,provider})});
+  const result=await response.json();
+  if(!response.ok||result.ok===false)throw Error(result.error||'요청을 처리하지 못했어요.');
+  if(action==='detect_clis'){
+   if(result.cliPaths)firstRunCliPaths=result.cliPaths;
+   if(result.diagnosis){firstRunDiag=result.diagnosis;firstRunDiagError='';}
+   firstRunCliNotice='CLI를 다시 확인했어요.';
+  }else if(action==='install_cli'){
+   firstRunInstallOpened.add(provider);
+   firstRunCliNotice='설치 창 또는 다운로드 페이지를 열었어요. 설치를 마친 뒤 CLI 다시 감지를 누르세요.';
+  }else{
+   firstRunCliNotice='로그인 창을 열었어요. 로그인과 최초 설정을 마친 뒤 테스트 메시지를 보내세요.';
+  }
+ }catch(error){firstRunCliNotice=error.message;}
+ finally{firstRunCliBusy=false;render();}
+}
+function appendFirstRunCliSetup(card){
+ if(!['127.0.0.1','localhost','[::1]'].includes(location.hostname))return;
+ const setup=snapshot.cliSetup;
+ const section=el('section','');
+ section.append(el('h4','AI CLI 처음 설정'),el('p','사용할 CLI 하나를 설치하고 로그인하세요. 최초 실행에서 동의나 폴더 확인을 요청하면 완료한 뒤, Agent Room에서 짧은 테스트 메시지를 보내세요.'));
+ const button=(label,action,provider,disabled=false)=>{
+  const b=el('button',label);b.type='button';b.disabled=firstRunCliBusy||disabled;
+  b.onclick=()=>void firstRunCliAction(action,provider);
+  return b;
+ };
+ for(const [provider,name] of firstRunProviders){
+  const status=setup?.[provider];
+  const checked=firstRunCliPaths!==null||Boolean(status?.checkedAt)||status?.installed===true;
+  const installed=firstRunCliPaths!==null?Boolean(firstRunCliPaths[provider]):status?.installed===true;
+  const installing=!installed&&Boolean(status?.installing||firstRunInstallOpened.has(provider));
+  const row=document.createElement('div');row.className='preset-row';
+  let detail=installed?'감지됨 · 로그인 별도 확인':installing?'설치 창 열림 · 설치 확인 전':checked?'감지되지 않음':'감지 여부 미확인';
+  if(provider==='claude'&&snapshot.gitBash?.found===false)detail+=' · Git Bash 미감지';
+  row.append(el('span',name+' · '+detail));
+  if(installed)row.append(button('로그인 열기','login_provider',provider));
+  else row.append(button(installing?'설치 창 다시 열기':'설치 열기','install_cli',provider,status?.installing===true));
+  section.append(row);
+ }
+ section.append(button(firstRunCliBusy?'처리 중…':'CLI 다시 감지','detect_clis'));
+ const notice=el('p',firstRunCliNotice);notice.setAttribute('role','status');section.append(notice);
+ card.append(section);
+}
 const ASSISTANT_ROOM_MARK='[설정 도우미 방]';
 function isAssistantRoom(roomId){return Boolean(snapshot?.rooms?.find(r=>r.id===roomId)?.memo?.startsWith(ASSISTANT_ROOM_MARK));}
 const roomSeenKey='agentRoomSeen';
@@ -2298,6 +2350,7 @@ function renderHistory(view,messages,roomChanged){
    b.onclick=()=>{const d=byId('draft');d.value=q;fitDraft();byId('compose').requestSubmit();};
    steps.append(b);
   }
+  appendFirstRunCliSetup(card);
   card.append(steps);
   nodes.push(card);
  }
@@ -2310,7 +2363,8 @@ function renderHistory(view,messages,roomChanged){
   const hasAgent=activeMembers.length>0;
   // Zero-config: typing is enough. quick_start creates the room and attaches an installed AI on the first send.
   card.append(el('h3',hasAgent?'무엇이든 물어보세요':'아래 입력창에 그냥 말을 걸어 보세요'),
-   el('p',hasAgent?'AI가 이 방에 준비돼 있어요. 예시를 누르거나 직접 입력하세요.':'방과 AI는 첫 메시지를 보낼 때 자동으로 준비돼요. 따로 설정할 것은 없어요.'));
+   el('p',hasAgent?'AI가 이 방에 준비돼 있어요. 예시를 누르거나 직접 입력하세요.':'준비된 AI CLI가 있으면 첫 메시지로 방을 열 수 있어요. 처음이라면 아래에서 사용할 CLI 하나를 설정하세요.'));
+  if(!hasAgent)appendFirstRunCliSetup(card);
   if(!firstRunDiag&&!firstRunDiagLoading&&!firstRunDiagError)void loadFirstRunDiag();
   if(firstRunDiag||firstRunDiagError){
    const items=firstRunDiag?.items||[];
@@ -2331,6 +2385,11 @@ function renderHistory(view,messages,roomChanged){
     if(!c.ok&&nextActions[c.action]&&c.actionLabel){
      const next=el('button',c.actionLabel);next.type='button';
      next.onclick=()=>byId(nextActions[c.action]).click();
+     line.append(' ',next);
+    }else if(!c.ok&&c.action==='install_cli'&&c.provider&&c.actionLabel){
+     // e.g. Git Bash missing for Claude Code → hub opens the Git for Windows installer and keeps re-checking.
+     const next=el('button',c.actionLabel);next.type='button';next.disabled=firstRunCliBusy||snapshot.gitBash?.installing===true;
+     next.onclick=()=>void firstRunCliAction('install_cli',c.provider);
      line.append(' ',next);
     }
     diagBox.append(line);

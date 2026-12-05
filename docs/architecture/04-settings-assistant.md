@@ -25,9 +25,17 @@
 - **길잡이 방에는 "➕ 다른 AI 의견도 듣기"를 띄우지 않는 이유 (사용자 지적):** 그 버튼은 일반 방에서 AI 하나가 처음 답한 뒤 여러 AI 경험을 권하는 것이다. 길잡이 방은 앱 사용법 안내용이라 AI를 더 부를 이유가 없고, 오히려 헷갈린다. `renderHistory`에서 `isAssistantRoom(selected)`이면 건너뛴다.
 - **카드 실행이 끝나면 방에 `[실행 결과]`를 자동으로 보내는 이유 (오퍼스, 사용자 요청):** 카드 안의 작은 "✓ 실행함" 표시만으로는 끝났는지 놓치기 쉽다. `assistantProposalCards`의 `done()`은 카드를 닫고, 길잡이 방이면 `user_message`로 `[실행 결과] 요약 → 결과`를 보낸다. 길잡이는 지침에 따라 "끝났어요 / 진행 중 / 실패"를 먼저 말하고 다음 할 일 하나를 안내한다. 매 턴 상태를 새로 찍으므로 결과를 근거로 말할 수 있다. 취소와 이슈 제보(브라우저에서 사용자가 마무리)는 보내지 않는다. Cloudflare 카드는 `working` 동안 최대 약 10분 따라가고, `login`이면 버튼을 띄운 채 기다렸다가 최종 단계에서 보낸다.
 - **CLI 버전은 기록만 하는 이유 (`cli-versions.cjs`):** `readVersions(cli.json)`이 각 CLI의 `--version`을 10분 캐시로 읽어 자가 진단과 이슈 제보에 남긴다. CLI는 자동 업데이트가 잦아서 "검증한 범위 밖" 경고를 띄우면 문제가 없을 때도 비개발자를 불안하게 만든다. 그래서 경고는 CLI가 인자를 거부하는 것 같은 알려진 불일치 증상(`looksLikeVersionMismatch`)이 나올 때만 띄운다. v1.0.38의 `--sandbox` 거부와 읽기 전용 문제가 계기다.
+- **새 PC 첫 실행 상태를 `/state`로 내리는 이유 (오퍼스, `hub.cjs`):** 준비가 안 된 새 PC에서는 "설치 창을 열었다"와 "설치가 끝났다"를 구분하지 못하면 사용자가 설치 중인지 실패했는지 알 수 없다(사용자 친구 환경 점검에서 나온 문제). 그래서 상태를 세 단계로 나눈다.
+  - `cliSetup:{codex|claude|agy:{installed,installing,checkedAt}}`: `installed`는 `detectClis()`가 실행 파일을 다시 찾았을 때만 `true`다. `installing`은 `install_cli`로 창을 연 뒤 15분 동안만 `true`다.
+  - `gitBash:{found,path,installing}`: Claude Code는 Windows에서 Git Bash가 없으면 시작하지 않는다.
+  - `install_cli`를 누르면 `watchCliInstall`이 20초마다 다시 감지하고, 찾으면 감시를 멈추고 화면을 갱신한다. 응답의 `started:true`는 창을 열었다는 뜻일 뿐이다.
+- **Git Bash를 따로 찾는 이유:** `CLAUDE_CODE_GIT_BASH_PATH`, `Program Files`·`Program Files (x86)`·`%LOCALAPPDATA%\Programs` 아래 `Git\bin\bash.exe`, PATH에 있는 `git.exe`에서 추정한 `..\bin\bash.exe` 순서로 찾는다. 마지막 방법은 휴대용 Git이나 다른 위치에 설치한 Git을 잡기 위한 것이다. Claude가 감지되면 자가 진단에 `gitbash` 항목이 생긴다. 이 항목의 동작은 `install_cli` + `provider:'git'`이다. 실행 중 주입은 `managed-codex.cjs`의 `findGitBash`(수소)가 맡는다.
+- **Claude 설치를 winget 실패 시 npm으로 넘기는 이유:** winget이 있어도 원본 약관 동의, 스토어 정책, 네트워크 문제로 실패하는 PC가 있다. 예전에는 winget이 있으면 결과와 상관없이 거기서 끝났다. 이제 `$LASTEXITCODE`가 0이 아니면 같은 창에서 `npm install -g @anthropic-ai/claude-code`를 실행한다. Git Bash가 없으면 같은 창에서 `Git.Git`도 먼저 설치한다.
+- **CLI가 0개일 때 길잡이 방에 고정 안내를 남기는 이유:** CLI가 없으면 길잡이 에이전트도 대답할 수 없어서 방이 조용히 멈춘다. `ensureAssistantRoom`은 이때 `system:setup:<room>` 작성자로 설치·로그인 순서를 남긴다. 이 안내는 에이전트에게 전달되지 않고 턴도 만들지 않는다. 마지막 메시지가 이미 이 안내이면 다시 남기지 않는다.
 
 > 상위 목차: [ARCHITECTURE.md](../../ARCHITECTURE.md)
 
 - **실시간 읽기 조회 전용 명령어 (`[[TOOL:agent_status {}]]`, `[[TOOL:recent_errors {"lines":15}]]`):** `사용 길잡이`는 대화 모드(파일·셸 도구 없음)이므로, 스냅샷에 최근 `hub-errors.log` 5줄을 함께 싣고 필요 시 `runTextRoomTool`의 `agent_status`(전체 방 에이전트·`last_cli_error`·`serviceStatus`·`limits`)와 `recent_errors`(민감정보 마스킹된 `hub-errors.log` + 최근 실패 턴)를 직접 조회할 수 있게 했다.
 
 - **Cloudflare 로그인 안내:** 상태 스냅샷의 Cloudflare 설정 `phase`가 `login`이면 길잡이가 사용자가 할 일(버튼 누르기, 로그인 또는 무료 가입, Allow 승인)을 먼저 짧게 설명한다(`assistantRoomMemo`). 길잡이가 제안하는 `cloudflare_setup_login` 카드나 카드 안의 `Cloudflare 로그인 창 열기` 버튼을 사용자가 눌러야 브라우저가 열린다. 자세한 이유는 `05-remote-push.md` §5.2.
+- **설치 점검 도구를 따로 둔 이유 (`setup-check.cjs`):** 설치를 맡은 AI가 설정만 하고 실제 답이나 방 합류 없이 끝내는 일이 있었다. `doctor`(환경), `test-message --provider`(실제 답 왕복), `adopt-self --provider [--session]`(설치한 AI의 세션을 `설치 도우미` 방에 합류, 고르기 애매하면 거부)가 한국어 안내와 마지막 JSON 요약, 종료 코드로 성공 여부를 남긴다. 화면과 같은 `/control`을 `local/hub.json`·`local/browser-key`로 호출하며, 어느 세션을 넣었는지는 `local/setup-check.json`에 적는다. 회귀 테스트: `setup-check-test.cjs`.

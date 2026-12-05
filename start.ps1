@@ -123,7 +123,7 @@ function Open-WebFallback([int]$detectedMajor = 0) {
     $nextAction = if ($hasRemoteSite) {
         "Node.js 24가 없어 브라우저에서 원격 페이지로 엽니다."
     } else {
-        "Node.js 24가 없어 브라우저에서 Node.js 다운로드 페이지(nodejs.org)를 엽니다."
+        "Node.js 24가 없어 브라우저에서 Node.js 다운로드 페이지(nodejs.org)를 엽니다.`nNode.js 24를 설치한 뒤 Agent Room.exe를 다시 실행해 주세요."
     }
     try {
         Add-Type -AssemblyName PresentationFramework -ErrorAction SilentlyContinue
@@ -319,18 +319,54 @@ $nodeMajorVer = if ($nodeInfo) { $nodeInfo.Major } else { 0 }
 $nodeText = if (-not $nodeInfo) { 'Node.js 없음 (24+ 필요)' } elseif ($nodeMajorVer -lt 24) { "Node.js v$nodeMajorVer (24+ 필요)" } else { "Node.js v$nodeMajorVer ✓" }
 $cliBadges = @($nodeText)
 $cliCount = 0
+$claudeDetected = $false
 foreach ($pair in @(@('codex','Codex'), @('claude','Claude'), @('agy','Antigravity'))) {
     $found = Get-Command ($pair[0] + '.exe') -ErrorAction SilentlyContinue
-    if (-not $found -and $pair[0] -eq 'claude') { $found = Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.local\bin\claude.exe') }
+    if (-not $found -and $pair[0] -eq 'claude') {
+        $found = (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.local\bin\claude.exe')) -or
+                 (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\claude.exe'))
+    }
     if (-not $found -and $pair[0] -eq 'agy') { $found = Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'agy\bin\agy.exe') }
     if (-not $found -and $pair[0] -eq 'codex') {
         $found = (Test-Path -LiteralPath (Join-Path $env:APPDATA 'npm\node_modules\@openai\codex\bin\codex.js')) -or
                  [bool](Get-Command Get-AppxPackage -ErrorAction SilentlyContinue | ForEach-Object { Get-AppxPackage -Name OpenAI.Codex -ErrorAction SilentlyContinue })
     }
-    if ($found) { $cliCount++ }
+    if ($found) { $cliCount++; if ($pair[0] -eq 'claude') { $claudeDetected = $true } }
     $cliBadges += if ($found) { "$($pair[1]) ✓" } else { "$($pair[1]) 미감지" }
 }
-$ui.EnvSummary.Text = ($cliBadges -join '   ·   ') + $(if ($cliCount -eq 0) { "`n⚠ 설치된 AI CLI가 없습니다. Codex / Claude Code / Antigravity 중 하나 이상 설치·로그인하세요." } else { '' })
+$gitBashFound = $false
+foreach ($gb in @(
+    $env:CLAUDE_CODE_GIT_BASH_PATH,
+    (Join-Path $env:ProgramFiles 'Git\bin\bash.exe'),
+    (Join-Path $env:ProgramFiles 'Git\usr\bin\bash.exe'),
+    (Join-Path ${env:ProgramFiles(x86)} 'Git\bin\bash.exe'),
+    (Join-Path $env:LOCALAPPDATA 'Programs\Git\bin\bash.exe')
+)) {
+    if ($gb -and (Test-Path -LiteralPath $gb -PathType Leaf)) { $gitBashFound = $true; break }
+}
+$warnings = New-Object System.Collections.Generic.List[string]
+$isOneDrive = $PSScriptRoot -match '(?i)\\OneDrive([^\\]*)(\\|$)'
+foreach ($od in @($env:OneDrive, $env:OneDriveConsumer, $env:OneDriveCommercial)) {
+    if ($od -and $PSScriptRoot.StartsWith($od, [StringComparison]::OrdinalIgnoreCase)) { $isOneDrive = $true }
+}
+$canWriteRoot = $true
+try {
+    $probe = Join-Path $PSScriptRoot ('.ar-write-' + [guid]::NewGuid().ToString('N').Substring(0,8) + '.tmp')
+    [IO.File]::WriteAllText($probe, 'ok')
+    Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
+} catch { $canWriteRoot = $false }
+if ($isOneDrive) {
+    [void]$warnings.Add('⚠ OneDrive 동기화 폴더에서 실행 중입니다. SQLite DB가 잠길 수 있으니 D:\Agent-Room 또는 %LOCALAPPDATA%\Agent-Room으로 옮겨 실행하세요.')
+} elseif (-not $canWriteRoot) {
+    [void]$warnings.Add('⚠ 현재 폴더에 쓰기 권한이 없습니다. Program Files가 아닌 쓰기 가능한 폴더(예: D:\Agent-Room)로 옮겨 실행하세요.')
+}
+if ($claudeDetected -and -not $gitBashFound) {
+    [void]$warnings.Add('⚠ Git Bash 미감지: Windows에서 Claude Code를 실행하려면 Git for Windows가 필요합니다.')
+}
+if ($cliCount -eq 0) {
+    [void]$warnings.Add('⚠ 설치된 AI CLI가 없습니다. Codex / Claude Code / Antigravity 중 하나 이상 설치·로그인하세요.')
+}
+$ui.EnvSummary.Text = ($cliBadges -join '   ·   ') + $(if ($warnings.Count -gt 0) { "`n" + ($warnings -join "`n") } else { '' })
 
 
 $window.Add_DragOver({

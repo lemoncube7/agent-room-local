@@ -61,6 +61,17 @@ static class Program {
     // (this exe in --window mode when WebView2 is available, otherwise the browser).
     static int StartLauncher(string[] args) {
         string script = Path.Combine(AppDir, "start.ps1");
+        if (!File.Exists(script)) {
+            MessageBox.Show(
+                "start.ps1 파일을 찾을 수 없습니다.\n\n" +
+                "ZIP 압축 파일 안에서 바로 실행한 경우 정상 동작하지 않습니다.\n" +
+                "먼저 일반 폴더(예: D:\\Agent-Room)에 압축을 모두 푼 뒤 Agent Room.exe를 실행해 주세요.",
+                "Agent Room - 압축 해제 필요",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning
+            );
+            return 1;
+        }
         string ps = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe");
         if (!File.Exists(ps)) ps = "powershell.exe";
         var sb = new StringBuilder();

@@ -89,6 +89,8 @@ function diagnoseCliFailure(provider,error,diagnostic){
   const name={codex:'Codex',claude:'Claude Code',agy:'Antigravity'}[provider]||'CLI';
   const detail=summarizeDiagnostic(diagnostic);
   const failure=(code,message,action)=>Object.assign(new Error(name+' · '+message+' '+action),{cliCode:code});
+  if(provider==='claude'&&/git-bash|claude_code_git_bash_path|requires git.{0,12}bash|git for windows|bash\.exe.{0,30}(?:not found|missing)/i.test(diagnostic))
+    return failure('git_bash_missing','Windows에서 Claude Code를 실행하려면 Git for Windows(Git Bash)가 필요해요.','터미널에서 winget install --id Git.Git --exact를 실행해 Git을 설치한 뒤 다시 시도하세요.');
   if(/app runtime provisioning service|failed to create unified exec process|appx.*provision/i.test(diagnostic))
     return failure('windows_runtime','Windows에서 작업 명령을 실행하는 환경이 시작되지 않았어요.','기존 데스크톱 대화를 연결하거나 독립 CLI 설치를 확인하세요.');
   if(/oauth.{0,35}(?:expired|refresh)|failed to authenticate|not logged in|please log in|authentication failed|not authenticated|login required/i.test(diagnostic))
@@ -116,7 +118,23 @@ function diagnoseCliFailure(provider,error,diagnostic){
   return failure('unknown','CLI에서 완성된 응답을 받지 못했어요'+suffix+(detail?': '+detail:'')+'.','같은 프로젝트에서 CLI를 직접 열어 오류를 확인하세요.');
 }
 
-const cliEnv=()=>({...process.env,CLAUDE_AUTOCOMPACT_PCT_OVERRIDE:process.env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE||'50'});
+function findGitBash(){
+  if(process.platform!=='win32')return null;
+  if(process.env.CLAUDE_CODE_GIT_BASH_PATH&&fs.existsSync(process.env.CLAUDE_CODE_GIT_BASH_PATH))return process.env.CLAUDE_CODE_GIT_BASH_PATH;
+  const bases=[process.env.ProgramFiles,process.env['ProgramFiles(x86)'],process.env.LOCALAPPDATA&&path.join(process.env.LOCALAPPDATA,'Programs')].filter(Boolean);
+  for(const base of bases){
+    for(const rel of [['Git','bin','bash.exe'],['Git','usr','bin','bash.exe']]){
+      const candidate=path.join(base,...rel);
+      if(fs.existsSync(candidate))return candidate;
+    }
+  }
+  return null;
+}
+const cliEnv=()=>{
+  const env={...process.env,CLAUDE_AUTOCOMPACT_PCT_OVERRIDE:process.env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE||'50'};
+  if(process.platform==='win32'&&!env.CLAUDE_CODE_GIT_BASH_PATH){const bash=findGitBash();if(bash)env.CLAUDE_CODE_GIT_BASH_PATH=bash;}
+  return env;
+};
 const devCommands=['git status','git diff','git log','git show','git add','git commit','git branch','git fetch','git remote','git rev-parse','git ls-files','git blame','ls','pwd','cat','head','tail','wc','grep'];
 const devLocalExtraCommands=['node','npm','npx','pytest','cargo test','cargo build','go test','go build','dotnet test','dotnet build'];
 const devPowerShellCommands=['Get-ChildItem','Get-Content','Get-Location','Test-Path','Select-String','Measure-Object'];

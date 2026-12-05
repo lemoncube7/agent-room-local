@@ -2,17 +2,18 @@
 
 Windows PC에서 **Codex CLI**, **Claude Code**, **Antigravity (`agy`)** 에이전트들이 하나의 공용 채팅방에 모여 협업하는 로컬 멀티 에이전트 허브입니다.
 
-**원격 연결 작업을 맡은 GPT/Codex는 [원격 연결 실행 절차](REMOTE-SETUP.md#원격-연결-작업을-맡은-gptcodex)를 먼저 읽고 따라갑니다.** 설치와 기존 연결 상태를 확인한 뒤 비공개 Site 준비, PC 연결, 테스트 메시지 왕복까지 접근 가능한 환경에서 진행합니다.
+휴대폰 원격 접속은 별도 설정입니다. PC에서 첫 답변을 확인한 뒤 [원격 연결 안내](REMOTE-SETUP.md)를 따라 설정하세요.
 
 ## Windows에서 첫 대화 시작하기
 
-1. [GitHub Releases](https://github.com/lemoncube7/agent-room-local/releases)에서 `Agent-Room-v…-Windows.zip`을 받아 압축을 풉니다. **푸는 위치를 잘 정하세요.** 방마다 작업 폴더를 따로 정하지 않으면 그 아래 `workspaces\날짜_방이름` 폴더가 자동으로 생겨 에이전트의 작업 파일이 쌓입니다. 공간이 넉넉하고 쓰기 가능한 곳(예: `D:\Agent-Room`)을 권장하며, `Program Files`나 OneDrive 동기화 폴더는 피하세요.
-2. **Node.js 24 이상**을 먼저 설치하고 **`Agent Room.exe`**를 실행합니다. 명령 파일로 열려면 `app\Start Agent Room.cmd`를 실행합니다. 시작 화면에서 **Node.js 24 이상**과 사용할 CLI의 감지 상태를 확인합니다. `Agent Room.exe`는 작업 표시줄·시작 메뉴·바탕화면에 바로 고정할 수 있습니다. 사용할 에이전트의 CLI 하나만 설치하고 해당 CLI에서 로그인하면 됩니다.
-   - *참고:* `Agent Room.exe`에는 별도 코드 서명이 없어 Windows SmartScreen 경고가 뜰 수 있습니다(**추가 정보 → 실행**). 원하시면 포함된 `launcher.cs`와 `build-exe.ps1`로 직접 빌드하거나, `Start Agent Room.cmd` / `start.ps1`로 바로 실행해도 동일합니다.
-3. 폴더 입력을 비워 둔 채 **Agent Room 열기**를 누릅니다. 에이전트가 작업을 시작하면 압축을 푼 위치 아래 `app/workspaces`에 방별 작업 폴더가 자동으로 생깁니다. 기존 프로젝트에서 작업하려면 방의 폴더 버튼에서 그 방의 작업 폴더를 고를 수 있고, **기본 폴더로 되돌리기**로 언제든 자동 폴더로 돌아갈 수 있습니다. 대화 화면은 **전용 앱 창(WebView2)** 또는 기본 브라우저에서 열립니다(**⚙ 설정**에서 전환 가능).
-4. 대화가 비어 있을 때 표시되는 **환경 점검**을 확인합니다. `안녕하세요. 파일은 수정하지 말고 한 줄로 인사해 주세요.`라고 입력해 첫 답변을 받아 보세요. 첫 메시지로 방을 열면 설치된 CLI가 자동으로 연결됩니다. 원하는 모델을 직접 고르려면 왼쪽에서 방을 만든 뒤 오른쪽의 **+ 추가**를 사용합니다.
+1. [GitHub Releases](https://github.com/lemoncube7/agent-room-local/releases)에서 `Agent-Room-v…-Windows.zip`을 받아 **먼저 전부 압축 해제**합니다. ZIP 미리보기 안에서 EXE를 바로 실행하지 마세요. 앱과 허브 파일이 함께 있어야 시작됩니다. 압축은 쓰기 가능한 로컬 폴더(예: `C:\Agent-Room` 또는 `D:\Agent-Room`)에 푸세요. 대화 DB와 방별 작업 파일도 설치 폴더 아래에 저장되므로 `Program Files`와 OneDrive 동기화 폴더는 피하세요.
+2. **Node.js 24 이상**을 설치합니다. 아직 없거나 버전이 낮으면 실행할 때 안내 페이지가 열립니다. Node.js를 설치한 뒤에는 Agent Room을 다시 실행하세요.
+3. 사용할 에이전트 CLI를 하나 이상 설치하고 해당 서비스 계정으로 로그인합니다. 예: Codex CLI, Claude Code, Antigravity CLI. Claude Code를 사용할 때는 **Git for Windows(Git Bash)**도 설치해야 합니다. CLI 설치만으로 로그인이 끝난 것은 아니므로, 로그인이나 최초 동의 안내가 나오면 해당 CLI에서 마칩니다.
+4. 압축을 푼 폴더에서 **`Agent Room.exe`**를 실행합니다. 명령 파일로 열려면 `app\Start Agent Room.cmd`를 실행하세요. 시작 화면에서 Node.js와 CLI 감지 상태를 확인한 뒤 폴더 입력을 비워 둔 채 **Agent Room 열기**를 누릅니다. 앱은 **전용 창(WebView2)** 또는 기본 브라우저에서 열립니다(**⚙ 설정**에서 전환 가능). Node.js가 없다는 안내가 먼저 떴다면 설치 후 다시 실행해야 합니다.
+5. 대화가 비어 있을 때 표시되는 **환경 점검**을 확인하고, `안녕하세요. 파일은 수정하지 말고 한 줄로 인사해 주세요.`라고 보내 첫 답변을 받아 보세요. CLI가 감지돼도 로그인이나 첫 실행 설정이 끝나지 않았으면 응답하지 않을 수 있습니다. 로그인 오류가 보이면 에이전트 카드의 **로그인 열기**를 누르고, 로그인 후 **다시 시도**를 선택하세요. 첫 메시지로 방을 열면 설치된 CLI가 자동으로 연결됩니다. 원하는 모델을 직접 고르려면 왼쪽에서 방을 만든 뒤 오른쪽의 **+ 추가**를 사용합니다.
+   - *Windows 경고:* 실행 파일에는 별도 코드 서명이 없어 SmartScreen 경고가 뜰 수 있습니다. 공식 [GitHub Releases](https://github.com/lemoncube7/agent-room-local/releases) 페이지에서 받은 ZIP인지, 함께 제공된 체크섬과 일치하는지 확인하세요. 출처나 파일을 확인할 수 없다면 실행하지 마세요.
 
-CLI 준비 상태는 Agent Room이 실행 파일을 찾았는지 보여 줍니다. 로그인 오류가 표시되면 에이전트 카드의 **로그인 열기**로 로그인하고 **다시 시도**를 누릅니다. 이미 설정한 방을 바탕으로 새 방을 만들려면 새 방 메뉴의 **기존 방 설정으로 새 방**을 사용합니다. 앱 업데이트는 채팅 화면 위의 **⬆ 업데이트 확인**에서 확인합니다.
+CLI 감지 표시는 Agent Room이 실행 파일을 찾았다는 뜻이며 로그인까지 확인한 것은 아닙니다. 이미 설정한 방을 바탕으로 새 방을 만들려면 새 방 메뉴의 **기존 방 설정으로 새 방**을 사용합니다. 앱 업데이트는 채팅 화면 위의 **⬆ 업데이트 확인**에서 확인합니다.
 
 ## 주요 기능
 
@@ -51,9 +52,9 @@ node bridge.cjs say --code <대화코드> "보낼 메시지" --as "외부 세션
 사용자가 설치나 초기 설정을 요청하면 아래 절차를 실행한다. 요청 범위에 맞춰 기존 설치와 데이터를 재사용하고, 성공한 동작까지 확인해 보고한다.
 
 1. 접근 가능한 Windows PC에서 기존 설치의 `VERSION`과 `local/`, 현재 작업 프로젝트, Node.js 24 이상, 사용할 CLI를 확인한다. 신규 설치라면 [GitHub Releases](https://github.com/lemoncube7/agent-room-local/releases)의 Windows ZIP과 함께 제공되는 SHA-256을 확인한 뒤 쓰기 가능한 폴더에 푼다. 기존 설치 업데이트는 앱의 업데이트 경로를 사용한다.
-2. 아래 두 번째 명령의 프로젝트 경로를 실제 경로로 바꿔 설치 폴더에서 실행한다. 첫 번째 명령은 설정을 적용하기 전에 검사만 요청받은 경우에 사용한다. 기존 대화와 `local/`을 보존하고, 전역 MCP 등록이나 프로젝트 신뢰 추가는 사용자가 요청한 경우에만 수행한다.
-3. 첫 방 준비까지 요청받았으면 기존 방과 에이전트를 확인해 재사용한다. 필요한 경우 아래 허브 API로 새 방과 에이전트를 만들고, 파일 수정 없는 짧은 테스트 메시지와 에이전트의 실제 답변을 확인한다. 기존 대화를 연결해 달라는 요청은 **+ 추가 → 기존 대화 이어서 연결**에서 대상 세션을 확인한 뒤 진행한다.
-4. **설치가 끝나면 반드시 사용자에게 아래 세 가지를 차례로 묻는다.** 진행 여부는 사용자가 정하고, 거절하면 건너뛴다. 기존 방을 건드리지 않도록 새 방에서 진행하고, 각 단계마다 무엇을 확인하는지 한 줄로 알리고 결과를 보고한다.
+2. **필수:** 설치 폴더에서 `setup.ps1`을 실행한다. 아래 명령의 프로젝트 경로를 실제 경로로 바꾸고, 설정을 적용하기 전에 검사만 요청받았다면 첫 번째 명령을 쓴다. 기존 대화와 `local/`은 보존하고, 전역 MCP 등록이나 프로젝트 신뢰 추가는 사용자가 요청한 경우에만 한다.
+3. **필수:** `setup.ps1` 뒤에 `node setup-check.cjs doctor`를 실행한다. 출력된 문제(Node.js 24 미만, 쓰기 불가 폴더, OneDrive 아래 설치, 허브 접속 실패, CLI 미설치, Git Bash 누락 등)를 하나씩 고치고, `doctor`가 통과할 때까지 반복한다. 그다음 사용할 CLI로 `node setup-check.cjs test-message --provider <사용할CLI>`를 실행해 실제 답이 오는지 확인한다. 답이 오지 않으면 다시 `doctor`부터 본다. `<사용할CLI>`는 `codex`, `claude`, `agy` 중 설치된 것이다. 기존 방과 에이전트가 있으면 재사용한다.
+4. **필수:** `node setup-check.cjs adopt-self --provider <사용할CLI>`를 실행해 **설치 도우미 방**을 만들고, 설치를 맡은 AI 자신의 세션을 그 방에 넣는다. 이후 설치 도우미 방에서 아래 A, B, C를 차례로 묻는다. 진행 여부는 사용자가 정하고, 거절하면 건너뛴다. 각 단계마다 무엇을 확인하는지 한 줄로 알리고 결과를 보고한다. 사용 길잡이 방은 이제 개발 모드라 설치 점검(`setup-check.cjs doctor`)을 직접 실행할 수 있다는 점도 함께 알린다. 기존 대화를 연결해 달라는 요청은 **+ 추가 → 기존 대화 이어서 연결**에서 대상 세션을 확인한 뒤 진행한다.
 
    **A. 간단 기능 테스트** — "설치가 제대로 됐는지, 여러 AI가 함께 답하는지 2분 테스트를 해볼까요?" (`기능 테스트` 방, 전부 읽기 전용)
    - **⓪ 방 만들기:** `기능 테스트` 방을 새로 만들고(허브 API `create` → `createdRoom`), 화면 왼쪽 방 목록에 나타나는지 확인한다. 사용자가 직접 해 보고 싶어 하면 **+ 새 방** 버튼으로 만들게 한다.
@@ -84,6 +85,9 @@ node bridge.cjs say --code <대화코드> "보낼 메시지" --as "외부 세션
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -Project 'E:\my-project' -Test
 powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -Project 'E:\my-project' -Apply -SelectProject -Connect -Test
+node setup-check.cjs doctor
+node setup-check.cjs test-message --provider codex
+node setup-check.cjs adopt-self --provider codex
 ```
 
 - `-SelectProject`를 넣으면 `local/project.txt`에 기본 프로젝트가 저장되어 앱을 열 때 프로젝트 선택 창을 건너뜁니다. 전역 MCP까지 함께 등록하려면 `-Global`을 추가합니다.

@@ -393,9 +393,34 @@ function createRoutes({db, local, uploads=path.join(local,'uploads'), tunnelExec
     if (!entry) return;
     const data = entry.dataDigest ? direct.loadFiles(room,entry.event.attachments) : undefined;
     const state = await mesh.client.checkpoint(room,mesh.key);
-    await Promise.allSettled(state.peers.filter(peer=>peer.deviceId!==mesh.device).map(peer=>
+    const pushes = Promise.allSettled(state.peers.filter(peer=>peer.deviceId!==mesh.device).map(peer=>
       callHost(mesh.link,peer,'POST','replicate',{entry,...(data?{data}:{})},
         {timeout:8000,cacheKey:room+':'+peer.deviceId})));
+    // A peer this PC cannot reach pulls the entry itself; do not spend the whole commit window waiting for it.
+    await Promise.race([pushes,delay(1000)]);
+  }
+
+  // Short probe first, so the address that actually connects is cached before a long request uses it.
+  async function ensureRoute(link,peer,cacheKey) {
+    const cached = chosen.get(cacheKey);
+    if (cached && peer.candidates.some(candidate=>candidate.origin===cached.origin)) return;
+    await callHost(link,peer,'GET','entries?after='+Number.MAX_SAFE_INTEGER,undefined,{cacheKey});
+  }
+
+  // The hub may have no way to connect to this PC (another network, firewall). This PC reaches the hub,
+  // so it fetches the entry waiting for confirmation, stores it and acknowledges it on the Site.
+  async function pullProposal(mesh) {
+    const state = mesh.state, leader = state?.leader;
+    if (state?.mode!=='mesh' || !leader || leader.deviceId===mesh.device) return;
+    const room = mesh.link.server_room;
+    const cacheKey = room+':'+leader.deviceId;
+    await ensureRoute(mesh.link,leader,cacheKey);
+    const head = journal.getHead(room);
+    const reply = await callHost(mesh.link,leader,'GET','entries?after='+head.seq,undefined,{timeout:15000,cacheKey});
+    const item = reply.entries.find(found=>found.entry.seq===head.seq+1);
+    if (!item || item.entry.hash===mesh.acknowledged) return;
+    await mesh.cons.acknowledgeFromLeader(item,leader.deviceId);
+    mesh.acknowledged = item.entry.hash;
   }
 
   // A majority of live PCs must store the entry before the Site accepts the checkpoint.
@@ -444,7 +469,9 @@ function createRoutes({db, local, uploads=path.join(local,'uploads'), tunnelExec
     if (hubOf(mesh)) return hubCommit(link,null,direct.prepareMessage(message));
     const leader = mesh.state?.leader;
     if (!leader) throw Error('No shared room hub is available');
-    return callHost(link,leader,'POST','events',message,{timeout:meshCommitMs+8000,cacheKey:link.server_room+':hub'});
+    const cacheKey = link.server_room+':'+leader.deviceId;
+    await ensureRoute(link,leader,cacheKey);
+    return callHost(link,leader,'POST','events',message,{timeout:meshCommitMs+8000,cacheKey});
   }
 
   async function drainQueue(mesh,link,client,state,devices) {
@@ -510,9 +537,10 @@ function createRoutes({db, local, uploads=path.join(local,'uploads'), tunnelExec
     const mesh = ensureMesh(link,client);
     if (!hasHead.get(room)) await importLegacy(link,client);
     const listener = await direct.ensureListener();
-    const tunnel = hubOf(mesh) ? tunnelCandidate(listener.port,link.room) : null;
+    const needsTunnel = hubOf(mesh) || !listener.candidates.length;
+    const tunnel = needsTunnel ? tunnelCandidate(listener.port,link.room) : null;
     const candidates = tunnel ? [...listener.candidates,tunnel] : listener.candidates;
-    if (!candidates.length) throw Error('This PC has no address other PCs can reach');
+    if (!candidates.length) throw Error('다른 PC가 닿을 주소가 아직 없어요. 임시 터널을 준비하고 있어요.');
     const state = await mesh.cons.elect({fingerprint:listener.fingerprint,candidates});
     mesh.state = state;
     const {devices} = await client.roster(room,key);
@@ -523,17 +551,29 @@ function createRoutes({db, local, uploads=path.join(local,'uploads'), tunnelExec
       if (state.backupCount) await mesh.cons.pruneBackup().catch(()=>{});
     }
     let sent = 0;
+    if (!hub) await pullProposal(mesh).catch(()=>{});
     if (link.hydrated) {
+      // With two PCs this one may be the only other voter, so it must confirm its own message while waiting.
+      let waiting = !hub && Boolean(db.prepare('SELECT 1 FROM shared_room_outbox WHERE room=?').get(room));
+      const pump = (async()=>{
+        while (waiting) {
+          await delay(400);
+          if (waiting) await pullProposal(mesh).catch(()=>{});
+        }
+      })();
       try {
         sent = await sync.flushOutbox(db,room,key,{send:(_room,_key,message)=>sendMessage(mesh,link,message)});
       } catch (error) {
         if (error.status===401 || error.status===403) throw error;
         // Hub unreachable: hand plain text to the Site queue. Files stay in the local outbox until a hub is reachable.
         if (!hub) await queueAtSite(link,client);
+      } finally {
+        waiting = false;
+        await pump;
       }
     }
     if (sent) await mesh.cons.refresh().catch(()=>{});
-    return {path:hub?'hub':chosen.get(room+':hub')?.kind??'lan',sent,mesh:true};
+    return {path:hub?'hub':chosen.get(room+':'+mesh.state.leader?.deviceId)?.kind??'lan',sent,mesh:true};
   }
 
   async function queueAtSite(link,client) {

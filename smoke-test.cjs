@@ -405,6 +405,8 @@ async function main(){
   const scoped1=await (await get('/state?room='+encodeURIComponent(room.id))).json();
   const scoped2=await (await get('/state?room='+encodeURIComponent(room2.id))).json();
   assert.ok(scoped1.messages.length>0&&scoped1.messages.every(m=>m.room===room.id));
+  assert.ok(['codex','claude','agy'].every(p=>typeof scoped1.cliSetup?.[p]?.installed==='boolean'&&typeof scoped1.cliSetup[p].installing==='boolean'),'state should expose first-run CLI setup status');
+  assert.equal(typeof scoped1.gitBash?.found,'boolean','state should expose Git Bash status');
   assert.ok(scoped2.messages.length===1&&scoped2.messages[0].room===room2.id);
   const uploadedFile=fs.readdirSync(path.join(root,'local','uploads')).find(f=>f.endsWith('-poc.html'));
   assert.ok(uploadedFile);

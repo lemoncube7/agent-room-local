@@ -423,6 +423,8 @@ async function diagnoseNow(){
     {id:'db',ok:dbOk,label:'대화 DB',detail:dbDetail},
     {id:'project',ok:projOk,label:'작업 폴더',detail:projOk?proj:'미설정 또는 폴더 없음 (상단 폴더 버튼에서 선택해 주세요)',...(projOk?{}:{action:'pick_folder',actionLabel:'폴더 선택'})},
     {id:'cli',ok:foundClis.length>0,label:'설치된 AI CLI',detail:foundClis.length?foundClis.join(', '):'감지된 CLI 없음 (Codex · Claude Code · Antigravity 중 하나를 설치·로그인해 주세요)',...(foundClis.length?{}:{action:'help',actionLabel:'설치·로그인 안내'})},
+    // Claude Code on Windows refuses to start without Git Bash; surface it before the first turn fails.
+    ...(foundProviders.includes('claude')&&process.platform==='win32'?(()=>{const g=gitBashState(true);return [{id:'gitbash',ok:g.found,label:'Git Bash (Claude Code 필수)',detail:g.found?g.path:g.installing?'설치 창을 열었어요. 설치가 끝나면 자동으로 다시 확인해요.':'찾지 못했어요. Git for Windows를 설치해 주세요 (winget install --id Git.Git --exact)',...(g.found?{}:{action:'install_cli',provider:'git',actionLabel:'Git 설치'})}];})():[]),
     {id:'remote',ok:!rs.enabled||rs.running,label:'원격 연결',detail:rs.mode==='off'?'사용 안 함':rs.running?'정상 연결 중':(rs.lastError||'연결 대기 중'),...(!rs.enabled||rs.running?{}:{action:'remote_settings',actionLabel:'원격 설정'})}
   ];
   return {ok:items.every(i=>i.ok),ready:Boolean(dbOk&&projOk&&foundProviders.length>0),availableProviders:foundProviders,cliVersions:versions,dbIssue:dbOk?null:dbDetail,items};
@@ -518,14 +520,14 @@ const ASSISTANT_ROOM_NAME='사용 길잡이';
 async function assistantRoomMemo(roomId){
   const actions=[...Object.entries(ASSISTANT_ACTIONS).map(([k,v])=>'- '+k+' '+v),'- report_issue {title, body} open a prefilled GitHub issue for the Agent Room developers (the user reviews and submits it)'];
   return [
-    ASSISTANT_ROOM_MARK+' You are the Agent Room settings assistant in a dedicated room. Answer in Korean, short and friendly. You cannot edit project files or run commands here.',
+    ASSISTANT_ROOM_MARK+' You are the Agent Room settings assistant in a dedicated room. Answer in Korean, short and friendly. In dev mode you may run setup checks and fixes (CLI/Git install, setup.ps1 -Test, node setup-check.cjs); risky ones show approval cards. Never edit Agent Room program files.',
     'Explain how Agent Room works and help change its settings. To change something, PROPOSE it with a code block; the user presses [실행] on a card, so never claim a change is done. Format (one block per action, language tag exactly agent-room-action):',
     '```agent-room-action',
     '{"action":"rename_room","args":{"room":"<id>","name":"새 이름"},"summary":"방 이름을 바꿔요"}',
     '```',
     'Only these actions, using exact ids from the snapshot:',
     ...actions,
-    'Diagnose first from the snapshot (relay, Cloudflare setup, self-check, errors) and say concretely what works, what is broken and why; propose an action only when needed. If you need live agent/CLI error details or recent hub logs, call [[TOOL:agent_status {}]] or [[TOOL:recent_errors {"lines":15}]] before asking the user. If asked which model you are, answer from your own configuration. For bugs that look like Agent Room problems, propose report_issue (Korean title/body with version, what happened, expected result; never include secrets, keys, tokens, emails or personal paths). Anything else (editing files, deleting rooms) is done by the user in the UI; explain how.',
+    'Diagnose first from the snapshot (relay, Cloudflare setup, self-check, errors) and say concretely what works, what is broken and why; propose an action only when needed. If you need live agent/CLI error details or recent hub logs, call [[TOOL:agent_status {}]] or [[TOOL:recent_errors {"lines":15}]] before asking the user. If asked which model you are, answer from your own configuration. For bugs that look like Agent Room problems, propose report_issue (Korean title/body with version, what happened, expected result; never include secrets, keys, tokens, emails or personal paths). App settings still go through action cards; deleting rooms is done by the user in the UI.',
     'The app snapshot (given after this memo) is taken fresh right before each of your turns, so it already reflects actions the user just ran. Never ask the user to reopen the room or press a 💬 button (that button no longer exists). If a step is still in progress (e.g. Cloudflare setup phase "working"), say so and tell the user to just send another message in a moment to re-check.',
     'If the Cloudflare auto-setup status phase is "login", first explain briefly what the user must do (press the login button, sign in or sign up for free, press Allow to approve); the browser opens only when the user presses the button.',
     'A message starting with "[실행 결과]" is sent automatically when a card action finishes. Start your reply by clearly saying whether it is finished (e.g. "끝났어요" / "아직 진행 중이에요" / "실패했어요"), confirm it from the snapshot, then give the single next step. Do not re-propose the same action unless it clearly failed for a retryable reason.',
@@ -548,8 +550,12 @@ async function assistantRoomSnapshotBlock(roomId){
 }
 async function ensureAssistantRoom(){
   let room=one("SELECT id FROM rooms WHERE memo LIKE ? ORDER BY rowid LIMIT 1",ASSISTANT_ROOM_MARK+'%')?.id;
-  if(!room){room=randomUUID();run('INSERT INTO rooms(id,name,work_mode,memo) VALUES(?,?,?,?)',room,ASSISTANT_ROOM_NAME,'chat',ASSISTANT_ROOM_MARK);}
+  // Dev mode: the guide is expected to actually fix setup problems (run checks, install, edit config), not just talk.
+  // Existing chat-mode guide rooms are switched once (marker file) so a later manual toggle back to chat is respected.
+  const devMarker=path.join(local,'assistant-dev-mode');
+  if(!room){room=randomUUID();run('INSERT INTO rooms(id,name,work_mode,memo) VALUES(?,?,?,?)',room,ASSISTANT_ROOM_NAME,'dev',ASSISTANT_ROOM_MARK);}
   else run('UPDATE rooms SET name=? WHERE id=? AND name=?',ASSISTANT_ROOM_NAME,room,'설정 도우미');
+  if(!fs.existsSync(devMarker)){run("UPDATE rooms SET work_mode='dev' WHERE id=?",room);try{fs.writeFileSync(devMarker,'1');}catch{}}
   run('UPDATE rooms SET memo=? WHERE id=?',await assistantRoomMemo(room),room);
   if(!one("SELECT id FROM members WHERE room=? AND state IN ('approved','starting') AND id NOT LIKE 'human:%' AND id NOT LIKE 'system:%' LIMIT 1",room)){
     let cliCfg={};try{cliCfg=JSON.parse(fs.readFileSync(path.join(local,'cli.json'),'utf8'))||{};}catch{}
@@ -559,6 +565,16 @@ async function ensureAssistantRoom(){
     const id=randomUUID();
     run("INSERT INTO members(id,room,name,state,role) VALUES(?,?,?,'approved',?)",id,room,uniqueMemberName(room,ASSISTANT_ROOM_NAME),'설정 도우미');
     run('INSERT INTO cli_sessions(member,project,provider,model,effort,permission_profile,prepared,policy_version) VALUES(?,?,?,?,?,?,1,2)',id,resolveRoomProject(room)||__dirname,provider,provider===pref.provider&&pref.model?pref.model:null,pref.effort||'low','dev');
+  }
+  // With zero CLIs the guide agent itself cannot answer, so the room would just sit silent. Post a static notice
+  // (no delivery, no agent turn) once, unless it is already the latest message.
+  let cfgNow={};try{cfgNow=JSON.parse(fs.readFileSync(path.join(local,'cli.json'),'utf8'))||{};}catch{}
+  if(!['codex','claude','agy'].some(p=>cfgNow[p]&&fs.existsSync(cfgNow[p]))){
+    const notice='system:setup:'+room;
+    if(one('SELECT author FROM messages WHERE room=? ORDER BY seq DESC LIMIT 1',room)?.author!==notice){
+      run("INSERT OR IGNORE INTO members(id,room,name,state) VALUES(?,?,?,'human')",notice,room,'설치 안내');
+      storeMessage(room,notice,'아직 이 PC에 AI CLI가 하나도 없어서 길잡이가 대답할 수 없어요.\n\n1. 시작 가이드의 "AI CLI 처음 설정"에서 Codex CLI · Claude Code · Antigravity 중 하나의 "설치 열기"를 누르세요. 설치 창(Antigravity는 다운로드 페이지)이 열리고, 설치가 끝나면 자동으로 다시 감지돼요.\n2. 감지되면 같은 곳의 "로그인 열기"로 계정에 로그인하세요.\n3. Claude Code는 Git for Windows(Git Bash)도 필요해요. 없으면 Claude Code 설치 창에서 함께 설치해요.\n\n하나라도 설치·로그인되면 이 방에서 바로 질문할 수 있어요.');
+    }
   }
   return room;
 }
@@ -2853,13 +2869,14 @@ function detectClis(){
   return new Promise((resolve,reject)=>{
     execFile(powershell,['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',path.join(__dirname,'setup.ps1'),'-Project',dir,'-DetectOnly'],{windowsHide:true,timeout:20000},(error,_stdout,stderr)=>{
       if(error)return reject(Error((stderr||error.message||'CLI 감지에 실패했어요.').trim().split(/\r?\n/)[0]));
+      cliCheckedAt=Date.now();
       try{resolve(JSON.parse(fs.readFileSync(path.join(local,'cli.json'),'utf8'))||{});}catch{resolve({});}
     });
   });
 }
 function openCliInstall(provider){
   if(process.platform!=='win32')throw Error('CLI 자동 설치 열기는 Windows에서만 지원합니다.');
-  if(!['codex','claude','agy'].includes(provider))throw Error('지원하지 않는 CLI 종류예요.');
+  if(!['codex','claude','agy','git'].includes(provider))throw Error('지원하지 않는 CLI 종류예요.');
   const ps=path.join(process.env.SystemRoot||'C:/Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
   if(provider==='agy'){
     spawn(ps,['-NoProfile','-Command',"Start-Process 'https://antigravity.google/download'"],{detached:true,stdio:'ignore',windowsHide:true}).unref();
@@ -2867,15 +2884,70 @@ function openCliInstall(provider){
   }
   const bundledNpm=path.join(path.dirname(process.execPath),'npm.cmd');
   const npmCmd=fs.existsSync(bundledNpm)?bundledNpm:'npm';
+  const quotedNpm="'"+npmCmd.replace(/'/g,"''")+"'";
+  const openScript=cmd=>spawn('cmd.exe',['/c','start','""',ps,'-NoExit','-EncodedCommand',Buffer.from(cmd,'utf16le').toString('base64')],{cwd:__dirname,detached:true,stdio:'ignore',windowsHide:true}).unref();
+  if(provider==='git'){
+    // Claude Code on Windows needs Git Bash. No winget (older/locked-down PCs) → open the download page instead.
+    openScript("if (Get-Command winget -ErrorAction SilentlyContinue) { winget install --id Git.Git --exact --accept-source-agreements --accept-package-agreements; if ($LASTEXITCODE -ne 0) { Write-Host 'winget 설치 실패 - 다운로드 페이지를 엽니다.'; Start-Process 'https://git-scm.com/download/win' } } else { Start-Process 'https://git-scm.com/download/win' }");
+    return true;
+  }
   if(provider==='claude'){
-    const quotedNpm="'"+npmCmd.replace(/'/g,"''")+"'";
-    const cmd='if (Get-Command winget -ErrorAction SilentlyContinue) { winget install --id Anthropic.ClaudeCode --exact } else { & '+quotedNpm+' install -g @anthropic-ai/claude-code }';
-    const encoded=Buffer.from(cmd,'utf16le').toString('base64');
-    spawn('cmd.exe',['/c','start','""',ps,'-NoExit','-EncodedCommand',encoded],{cwd:__dirname,detached:true,stdio:'ignore',windowsHide:true}).unref();
+    // winget can exist but fail (source agreements, store policy, no network to msstore). Fall back to npm on any non-zero exit.
+    // Git Bash is a hard prerequisite for Claude Code on Windows, so install it in the same window when it is missing.
+    const git=gitBashState(true).found?'':"if (Get-Command winget -ErrorAction SilentlyContinue) { Write-Host 'Claude Code에 필요한 Git for Windows를 설치합니다.'; winget install --id Git.Git --exact --accept-source-agreements --accept-package-agreements } else { Write-Host 'Git for Windows가 필요해요: https://git-scm.com/download/win' }; ";
+    openScript(git+"$ok = $false; if (Get-Command winget -ErrorAction SilentlyContinue) { winget install --id Anthropic.ClaudeCode --exact --accept-source-agreements --accept-package-agreements; $ok = ($LASTEXITCODE -eq 0) }; if (-not $ok) { Write-Host 'npm으로 설치합니다.'; & "+quotedNpm+' install -g @anthropic-ai/claude-code }');
     return true;
   }
   openPowerShellCommand(__dirname,npmCmd,['install','-g','@openai/codex']);
   return true;
+}
+// First-run setup status for the UI checklist. "installing" only means an install window was opened;
+// a provider counts as installed only after detectClis() finds its executable again.
+const cliInstallStarted=new Map();
+let cliCheckedAt=0, cliInstallPoll=null, gitBashCache=null;
+function gitBashState(force=false){
+  if(process.platform!=='win32')return {found:true,path:null,installing:false};
+  if(!force&&gitBashCache&&Date.now()-gitBashCache.at<60000)return gitBashCache.value;
+  const candidates=[process.env.CLAUDE_CODE_GIT_BASH_PATH];
+  for(const base of [process.env.ProgramFiles,process.env['ProgramFiles(x86)'],process.env.LOCALAPPDATA&&path.join(process.env.LOCALAPPDATA,'Programs')].filter(Boolean))
+    candidates.push(path.join(base,'Git','bin','bash.exe'),path.join(base,'Git','usr','bin','bash.exe'));
+  // Portable or custom-location Git: derive bash.exe from git.exe on PATH (<root>\cmd\git.exe → <root>\bin\bash.exe).
+  for(const dir of String(process.env.PATH||'').split(';').filter(Boolean)){
+    if(fs.existsSync(path.join(dir,'git.exe')))candidates.push(path.join(dir,'..','bin','bash.exe'));
+  }
+  const found=candidates.find(p=>p&&fs.existsSync(p))||null;
+  const started=cliInstallStarted.get('git');
+  const value={found:Boolean(found),path:found?path.resolve(found):null,installing:Boolean(!found&&started&&Date.now()-started<15*60000)};
+  gitBashCache={at:Date.now(),value};
+  return value;
+}
+function cliSetupState(){
+  let cfg={};try{cfg=JSON.parse(fs.readFileSync(path.join(local,'cli.json'),'utf8'))||{};}catch{}
+  const out={};
+  for(const p of ['codex','claude','agy']){
+    const installed=Boolean(cfg[p]&&fs.existsSync(cfg[p]));
+    const started=cliInstallStarted.get(p);
+    out[p]={installed,installing:Boolean(!installed&&started&&Date.now()-started<15*60000),checkedAt:cliCheckedAt||null};
+  }
+  return out;
+}
+function watchCliInstall(provider){
+  cliInstallStarted.set(provider,Date.now());
+  gitBashCache=null;
+  if(cliInstallPoll)return;
+  // Re-detect every 20s for up to 15 min (agy is a manual browser download, so it can take a while).
+  const tick=async()=>{
+    cliInstallPoll=null;
+    const pending=[...cliInstallStarted].filter(([,at])=>Date.now()-at<15*60000);
+    if(!pending.length||draining)return;
+    if(pending.some(([p])=>p!=='git'))await detectClis().catch(()=>{});
+    gitBashCache=null;
+    const setup=cliSetupState(), git=gitBashState(true);
+    for(const [p] of pending)if(p==='git'?git.found:setup[p]?.installed)cliInstallStarted.delete(p);
+    notifyStateChange();
+    if(cliInstallStarted.size)cliInstallPoll=setTimeout(tick,20000);
+  };
+  cliInstallPoll=setTimeout(tick,20000);
 }
 const token = randomBytes(32).toString('hex');
 // Browser access key: persisted so an open tab survives hub restarts and updates.
@@ -3629,7 +3701,7 @@ function state(roomId=null,options={}){
   const recentPublic=messages.filter(m=>!m.recipient&&!m.retracted&&(m.remote_source||m.request?.startsWith('remote:'))).slice(-40);
   const deliveryHistory=recentPublic.length?all('SELECT h.seq,m.name,h.state,h.at FROM delivery_history h JOIN members m ON m.id=h.member WHERE h.seq IN ('+recentPublic.map(()=>'?').join(',')+') ORDER BY h.id DESC LIMIT 320',...recentPublic.map(m=>m.seq)).reverse():[];
   const updateProgress=readUpdateStatus(updateLog,version,updatePending,updateTarget);
-  return {questions:all("SELECT q.id,q.room,q.question,q.options,q.kind,q.created,m.name FROM agent_questions q JOIN members m ON m.id=q.member AND m.room=q.room JOIN rooms r ON r.id=q.room WHERE q.answered IS NULL AND m.state='approved' ORDER BY q.created,q.rowid"),dbIssue:startupDbIssue,deliveryHistory,version,uiStamp:readUiStamp(),openMode:readLauncherMode(),project:readActiveProject(),recentProjects:readRecentProjects(),approvals:[...approvals.values()].filter(item=>item.state==='pending').map(({id,room,name,tool,input,rule,created})=>({id,room,name,tool,input,rule,created})),approvalRules:all('SELECT member,rule FROM approval_rules'),approvalLogs:includeLogs?(scoped?all('SELECT * FROM approval_logs WHERE room=? ORDER BY created DESC LIMIT 100',scoped):all('SELECT * FROM approval_logs ORDER BY created DESC LIMIT 100')):[],limits:readLimits(),serviceStatus:readServiceStatus(),quotaNotices:quotaNotices.filter(n=>(!scoped||n.room===scoped)&&Date.now()-n.at<3600000),ranking:all('SELECT room,enabled,mode,main_member,judge_provider,judge_model,judge_effort,judge_prompt FROM room_ranking'),replyPlans,remoteConfigured:remoteConfigured(),directSeenAt,appSettings:readAppSettings(),restartRecovery:restartRecovery.at?{at:restartRecovery.at,items:restartRecovery.items.map(({seq,member})=>{const d=one('SELECT state FROM deliveries WHERE seq=? AND member=?',seq,member)?.state||'';return {seq,name:one('SELECT name FROM members WHERE id=?',member)?.name||'에이전트',status:d==='answered'?'done':['failed','start_failed','retracted'].includes(d)?'failed':['queued','working','submitting','accepted','uncertain'].includes(d)?'running':'done'};})}:null,remoteShareAll:Boolean(one('SELECT share_all FROM remote_options LIMIT 1')?.share_all),remoteRooms:selectedRemoteRooms(),remoteSync:remoteSyncState(),mesh:getMeshStatus(),taskCopies:handoff.copies(scoped),tasks:handoff.list(scoped),updateStatus:updateProgress.detail||null,updateProgress,rooms:all('SELECT rooms.*,m.latest_incoming_seq FROM rooms LEFT JOIN (SELECT room,MAX(seq) AS last_seq,MAX(CASE WHEN author<>\'human:\'||room AND author NOT LIKE \'system:%\' AND retracted=0 AND request NOT LIKE \'receipt:%\' AND request NOT LIKE \'interim:%\' AND request NOT LIKE \'progress:%\' AND request NOT LIKE \'coord:%\' AND request NOT LIKE \'coord-summary:%\' THEN seq END) AS latest_incoming_seq FROM messages GROUP BY room) m ON m.room=rooms.id ORDER BY COALESCE(m.last_seq,0) DESC, rooms.rowid DESC').map(room=>({...room,default_workspace:isDefaultRoomWorkspace(room)})),
+  return {questions:all("SELECT q.id,q.room,q.question,q.options,q.kind,q.created,m.name FROM agent_questions q JOIN members m ON m.id=q.member AND m.room=q.room JOIN rooms r ON r.id=q.room WHERE q.answered IS NULL AND m.state='approved' ORDER BY q.created,q.rowid"),dbIssue:startupDbIssue,deliveryHistory,version,uiStamp:readUiStamp(),openMode:readLauncherMode(),project:readActiveProject(),recentProjects:readRecentProjects(),approvals:[...approvals.values()].filter(item=>item.state==='pending').map(({id,room,name,tool,input,rule,created})=>({id,room,name,tool,input,rule,created})),approvalRules:all('SELECT member,rule FROM approval_rules'),approvalLogs:includeLogs?(scoped?all('SELECT * FROM approval_logs WHERE room=? ORDER BY created DESC LIMIT 100',scoped):all('SELECT * FROM approval_logs ORDER BY created DESC LIMIT 100')):[],limits:readLimits(),serviceStatus:readServiceStatus(),quotaNotices:quotaNotices.filter(n=>(!scoped||n.room===scoped)&&Date.now()-n.at<3600000),ranking:all('SELECT room,enabled,mode,main_member,judge_provider,judge_model,judge_effort,judge_prompt FROM room_ranking'),replyPlans,remoteConfigured:remoteConfigured(),directSeenAt,appSettings:readAppSettings(),cliSetup:cliSetupState(),gitBash:gitBashState(),restartRecovery:restartRecovery.at?{at:restartRecovery.at,items:restartRecovery.items.map(({seq,member})=>{const d=one('SELECT state FROM deliveries WHERE seq=? AND member=?',seq,member)?.state||'';return {seq,name:one('SELECT name FROM members WHERE id=?',member)?.name||'에이전트',status:d==='answered'?'done':['failed','start_failed','retracted'].includes(d)?'failed':['queued','working','submitting','accepted','uncertain'].includes(d)?'running':'done'};})}:null,remoteShareAll:Boolean(one('SELECT share_all FROM remote_options LIMIT 1')?.share_all),remoteRooms:selectedRemoteRooms(),remoteSync:remoteSyncState(),mesh:getMeshStatus(),taskCopies:handoff.copies(scoped),tasks:handoff.list(scoped),updateStatus:updateProgress.detail||null,updateProgress,rooms:all('SELECT rooms.*,m.latest_incoming_seq FROM rooms LEFT JOIN (SELECT room,MAX(seq) AS last_seq,MAX(CASE WHEN author<>\'human:\'||room AND author NOT LIKE \'system:%\' AND retracted=0 AND request NOT LIKE \'receipt:%\' AND request NOT LIKE \'interim:%\' AND request NOT LIKE \'progress:%\' AND request NOT LIKE \'coord:%\' AND request NOT LIKE \'coord-summary:%\' THEN seq END) AS latest_incoming_seq FROM messages GROUP BY room) m ON m.room=rooms.id ORDER BY COALESCE(m.last_seq,0) DESC, rooms.rowid DESC').map(room=>({...room,default_workspace:isDefaultRoomWorkspace(room)})),
     sharedRooms:sharedRoomState(),
     members,
     messages,
@@ -4564,8 +4636,11 @@ const server=http.createServer(async(req,res)=>{
         result={ok:true,project:targetDir,global:args.global===true,diagnosis:await diagnoseNow()};
       }
       else if(args.action==='install_cli'){
+        if(!['codex','claude','agy','git'].includes(args.provider))throw Error('지원하지 않는 CLI 종류예요.');
         openCliInstall(args.provider);
-        result={ok:true,provider:args.provider,started:true};
+        watchCliInstall(args.provider);
+        // started = the install window/page was opened, not that the install finished. Watch cliSetup/gitBash for the result.
+        result={ok:true,provider:args.provider,started:true,installed:false,cliSetup:cliSetupState(),gitBash:gitBashState()};
       }
       else if(args.action==='reset_room_project'){
         if(typeof args.room!=='string'||!one('SELECT id FROM rooms WHERE id=?',args.room))throw Error('Room not found.');
