@@ -58,7 +58,10 @@ function updaterLaunchCommand(rootDir, updateLog, powershell, tag) {
     '    $set = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries;',
     '    Register-ScheduledTask -TaskName $tn -Action $act -Settings $set -Force | Out-Null;',
     '    Start-ScheduledTask -TaskName $tn;',
-    '    Start-Sleep -Milliseconds 300;',
+    // 예전에는 0.3초 뒤 바로 작업을 지웠다. 작업이 아직 시작되기 전에 지워지면 업데이트가 아예 실행되지 않아
+    // "30초 안에 업데이트 프로그램이 시작되지 않았어요"로 끝났다(v1.0.72 업데이트에서 실제로 발생). 실행됐음을 확인한 뒤에 지운다.
+    // 267011(SCHED_S_TASK_HAS_NOT_RUN)이 아니면 한 번이라도 실행된 것이다. 최대 15초 기다린다.
+    '    for ($i = 0; $i -lt 60; $i++) { Start-Sleep -Milliseconds 250; $st = (Get-ScheduledTask -TaskName $tn -ErrorAction SilentlyContinue).State; $lr = (Get-ScheduledTaskInfo -TaskName $tn -ErrorAction SilentlyContinue).LastTaskResult; if ($st -eq \'Running\' -or ($lr -ne $null -and $lr -ne 267011)) { break } }',
     '    Unregister-ScheduledTask -TaskName $tn -Confirm:$false -ErrorAction SilentlyContinue;',
     '    exit 0;',
     '  } catch { }',
