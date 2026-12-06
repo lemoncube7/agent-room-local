@@ -1,3 +1,7 @@
+// 상주 호스트(bridge.cjs host)는 숨긴 자기 콘솔을 갖고 뜬다(AGENT_ROOM_HIDDEN_CONSOLE=1). 그 안에서는 CLI를 windowsHide 없이 띄워
+// 숨긴 콘솔을 물려받게 한다. windowsHide(CREATE_NO_WINDOW)로 띄우면 CLI가 콘솔 없이 시작해, CLI가 안에서 띄우는 cmd·셸에
+// 새 콘솔이 생기고 Windows Terminal 창이 잠깐 보인다(v1.0.86). 허브 프로세스 안에서는 예전처럼 windowsHide를 쓴다.
+const HIDE_CONSOLE=process.env.AGENT_ROOM_HIDDEN_CONSOLE!=='1';
 const fs=require('node:fs');
 const {spawn}=require('node:child_process');
 const {createInterface}=require('node:readline');
@@ -5,7 +9,7 @@ const {createInterface}=require('node:readline');
 async function runAppServer(options){
   const {file,args,project,env,session,prompt,model,effort,inbox,onItem,sandbox,approvalPolicy}=options;
   const child=spawn(file,[...args,'app-server','--listen','stdio://'],{
-    cwd:project,env,windowsHide:true,stdio:['pipe','pipe','pipe']
+    cwd:project,env,windowsHide:HIDE_CONSOLE,stdio:['pipe','pipe','pipe']
   });
   let nextId=0,stderr='',started=false,threadId,turnId,closing=false;
   let offset=0,poll,reply='',usage;
@@ -116,7 +120,7 @@ async function runAppServer(options){
 
 function createWarmJudgeHost({file,args,project,env,model,effort,onClosed}){
   const child=spawn(file,[...args,'app-server','--listen','stdio://'],{
-    cwd:project,env,windowsHide:true,stdio:['pipe','pipe','pipe']
+    cwd:project,env,windowsHide:HIDE_CONSOLE,stdio:['pipe','pipe','pipe']
   });
   let nextId=0,stderr='',closing=false,active=null;
   // 판정 스레드 이어 쓰기: 같은 스레드에 새 메시지만 turn/start로 추가하면 앞부분(규칙·이전 판정)이 서비스 캐시에 적중한다.

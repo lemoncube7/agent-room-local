@@ -1,4 +1,8 @@
 'use strict';
+// 상주 호스트(bridge.cjs host)는 숨긴 자기 콘솔을 갖고 뜬다(AGENT_ROOM_HIDDEN_CONSOLE=1). 그 안에서는 CLI를 windowsHide 없이 띄워
+// 숨긴 콘솔을 물려받게 한다. windowsHide(CREATE_NO_WINDOW)로 띄우면 CLI가 콘솔 없이 시작해, CLI가 안에서 띄우는 cmd·셸에
+// 새 콘솔이 생기고 Windows Terminal 창이 잠깐 보인다(v1.0.86). 허브 프로세스 안에서는 예전처럼 windowsHide를 쓴다.
+const HIDE_CONSOLE=process.env.AGENT_ROOM_HIDDEN_CONSOLE!=='1';
 const {execFile,execFileSync,spawn} = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -202,7 +206,9 @@ function saveClaudeLimits(info){
 function refreshCodexLimits(){
   return new Promise(resolve=>{
     const [file,...prefix]=cliCommand('codex');
-    const child=spawn(file,[...prefix,'app-server','--listen','stdio://'],{windowsHide:true,stdio:['pipe','pipe','ignore'],env:cliEnv()});
+    // 사용량만 읽으므로 셸 스냅샷(시작 때 사용자 셸을 띄워 환경을 읽음)을 끈다. 콘솔 없이 뜬 app-server가 셸을 띄우면
+    // 새 콘솔이 생겨 Windows Terminal 창이 잠깐 보일 수 있다(v1.0.86, 사용자 요청 seq 5934~5940).
+    const child=spawn(file,[...prefix,'-c','features.shell_snapshot=false','app-server','--listen','stdio://'],{windowsHide:HIDE_CONSOLE,stdio:['pipe','pipe','ignore'],env:cliEnv()});
     let buf='', settled=false;
     const done=ok=>{if(settled)return;settled=true;clearTimeout(timer);try{child.kill();}catch{}resolve(ok);};
     const timer=setTimeout(()=>done(false),12000);
@@ -267,10 +273,10 @@ function refreshAgyLimits(spawnIfStale=true,force=false){
     let agyPid=0, child;
     if(process.platform==='win32'){
       child=spawn('powershell.exe',['-NoProfile','-NonInteractive','-Command','(Start-Process -FilePath $env:AGENT_ROOM_AGY_EXE -WorkingDirectory $env:TEMP -WindowStyle Hidden -PassThru).Id'],
-        {windowsHide:true,stdio:['ignore','pipe','ignore'],env:{...process.env,AGENT_ROOM_AGY_EXE:exe}});
+        {windowsHide:HIDE_CONSOLE,stdio:['ignore','pipe','ignore'],env:{...process.env,AGENT_ROOM_AGY_EXE:exe}});
       let out='';child.stdout.on('data',d=>{out+=d;});child.on('close',()=>{agyPid=Number(String(out).trim())||0;});
     }else{
-      child=spawn(exe,[],{cwd:os.tmpdir(),windowsHide:true,stdio:'ignore',detached:false});
+      child=spawn(exe,[],{cwd:os.tmpdir(),windowsHide:HIDE_CONSOLE,stdio:'ignore',detached:false});
       agyPid=child.pid||0;
     }
     const started=Date.now();
@@ -278,7 +284,7 @@ function refreshAgyLimits(spawnIfStale=true,force=false){
       const now=fs.existsSync(usageFile)?fs.statSync(usageFile).mtimeMs:0;
       if(now>before||Date.now()-started>25000){
         clearInterval(timer);
-        if(agyPid)try{spawn('taskkill',['/PID',String(agyPid),'/T','/F'],{windowsHide:true,stdio:'ignore'});}catch{}
+        if(agyPid)try{spawn('taskkill',['/PID',String(agyPid),'/T','/F'],{windowsHide:HIDE_CONSOLE,stdio:'ignore'});}catch{}
         resolve(now>before?importAgyUsageFile(usageFile):(before?importAgyUsageFile(usageFile):false));
       }
     },1000);
@@ -361,7 +367,7 @@ function buildStreamArgs(provider,session,model,effort,options={}){
 }
 function createStreamHost(provider,file,prefix,args,project,session,persistent=false,onExit=null){
   const hostStarted=performance.now();
-  const child=spawn(file,[...prefix,...args],{cwd:project,windowsHide:true,env:cliEnv()});
+  const child=spawn(file,[...prefix,...args],{cwd:project,windowsHide:HIDE_CONSOLE,env:cliEnv()});
   let id=session, buffer='', stderr='', alive=true, turnsCompleted=0, active=null;
   let spawnedAt=null, attempts=0;
   child.once('spawn',()=>{spawnedAt=performance.now();});
@@ -549,7 +555,7 @@ function createStreamHost(provider,file,prefix,args,project,session,persistent=f
   };
 }
 function createAcpHost(file,prefix,project,session,model,effort,options={},onExit=null){
-  const child=spawn(file,[...prefix,'acp','--stdio'],{cwd:project,windowsHide:true,env:cliEnv()});
+  const child=spawn(file,[...prefix,'acp','--stdio'],{cwd:project,windowsHide:HIDE_CONSOLE,env:cliEnv()});
   let nextId=1, buf='', stderr='', alive=true, turnsCompleted=0, sessionId=session||null, active=null;
   const pending=new Map();
   const send=(msg)=>child.stdin.write(JSON.stringify({jsonrpc:'2.0',...msg})+'\n');
@@ -828,7 +834,7 @@ function cleanAgyJudgeSession(sessionId){
   try{
     const [file,...prefix]=cliCommand('agy');
     if(!file||!fs.existsSync(file)){reportAgyJudgeCleanupFailure(sessionId,Object.assign(Error('agy executable not found for session cleanup'),{code:'ENOENT'}));return;}
-    const child=execFile(file,[...prefix,'conversations','clean','--yes',sessionId],{windowsHide:true,timeout:15000,shell:/\.(cmd|bat)$/i.test(file)},error=>{if(error)reportAgyJudgeCleanupFailure(sessionId,error);});
+    const child=execFile(file,[...prefix,'conversations','clean','--yes',sessionId],{windowsHide:HIDE_CONSOLE,timeout:15000,shell:/\.(cmd|bat)$/i.test(file)},error=>{if(error)reportAgyJudgeCleanupFailure(sessionId,error);});
     child.unref?.();
   }catch(error){reportAgyJudgeCleanupFailure(sessionId,error);}
 }
@@ -1025,7 +1031,7 @@ async function runCodex(project, prompt, session, provider='codex',model=null,ef
   return new Promise((resolve,reject)=>{
     const interim=provider==='codex'?createCodexInterim(options.interimFile):null;
     const child=execFile(file,[...prefix,...(agy?agyArgs:claude?claudeArgs:codexArgs)],{
-      cwd:project,windowsHide:true,env:cliEnv(),timeout:options.rank?25000:agy?300000:1800000,maxBuffer:8*1024*1024
+      cwd:project,windowsHide:HIDE_CONSOLE,env:cliEnv(),timeout:options.rank?25000:agy?300000:1800000,maxBuffer:8*1024*1024
     },(error,stdout,stderr)=>{
       let result;
       try {
@@ -1090,7 +1096,7 @@ async function runCodex(project, prompt, session, provider='codex',model=null,ef
 function discoverModels(project,provider){
   const [file,...prefix]=cliCommand(provider);
   if(provider==='agy')return new Promise((resolve,reject)=>{
-    execFile(file,[...prefix,'models'],{cwd:project,timeout:20000,windowsHide:true,maxBuffer:1024*1024},(error,stdout,stderr)=>{
+    execFile(file,[...prefix,'models'],{cwd:project,timeout:20000,windowsHide:HIDE_CONSOLE,maxBuffer:1024*1024},(error,stdout,stderr)=>{
       if(error)return reject(Error(/sign in|not logged in/i.test(stderr)?'Antigravity CLI에 로그인한 뒤 다시 확인하세요.':'Antigravity 모델 목록을 가져오지 못했어요.'));
       const models=stdout.split(/\r?\n/).flatMap(line=>{
         const [id,label]=line.trim().split('\t');
@@ -1102,7 +1108,7 @@ function discoverModels(project,provider){
   const claude=provider==='claude';
   const args=claude?['--print','--input-format','stream-json','--output-format','stream-json','--verbose','--no-session-persistence']:['app-server'];
   return new Promise((resolve,reject)=>{
-    const child=require('node:child_process').spawn(file,[...prefix,...args],{cwd:project,windowsHide:true,stdio:['pipe','pipe','ignore']});
+    const child=require('node:child_process').spawn(file,[...prefix,...args],{cwd:project,windowsHide:HIDE_CONSOLE,stdio:['pipe','pipe','ignore']});
     const reader=require('node:readline').createInterface({input:child.stdout});
     let done=false, requestId=2;
     const models=[];

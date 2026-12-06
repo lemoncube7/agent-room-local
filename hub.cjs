@@ -2272,11 +2272,27 @@ function ensureAgentHost(participant,room,name){
   const meta={participant,version:hostVersion,approvalTurn:randomBytes(24).toString('hex'),idleMs:30*60*1000,startedAt:Date.now()};
   fs.writeFileSync(path.join(host.dir,'meta.json'),JSON.stringify(meta),{mode:0o600});
   approvalTurns.set(meta.approvalTurn,{participant,room,name});
-  const child=spawn(process.execPath,[path.join(__dirname,'bridge.cjs'),'host',host.dir],{detached:true,stdio:'ignore',windowsHide:true});
+  const pid=spawnHostProcess(host.dir);
+  if(pid)fs.writeFileSync(path.join(host.dir,'pid'),String(pid));
+  return {dir:host.dir,meta,pid,alive:Boolean(pid)};
+}
+// Windows: 호스트를 "숨긴 자기 콘솔"로 띄운다(Start-Process -WindowStyle Hidden, Antigravity 사용량 확인과 같은 방식).
+// detached+windowsHide로 띄우면 콘솔이 없어서, 그 안의 CLI가 띄우는 cmd·셸에 새 콘솔이 생기고 Windows Terminal 창이 잠깐 보였다.
+// 숨긴 콘솔이 있으면 CLI와 그 자식들이 그 콘솔을 물려받아 창이 생기지 않는다(managed-codex의 HIDE_CONSOLE). 실패하면 예전 방식으로 띄운다.
+function spawnHostProcess(dir){
+  if(process.platform==='win32'){
+    try{
+      const out=require('node:child_process').execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',
+        '(Start-Process -FilePath $env:AR_HOST_NODE -ArgumentList $env:AR_HOST_ARGS -WorkingDirectory $env:AR_HOST_CWD -WindowStyle Hidden -PassThru).Id'],
+        {windowsHide:true,encoding:'utf8',timeout:20000,env:{...process.env,AGENT_ROOM_HIDDEN_CONSOLE:'1',AR_HOST_NODE:process.execPath,AR_HOST_ARGS:'"'+path.join(__dirname,'bridge.cjs')+'" host "'+dir+'"',AR_HOST_CWD:__dirname}});
+      const pid=Number(String(out).trim());
+      if(pid)return pid;
+    }catch{}
+  }
+  const child=spawn(process.execPath,[path.join(__dirname,'bridge.cjs'),'host',dir],{detached:true,stdio:'ignore',windowsHide:true});
   child.once('error',()=>{});
-  if(child.pid)fs.writeFileSync(path.join(host.dir,'pid'),String(child.pid));
   child.unref();
-  return {dir:host.dir,meta,pid:child.pid||0,alive:Boolean(child.pid)};
+  return child.pid||0;
 }
 // Claude 도구 승인용 MCP 설정: 호스트의 CLI는 여러 턴을 이어 쓰므로 토큰도 호스트 단위로 고정한다(권한별 파일).
 function hostApprovalConfig(host,permission){
