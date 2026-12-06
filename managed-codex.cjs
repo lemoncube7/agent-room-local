@@ -3,6 +3,10 @@
 // 숨긴 콘솔을 물려받게 한다. windowsHide(CREATE_NO_WINDOW)로 띄우면 CLI가 콘솔 없이 시작해, CLI가 안에서 띄우는 cmd·셸에
 // 새 콘솔이 생기고 Windows Terminal 창이 잠깐 보인다(v1.0.86). 허브 프로세스 안에서는 예전처럼 windowsHide를 쓴다.
 const HIDE_CONSOLE=process.env.AGENT_ROOM_HIDDEN_CONSOLE!=='1';
+// Antigravity CLI는 실행될 때 스스로 백그라운드 업데이터(agy --bg-updater)를 콘솔 없이 띄우고, 그 업데이터가 agy --version을
+// 실행하면서 새 콘솔이 생겨 Windows Terminal 창이 잠깐 보였다(콘솔 감시로 21:31:32에 확인, 사용자 요청 seq 5934~5940).
+// 이 프로세스(허브·상주 호스트)와 자식 전부에 자동 업데이트 끄기를 넘긴다. CLI 업데이트는 앱의 CLI 버전 안내로 한다.
+if(!process.env.AGY_CLI_DISABLE_AUTO_UPDATE)process.env.AGY_CLI_DISABLE_AUTO_UPDATE='1';
 const {execFile,execFileSync,spawn} = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
