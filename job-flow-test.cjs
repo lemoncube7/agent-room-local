@@ -116,7 +116,11 @@ function setClaudeQuota(exhausted){
 const failures=[];
 async function scenario(label,body){
   try{await body();console.log('Passed: '+label);}
-  catch(error){failures.push(label);console.error('FAILED: '+label+'\n'+(error.stack||error));}
+  catch(error){
+    failures.push(label);
+    // 실패 원인을 가릴 수 있게 허브가 살아 있는지와 허브 오류 출력 끝부분을 함께 남긴다.
+    console.error('FAILED: '+label+'\n'+(error.stack||error)+'\n[hub '+(hub?.exitCode===null?'alive':'exited code='+hub?.exitCode)+'] '+errors.slice(-1500));
+  }
 }
 
 async function main(){

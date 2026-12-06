@@ -8,7 +8,60 @@ const local=path.join(__dirname,'local');
 const provider=process.argv[2];
 let thread=process.argv[3]||process.env.CODEX_THREAD_ID||'';
 const claude=provider==='claude';
-if(!['claude','codex','work','agy','approval','turn','say','watch'].includes(provider))throw Error('Specify claude, codex, work, or agy.');
+if(!['claude','codex','work','agy','approval','turn','host','say','watch'].includes(provider))throw Error('Specify claude, codex, work, or agy.');
+// 상주 호스트 (v1.0.85, 사용자 요청 seq 5886~5893): Claude·Antigravity CLI를 켜 둔 채 허브 밖에서 산다.
+// 허브가 업데이트·재시작으로 꺼져도 이 프로세스와 CLI는 그대로라 진행 중인 턴이 끊기지 않는다.
+// 허브는 턴을 파일로 넘긴다: <hostDir>/queue/<순번> 안에 spool 작업 파일 경로를 적고, 결과는 작업의 resultFile로 받는다.
+// 오래 쉬거나(meta.idleMs) <hostDir>/retire가 생기면 CLI를 닫고 끝난다. 코드가 바뀐 새 허브는 쉬는 옛 호스트를 은퇴시키고 새로 띄운다.
+async function runHost(hostDir){
+  const managed=require('./managed-codex.cjs');
+  const meta=JSON.parse(fs.readFileSync(path.join(hostDir,'meta.json'),'utf8'));
+  const queue=path.join(hostDir,'queue');
+  fs.mkdirSync(queue,{recursive:true});
+  fs.writeFileSync(path.join(hostDir,'pid'),String(process.pid));
+  const idleMs=Number(meta.idleMs)||30*60*1000;
+  let busy=false,lastActive=Date.now();
+  // 시험용 모의 모듈에는 runWarmTurn이 없을 수 있다(허브와 같은 대체 규칙).
+  const runWarm=managed.runWarmTurn||((_p,project,prompt,session,provider,model,effort,options)=>managed.runCodex(project,prompt,session,provider,model,effort,options));
+  const quit=()=>{try{managed.closeAllWarm?.();}catch{}try{fs.rmSync(path.join(hostDir,'pid'),{force:true});}catch{}process.exit(0);};
+  // Antigravity ACP 도구 승인: 허브 화면 승인 창으로 넘기고 결정을 기다린다(최대 250초).
+  const uiApproval=async(permission,req)=>{
+    try{
+      const {url,token}=JSON.parse(fs.readFileSync(path.join(local,'hub.json'),'utf8'));
+      const response=await fetch(new URL('/tool',url),{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({action:'ui_approval',turn:meta.approvalTurn,permission,req}),signal:AbortSignal.timeout(250000)});
+      const data=await response.json();
+      return response.ok&&typeof data.decision==='string'?data.decision:'deny';
+    }catch{return 'deny';}
+  };
+  const tick=async()=>{
+    if(busy)return;
+    if(fs.existsSync(path.join(hostDir,'retire'))||Date.now()-lastActive>idleMs)return quit();
+    let next;
+    try{next=fs.readdirSync(queue).filter(name=>!name.endsWith('.tmp')).sort()[0];}catch{return;}
+    if(!next)return;
+    busy=true;
+    const entry=path.join(queue,next);
+    try{
+      const job=JSON.parse(fs.readFileSync(fs.readFileSync(entry,'utf8').trim(),'utf8'));
+      if(job.pidFile)fs.writeFileSync(job.pidFile,String(process.pid));
+      fs.rmSync(entry,{force:true});
+      let output;
+      try{
+        const options={...job.options};
+        const acp=job.provider==='agy'&&(options.permission||'dev')!=='full';
+        if(acp)options.onApproval=req=>uiApproval(options.permission||'dev',req);
+        // ACP 호스트는 interimFile에 직접 쓰고, stream 호스트는 onInterim으로만 알린다.
+        else if(options.interimFile){const file=options.interimFile;options.onInterim=text=>{try{fs.appendFileSync(file,JSON.stringify(text)+'\n');}catch{}};}
+        const result=await runWarm(meta.participant,job.project,job.prompt,job.session,job.provider,job.model,job.effort,options);
+        output={ok:true,result};
+      }catch(error){output={ok:false,message:error.message,cliCode:error.cliCode,quotaResetAt:error.quotaResetAt};}
+      fs.writeFileSync(job.resultFile+'.tmp',JSON.stringify(output));
+      fs.renameSync(job.resultFile+'.tmp',job.resultFile);
+    }catch{try{fs.rmSync(entry,{force:true});}catch{}}
+    busy=false;lastActive=Date.now();
+  };
+  setInterval(()=>{void tick();},200);
+}
 async function runWatch(){
   const [roomId,participantId]=process.argv.slice(3);
   if(!roomId||!participantId)throw Error('Usage: node bridge.cjs watch <roomId> <participantId>');
@@ -310,6 +363,7 @@ async function invoke(req){
 if(provider==='say')void runSay().catch(error=>{console.error(error.message);process.exitCode=1;});
 else if(provider==='watch')void runWatch().catch(error=>{console.error(error.message);process.exitCode=1;});
 else if(provider==='turn')void runTurn(thread).catch(error=>{console.error(error.message);process.exitCode=1;});
+else if(provider==='host')void runHost(thread).catch(error=>{console.error(error.message);process.exitCode=1;});
 else createInterface({input:process.stdin}).on('close',()=>{clearInterval(timer);}).on('line',line=>{
   let request;
   try{request=JSON.parse(line);}catch{return;}

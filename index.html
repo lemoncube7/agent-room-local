@@ -3388,7 +3388,10 @@ byId('update').onclick=async()=>{
    const install=el('button','업데이트 설치');install.type='button';install.className='primary';
    install.onclick=async()=>{
     // Show what an immediate install interrupts; the default stays "install now" (turns are re-run after restart).
-    const busy=(typeof snapshot!=='undefined'?snapshot?.members||[]:[]).filter(m=>m.busy&&m.state!=='disconnected');
+    // v1.0.85부터 Claude·Antigravity 턴은 허브 밖 상주 호스트에서, Codex 턴은 별도 프로세스에서 돌아 업데이트에도 끊기지 않는다.
+    // 상주 호스트를 끈 경우(appSettings.agentHosts=false)에만 예전처럼 끊김을 알린다.
+    const hostsOn=snapshot?.appSettings?.agentHosts!==false;
+    const busy=hostsOn?[]:(typeof snapshot!=='undefined'?snapshot?.members||[]:[]).filter(m=>m.busy&&m.state!=='disconnected'&&m.provider!=='codex');
     if(busy.length&&!confirm(['에이전트 '+busy.length+'명이 작업 중이에요 ('+busy.map(m=>m.name).join(', ')+').','지금 설치하면 진행 중인 답변이 끊기고, 재시작 뒤 처음부터 다시 실행돼요.','설치할까요?'].join(String.fromCharCode(10))))return;
     install.disabled=true;
     try{
