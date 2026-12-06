@@ -6,7 +6,8 @@ const HIDE_CONSOLE=process.env.AGENT_ROOM_HIDDEN_CONSOLE!=='1';
 // Antigravity CLI는 실행될 때 스스로 백그라운드 업데이터(agy --bg-updater)를 콘솔 없이 띄우고, 그 업데이터가 agy --version을
 // 실행하면서 새 콘솔이 생겨 Windows Terminal 창이 잠깐 보였다(콘솔 감시로 21:31:32에 확인, 사용자 요청 seq 5934~5940).
 // 이 프로세스(허브·상주 호스트)와 자식 전부에 자동 업데이트 끄기를 넘긴다. CLI 업데이트는 앱의 CLI 버전 안내로 한다.
-if(!process.env.AGY_CLI_DISABLE_AUTO_UPDATE)process.env.AGY_CLI_DISABLE_AUTO_UPDATE='1';
+// '1'로는 v1.0.87에서 업데이터가 계속 떴다(21:53:03 감시 기록). 'true'를 쓴다.
+if(!process.env.AGY_CLI_DISABLE_AUTO_UPDATE||process.env.AGY_CLI_DISABLE_AUTO_UPDATE==='1')process.env.AGY_CLI_DISABLE_AUTO_UPDATE='true';
 const {execFile,execFileSync,spawn} = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');

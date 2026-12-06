@@ -29,6 +29,9 @@ function initDb(rootDir) {
   fs.mkdirSync(uploads, { recursive: true });
 
   const db = new DatabaseSync(path.join(local, 'rooms.db'));
+  // 다른 프로세스(설치 점검 도구·시험·외부 스크립트)가 잠깐 쓰는 동안 바로 "database is locked"로 실패하지 않고 최대 5초 기다린다.
+  // 이 설정이 없어서 허브가 잠금 오류를 받고 스스로 종료하던 일이 있었다(job-flow-test "fetch failed", v1.0.87).
+  db.exec('PRAGMA busy_timeout=5000');
   db.exec(`
     PRAGMA journal_mode=WAL;
     CREATE TABLE IF NOT EXISTS shared_room_cursors(room TEXT PRIMARY KEY, cursor INTEGER NOT NULL DEFAULT 0);
