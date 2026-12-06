@@ -3345,21 +3345,47 @@ byId('update').onclick=async()=>{
  try{
   const res=await fetch('/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'check_update'})});
   const info=await res.json();if(!res.ok)throw Error(info.error);
-  status.textContent=info.available?'설치됨 v'+info.version+' · 업데이트 '+info.latest+' ':'v'+info.version+'이 최신 버전이에요.';
+  // 업데이트 창 (v1.0.84, 사용자 요청 seq 5848): PC 앱과 원격 Site를 카드 두 장으로 나누고, 각 카드에서 바로 설치·배포한다.
+  status.textContent='';
+  const card=(title,from,to,ready)=>{
+   const c=el('section','');c.className='upd-card'+(ready?' ready':'');
+   const head=el('div','');head.className='upd-head';
+   const name=el('b',title);const badge=el('span',ready?'업데이트 있음':'최신');badge.className='upd-badge'+(ready?' ready':'');
+   head.append(name,badge);
+   const ver=el('div','');ver.className='upd-ver';
+   ver.append(el('span',from||'확인 전'));if(ready&&to){const arrow=el('span','→');arrow.className='upd-arrow';ver.append(arrow,el('strong',to));}
+   const body=el('div','');body.className='upd-body';const acts=el('div','');acts.className='upd-acts';
+   c.append(head,ver,body,acts);status.append(c);return {body,acts};
+  };
+  const app=card('PC 앱','v'+info.version,info.latest,Boolean(info.available));
+  if(!info.available)app.body.append(el('small','이 PC는 최신 버전이에요.'));
   if(info.siteUpdate){
    const site=info.siteUpdate;
-   const summary=site.failed?'원격 Site 업데이트 확인 실패':site.available?'원격 Site 업데이트 가능 · v'+site.latest:site.current?'원격 Site v'+site.current:'원격 Site 버전 미확인';
-   status.append(el('div',summary));
+   const remote=card('원격 Site',site.current?'v'+site.current:site.failed?'확인 실패':'버전 미확인',site.latest?'v'+site.latest:'',Boolean(site.available));
+   const isLocal=['127.0.0.1','localhost','[::1]'].includes(location.hostname);
+   const jobLine=el('small',snapshot?.remoteSync?.siteUpdateJob?.message||'');jobLine.className='upd-job';
+   if(site.available&&!site.compatible)remote.body.append(el('small','PC를 먼저 v'+site.minimumRelayVersion+' 이상으로 업데이트하세요.'));
+   else if(site.available)remote.body.append(el('small','PC 앱에 들어 있는 새 Site를 Cloudflare에 배포해요. 배포 전용 AI 세션이 따로 떠서 진행해요.'));
+   else if(site.current)remote.body.append(el('small','운영 중인 Site가 최신이에요.'));
+   remote.body.append(jobLine);
+   if((site.available||!site.current)&&isLocal&&site.compatible!==false){
+    const deploy=el('button',site.available?'원격 Site 업데이트':'원격 Site 배포');deploy.type='button';deploy.className='primary';
+    deploy.onclick=async()=>{
+     deploy.disabled=true;jobLine.textContent='배포 세션을 시작하는 중…';
+     const ok=await control({action:'trigger_site_update',room:selected});
+     jobLine.textContent=ok?(snapshot?.remoteSync?.siteUpdateJob?.message||'배포 전용 세션을 시작했어요. 끝나면 이 창에서 다시 확인하세요.'):(byId('error').textContent||'시작하지 못했어요.');
+     if(!ok)deploy.disabled=false;
+    };
+    remote.acts.append(deploy);
+   }
    if(site.instructions&&(site.available||!site.current)){
-    const guide=el('a','원격 Site 업데이트 안내');
-    guide.href=site.instructions;guide.target='_blank';guide.rel='noopener';
-    status.append(guide);
-    if(!site.compatible)status.append(el('div','PC를 먼저 v'+site.minimumRelayVersion+' 이상으로 업데이트하세요.'));
+    const guide=el('a','수동 배포 안내');guide.href=site.instructions;guide.target='_blank';guide.rel='noopener';guide.className='upd-link';
+    remote.acts.append(guide);
    }
   }
   if(info.download){
-   const link=el('a','Windows ZIP 받기');link.href=info.download;link.target='_blank';link.rel='noopener';
-   const install=el('button','업데이트 설치');
+   const link=el('a','ZIP 직접 받기');link.href=info.download;link.target='_blank';link.rel='noopener';link.className='upd-link';
+   const install=el('button','업데이트 설치');install.type='button';install.className='primary';
    install.onclick=async()=>{
     // Show what an immediate install interrupts; the default stays "install now" (turns are re-run after restart).
     const busy=(typeof snapshot!=='undefined'?snapshot?.members||[]:[]).filter(m=>m.busy&&m.state!=='disconnected');
@@ -3370,12 +3396,12 @@ byId('update').onclick=async()=>{
      if(!result.ok)throw Error((await result.json()).error);
      rememberUpdate({target:info.latest,at:Date.now()});
      renderUpdateNotice();
-     status.textContent='';
-     status.append(document.createTextNode(' '),link);
+     install.remove();
+     app.body.replaceChildren(el('small','설치를 시작했어요. 끝나면 앱이 다시 연결돼요.'));
      void refresh();
      }catch(error){err(error.message);install.disabled=false;}
    };
-   status.append(install,document.createTextNode(' '),link);
+   app.acts.append(install,link);
   }
  }catch(error){status.textContent=error.message;}finally{button.disabled=false;}
 };
@@ -4201,6 +4227,30 @@ refresh();
 .dash-actions button:hover{border-color:var(--accent,#7c9cff)}
 .dash-actions button.primary{background:var(--accent,#7c9cff);border-color:transparent;color:#0f1117;font-weight:600}
 @media (max-width:560px){.dash-stats{grid-template-columns:repeat(2,1fr)}}
+/* 업데이트 창: PC 앱 · 원격 Site 카드 (v1.0.84) */
+#update-dialog{width:min(440px,calc(100vw - 32px))}
+#update-dialog-progress{padding:10px 12px;border-radius:10px;background:rgba(79,209,165,.08);border:1px solid rgba(79,209,165,.25);font-weight:500!important;line-height:1.5}
+#update-result{display:grid;gap:10px;margin:10px 0 2px!important;font-size:13px!important;color:var(--text,#e6e8ee)!important}
+.upd-card{border:1px solid var(--line,#2a2f3b);border-radius:12px;padding:12px 14px;background:var(--raised,#1e222d);display:grid;gap:6px}
+.upd-card.ready{border-color:rgba(124,156,255,.55)}
+.upd-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.upd-head b{font-size:13.5px}
+.upd-badge{font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;background:rgba(79,209,165,.15);color:#4fd1a5}
+.upd-badge.ready{background:rgba(124,156,255,.18);color:#7c9cff}
+.upd-ver{display:flex;align-items:baseline;gap:8px;font-size:18px;font-variant-numeric:tabular-nums}
+.upd-ver span:first-child{color:var(--muted,#9aa1b0)}
+.upd-ver strong{color:var(--text,#e6e8ee)}
+.upd-arrow{color:var(--muted,#9aa1b0);font-size:14px}
+.upd-body{display:grid;gap:4px;color:var(--muted,#9aa1b0)}
+.upd-body:empty{display:none}
+.upd-job:empty{display:none}
+.upd-job{color:var(--accent,#7c9cff)}
+.upd-acts{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.upd-acts:empty{display:none}
+.upd-acts button{font:inherit;font-size:12.5px;padding:7px 16px;border-radius:9px;border:1px solid var(--line,#2a2f3b);background:var(--panel,#161922);color:var(--text,#e6e8ee);cursor:pointer}
+.upd-acts button.primary{background:var(--accent,#7c9cff);border-color:transparent;color:#0f1117;font-weight:600}
+.upd-acts button:disabled{opacity:.55;cursor:default}
+.upd-link{font-size:12px;color:var(--muted,#9aa1b0)}
 </style>
 <script>
 // 현황 대시보드 (오퍼스, v1.0.82~83, 사용자 요청 seq 5813·5815·5826). 허브 /state만 읽어 화면에 모은다.

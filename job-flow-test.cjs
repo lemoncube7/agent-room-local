@@ -43,7 +43,8 @@ const env={...process.env,ROOM_PORT:'0',AGENT_ROOM_PROJECT:root,USERPROFILE:path
 delete env.OneDrive;delete env.OneDriveConsumer;delete env.OneDriveCommercial;
 let hub,config,db,errors='';
 
-async function until(check,label,ms=20000){
+// 기본 45초: 허브의 묶음 검사는 5초 주기라, 배포 중 다른 시험과 겹쳐 PC가 바쁠 때도 몇 주기는 기다린다.
+async function until(check,label,ms=45000){
   const end=Date.now()+ms;
   while(Date.now()<end){const value=await check();if(value)return value;await sleep(250);}
   throw Error('Timed out: '+label+'\n'+errors.slice(-2000));
@@ -146,6 +147,8 @@ async function main(){
     await scenario('한 명이라도 남으면 미완료, 모두 끝나면 정리·태그 한 번(재시작 후에도)',async()=>{
       const room=await makeRoom('jobs-done'),a=addAgent(room,'가'),b=addAgent(room,'나비');
       const {seq,second}=seed(()=>{const seq=addMessage(room,'두 가지를 같이 해줘');addTask(seq,room,a,'done');return {seq,second:addTask(seq,room,b,'offered')};});
+      // 고정 시간 뒤 단정하지 않고, 묶음이 실제로 잡힐 때까지 기다린 뒤 한 주기 더 지나도 미완료인지 본다.
+      await until(async()=>(await jobOf(seq))?.status==='running','job running');
       await sleep(6500);
       const running=await jobOf(seq);
       assert.equal(running?.status,'running');
@@ -216,7 +219,8 @@ async function main(){
           ...needed.map(c=>c.name in values?values[c.name]:/INT/i.test(c.type)?seq:randomUUID()));
         return {seq,task};});
       const gone=seed(()=>{const seq=addMessage(room,'철회 묶음');addTask(seq,room,free,'done');addTask(seq,room,asker,'done');run('UPDATE messages SET retracted=? WHERE seq=?',1,seq);return seq;});
-      await sleep(7000);
+      await until(async()=>(await jobOf(held.seq))?.status==='blocked'&&(await jobOf(asked.seq))?.status,'held job blocked');
+      await sleep(6000);
       assert.equal((await jobOf(held.seq)).status,'blocked');
       assert.equal((await jobOf(held.seq)).tasks[0].reason,'paused');
       assert.equal(reassignments(held.task).length,0,'일시정지한 일은 넘기지 않는다');
@@ -240,7 +244,7 @@ async function main(){
       await sleep(30000);
       assert.equal(reassignments(task).length,0,'유예 시간 전에 넘겼다');
       assert.notEqual((await jobOf(seq)).status,'done');
-      await until(()=>reassignments(task).length===1,'failed reassignment',50000);
+      await until(()=>reassignments(task).length===1,'failed reassignment',80000);
       assert.ok(Date.now()-started>=60000);
       assert.match(reassignments(task)[0].body,/src\/b\.js/);
       await until(async()=>(await jobOf(seq))?.status==='done','failed job done');
