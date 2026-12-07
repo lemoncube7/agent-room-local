@@ -116,6 +116,31 @@
   - 옮겨진 작업은 owner가 원래 담당이고, 끝나기 전까지 `reassigned`예요. reason에는 현재 상태가 들어가요.
   - 원격 Site에는 `remote-sync.cjs`가 같은 모양으로 스냅샷 `jobs`에 실어요. Site는 `summarySeq`가 생길 때 `job_done` 푸시를 보내요 (테라).
 
+## 3.4d 작업 단위 · 체크리스트 · 종료 보고 · 아키텍처 기록 (`hub.cjs` `work_units`, 오퍼스, 사용자 요청 seq 6012)
+- **왜:** 회의가 길어지면 에이전트가 원래 요청을 잊고 범위를 몰래 줄였고, 무엇을 안 했는지는 사용자가 전부 읽어야만 알 수 있었다. 그래서 "다 했다"는 모델의 말 대신 허브가 저장한 상태로 판정한다.
+- **단위:** 사용자 요청 하나(`messages.seq`)가 단위 하나다. `relay_root`를 따라 사람 메시지까지 올라가 찾는다(`unitRootSeq`). 종류(`kind`)는 회의 전용 조율이면 `meeting`, 작업 조율이나 협업 작업 묶음이면 `group`, 나머지는 `task`이다. 데이터는 `work_units(seq, room, kind, checklist JSON, closing, closed_at)`에 있다.
+- **원문 고정:** 열린 `meeting`·`group` 단위, 또는 체크리스트가 있는 단위에 속한 턴에는 `unitBlock`이 원문 요청(최대 4000자)과 체크리스트 상태를 붙인다. 체크리스트가 아직 없으면 먼저 쓰라고 안내한다.
+- **체크리스트:**
+  - 회의 1라운드 첫 발언자는 논점을 먼저 정리하고, JSON에 `"checklist":[...]`를 넣는다(`setUnitChecklist`).
+  - 일반 턴에서는 `[[CHECKLIST: a ;; b]]`로 쓴다.
+  - 항목 상태는 `[[ITEM: n done]]` 또는 `[[ITEM: n dropped: 이유]]`로 바꾼다.
+- **종료:** `[[CLOSE: 한 것 / 안 한 것 / 줄인 것과 이유]]`로 닫는다. 협업 작업이 끝나면 요약을 쓰는 에이전트에게 이 태그를 쓰라고 안내한다.
+- **판정(`unitCardFields`):** 아래 판정과 경고는 코드가 만든다.
+  - 이유 없는 `dropped`나 닫힌 뒤에도 `open`인 항목은 `missing`이다.
+  - `warnings`에는 `누락 n건`, `축소 n건`(이유 있는 dropped), `종료 보고 없음`, `아키텍처 기록 없음`(닫힌 비회의 단위에 기록이 0건이고 방의 아키텍처 문서 관리가 켜진 경우)이 들어간다.
+- **아키텍처 기록:** `[[ARCH: 영역 | 제목 | 무엇을·왜 | 파일]]`을 쓰면 허브가 한 번만 기록한다(`arch_notes`). 기록은 두 곳으로 나간다.
+  1. 영역 이름으로 찾은 `docs/architecture/*.md`(없으면 `ARCHITECTURE.md`)의 `## 변경 기록` 절에 한 줄로 추가한다. 파일의 줄바꿈 방식은 유지한다.
+  2. 카드의 `architecture[]`에 실린다.
+  
+  답에서 태그는 빠지고 `📐 아키텍처 기록: 제목 → 문서` 줄이 남는다.
+- **화면 데이터:** `/state.jobs`의 각 카드에 `kind, originalRequest, checklist[{n,text,state,reason,missing}], closingReport, architecture[], warnings[]`가 더해진다. 협업 작업이 없는 단위(회의, 단일 요청)도 `unitOnlyCard`로 카드가 된다.
+- **시험:** `work-unit-test.cjs`가 다음을 확인한다.
+  - 태그 제거
+  - 이유 없는 dropped의 누락 판정
+  - 문서와 카드 양쪽 기록(CRLF 유지)
+  - 원문 요청 실림
+  - 다른 요청의 태그가 이전 단위를 바꾸지 않음
+
 ## 3.5 아키텍처 문서 자동 관리 (`archDocs`)
 - 앱 설정(`local/app-settings.json`의 `archDocs`, 기본 켜짐, 앱 설정 > 실행 · 연결에서 토글, `set_app_setting` 액션)으로 켜고 끈다.
 - 켜져 있으면 DEV 모드 턴마다 `ensureArchitectureDocs(project)`가 작업 폴더에 `ARCHITECTURE.md`가 없을 때 목차 틀을 만든다(첫 줄 `<!-- agent-room:architecture-skeleton -->`). 정책 문구에 "목차와 영역 문서를 읽고, 바꾸면 같은 변경에서 영역 문서를 갱신하고, 틀 표시가 남아 있으면 코드를 읽고 채운 뒤 표시를 지우라"는 지시가 들어간다.
@@ -186,3 +211,13 @@
   - 같은 답에 같은 작업의 `HANDOFF_COMPLETE`가 여러 번 있어도 한 번만 처리한다(`completedTaskIds`). 두 번째 처리는 이미 끝난 작업이라 "완료 처리 실패" 메시지만 남기 때문이다.
 - **하지 않은 것:** 태그 파서 정규식과 `placeAgentTags`는 바꾸지 않았다. 담당자가 꺼진 작업을 자동으로 닫거나 파일 잠금을 풀어 주는 일은 별도 작업이다.
 - **테스트:** `smoke-test.cjs`가 `Tag at end` 작업으로 답 끝의 중복된 완료 태그가 작업을 `done`으로 바꾸고 실패 메시지를 남기지 않는지 확인한다.
+
+## 방 맥락 잘림과 전문 읽기 (1단계, 하이쿠)
+
+- 자르기 규칙은 `context-clip.cjs`에 모여 있다. 잘린 곳에는 항상 `(잘림 · read_messages {"seq":N,"full":true}로 전체 보기)`가 붙는다.
+- 최근 메시지·직전 라운드 발언·회의 의견은 6000자까지 남긴다(예전 agy 2500자 상한 제거). 오래된 맥락은 코드 블록을 줄인 뒤 1500자다.
+- 조율 노트(다음 라운드의 prior)는 6000자까지 남긴다(예전 1400자에서 조용히 잘렸다).
+- 회의 턴 안내의 한도 줄은 `meetingQuotaText`가 에이전트별로 만든다. 예: `네온 4 (Antigravity gemini): 5h 100% / weekly 90%`. agy 3p 원본을 한 줄로 늘어놓지 않는다.
+- `read_messages`(MCP 도구)는 `after`와 `limit`(기존) 외에 `seq`(한 메시지 지정)와 `full:true`(전문, 최대 30000자)를 받는다. 기본 응답은 본문 800자에서 자르고 `truncated`와 `length`를 준다. `after`는 이제 필수가 아니다.
+- agy가 `SUCCESS`인데 본문이 비면 CLI 원본 JSON을 방에 올리지 않는다. 한 번 재시도하고, 그래도 비면 `Antigravity · 빈 응답(턴 2회, 원인 미상).`으로 표시한다(`managed-codex.cjs`의 `emptyResponseError`, `runCodex`/`runWarmTurn` 재시도).
+- 시험: `context-clip-test.cjs`(글자 수 정확 확인과 소스 연결 확인). `release.ps1` 시험 목록에 들어 있다.

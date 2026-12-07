@@ -94,6 +94,12 @@ function parseCodex(stdout, session) {
   };
 }
 
+// agy가 성공(SUCCESS)이라고 했는데 본문이 비었을 때의 오류. 예전에는 CLI 원본 JSON을 그대로 방에 올렸다.
+function emptyResponseError(provider,turns){
+  const name={codex:'Codex',claude:'Claude Code',agy:'Antigravity'}[provider]||'CLI';
+  return Object.assign(new Error(name+' · 빈 응답(턴 '+turns+'회, 원인 미상).'),{cliCode:'empty_response'});
+}
+
 function diagnoseCliFailure(provider,error,diagnostic){
   const name={codex:'Codex',claude:'Claude Code',agy:'Antigravity'}[provider]||'CLI';
   const detail=summarizeDiagnostic(diagnostic);
@@ -405,7 +411,7 @@ function createStreamHost(provider,file,prefix,args,project,session,persistent=f
     for(const item of [turn.closingFile,turn.liveFile])if(item)fs.rmSync(item,{force:true});
     active=null;turnsCompleted++;
     if(id&&turn.parts.length)turn.resolve({id,reply:mergeLiveReplies(turn.parts),usage:turn.usage});
-    else turn.reject(diagnoseCliFailure(provider,{code:0},stderr+turn.failure));
+    else turn.reject(turn.emptyAgy?emptyResponseError(provider,turnsCompleted):diagnoseCliFailure(provider,{code:0},stderr+turn.failure));
   };
   const failTurn=(turn,err)=>{
     trace(turn,turn.timedOut?'timeout':'failed');
@@ -477,7 +483,11 @@ function createStreamHost(provider,file,prefix,args,project,session,persistent=f
           }
           if(trimmed)reply=trimmed;
         }
-        if(ok&&typeof reply==='string')turn.parts.push(reply);
+        if(ok&&typeof reply==='string'&&!reply.trim()&&provider==='agy'){
+          // 성공인데 본문이 비었다. 이미 보낸 중간 출력이 없으면 빈 응답으로 표시한다(runWarmTurn이 한 번 재시도).
+          if(!turn.flushedInterims.length)turn.emptyAgy=true;
+        }
+        else if(ok&&typeof reply==='string')turn.parts.push(reply);
         else turn.failure+='\n'+(Array.isArray(res.errors)?res.errors.join('; '):'')+' '+(res.error||res.message||res.result||res.response||res.status||res.subtype||'');
         turn.poll();
       }
@@ -494,6 +504,7 @@ function createStreamHost(provider,file,prefix,args,project,session,persistent=f
     const turn=active;
     if(turn){
       if(!persistent&&id&&turn.parts.length)finishTurn(turn);
+      else if(turn.emptyAgy&&!turn.timedOut)failTurn(turn,emptyResponseError(provider,turnsCompleted+1));
       else failTurn(turn,Object.assign(diagnoseCliFailure(provider,turn.timedOut?{killed:true}:{code},stderr+turn.failure),{warmReused:turnsCompleted>0}));
     }
     onExit?.();
@@ -926,6 +937,11 @@ async function runWarmTurn(participant,project,prompt,session,provider,model=nul
   }catch(error){
     const wasReused=Boolean(error?.warmReused);
     invalidateWarm(participant);
+    // 빈 응답은 새 호스트로 한 번 더 보낸다. 두 번째도 비면 '턴 2회' 오류를 올린다.
+    if(error?.cliCode==='empty_response'){
+      if(!options.emptyRetried)return runWarmTurn(participant,project,prompt,session,provider,model,effort,{...options,emptyRetried:true});
+      throw emptyResponseError(provider,2);
+    }
     if(wasReused){
       if(!options.renewApproval)return runCodex(project,prompt,session,provider,model,effort,options);
       const approval=options.renewApproval();
@@ -935,7 +951,16 @@ async function runWarmTurn(participant,project,prompt,session,provider,model=nul
     throw error;
   }
 }
-async function runCodex(project, prompt, session, provider='codex',model=null,effort=null,options={}) {
+// 빈 응답(agy)은 한 번 더 보낸다. 두 번째도 비면 '턴 2회' 오류로 바꾼다.
+async function runCodex(project, prompt, session, provider='codex', model=null, effort=null, options={}) {
+  try{return await runCodexOnce(project,prompt,session,provider,model,effort,options);}
+  catch(error){
+    if(error?.cliCode!=='empty_response')throw error;
+    try{return await runCodexOnce(project,prompt,session,provider,model,effort,options);}
+    catch(second){throw second?.cliCode==='empty_response'?emptyResponseError(provider,2):second;}
+  }
+}
+async function runCodexOnce(project, prompt, session, provider='codex',model=null,effort=null,options={}) {
   const claude=provider==='claude';
   const agy=provider==='agy';
   const name=agy?'Antigravity':claude?'Claude Code':'Codex';
@@ -1059,6 +1084,8 @@ async function runCodex(project, prompt, session, provider='codex',model=null,ef
         }
       }catch{}
       const diagnostic=(stderr||'')+'\n'+stdout;
+      // agy가 SUCCESS인데 본문이 비었으면 원본 JSON을 방에 올리지 않고 빈 응답 오류로 바꾼다(runCodex가 한 번 재시도).
+      if(agy&&!error&&result?.id&&typeof result.reply==='string'&&!result.reply.trim())return reject(emptyResponseError(provider,1));
       const incomplete=error||!result?.id||typeof result.reply!=='string'||!result.reply.trim();
       const detected=diagnoseCliFailure(provider,error,diagnostic);
       if(incomplete)return reject(detected);

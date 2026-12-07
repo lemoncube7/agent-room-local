@@ -9,5 +9,9 @@ const safe=bridge.slice(bridge.indexOf('function isSafeDevCommand('),bridge.inde
 const check=vm.runInNewContext(read+safe+';isSafeDevCommand');
 for(const command of ['node -e "process.exit()"','npm test','npx anything','python script.py','echo ok; node payload.js'])assert.equal(check('Bash',{command}),false,command);
 assert.equal(check('Bash',{command:'git -C . status'}),true);
+assert.equal(check('Bash',{command:'git status'}),true);
+assert.equal(check('Bash',{command:'ls -la'}),true);
+assert.equal(check('Bash',{command:'node --check hub.cjs'}),true);
+assert.equal(check('PowerShell',{command:'Get-ChildItem .'}),true);
 assert.equal(check('Read',{}),true);
 console.log('Passed: Claude dev node/npm approval and bridge checks.');

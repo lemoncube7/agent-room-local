@@ -40,10 +40,12 @@ self.addEventListener('push', event => {
     const list=await self.clients.matchAll({type:'window'});
     list.forEach(client=>client.postMessage({type:'agent-room-push-preview',preview}));
   })().catch(()=>{}):Promise.resolve();
+  const urgent=item?.kind==='approval'||item?.kind==='question';
+  const kindTag=item?.kind==='approval'?'approval-':item?.kind==='question'?'question-':'';
   event.waitUntil(Promise.all([save,self.registration.showNotification(data?.title || 'Agent Room', {
     body: data?.body || '새 답변이 도착했어요.',
     badge: '/icons/badge.png?v=${iconVersion}',
-    tag: data?.tag || ('agent-room-' + (data?.room || 'reply')), renotify: true, timestamp: Date.now(),data:{room}
+    tag: data?.tag || ('agent-room-' + kindTag + (data?.room || 'reply')), renotify: true, requireInteraction: urgent, ...(urgent ? { vibrate: [250, 100, 250, 100, 250] } : {}), timestamp: Date.now(),data:{room}
   })]));
 });
 self.addEventListener('notificationclick', event => {

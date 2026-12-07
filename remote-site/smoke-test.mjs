@@ -414,3 +414,10 @@ console.log('Passed: two PCs on one Site keep rooms, same-seq events, snapshots 
  assert.deepEqual(JSON.parse(cmds.find(c=>c.id===clearId).text),{__control:true,name:'Sub',model:'gpt-test',effort:'medium',role:'helper',parent:null,control:'edit_agent',participant:childId});
  console.log('Passed: remote new_agent and edit_agent parent-child relay validation.');
 }
+{
+ const {serviceWorker}=await import('./pwa.mjs');
+ assert(serviceWorker.includes("item?.kind==='approval'||item?.kind==='question'"));
+ assert(serviceWorker.includes('vibrate: [250, 100, 250, 100, 250]'));
+ assert(serviceWorker.includes('requireInteraction: urgent'));
+ console.log('Passed: remote PWA push vibration and requireInteraction for approval/question.');
+}

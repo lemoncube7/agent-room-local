@@ -211,7 +211,7 @@ const tools=[
   setup('join_room_code','Connect this existing session using a one-use code from the room UI.',{request:str}),
   setup('invite_subagent','Issue a one-use invitation for a native subagent of this approved participant.',{name:str}),
   setup('join_subagent','Use the invitation in a separate subagent MCP connection and wait for UI approval.',{request:str}),
-  setup('read_messages','Read room messages after a sequence number.',{after:{type:'integer',minimum:0}}),
+  optional('read_messages','Read room messages after a sequence number, or one message by seq. Bodies over 800 characters are cut and marked; pass full:true for the full text (up to 30000 characters).',{after:{type:'integer',minimum:0},seq:{type:'integer',minimum:1},full:{type:'boolean'},limit:{type:'integer',minimum:1,maximum:10}},[]),
   setup('send_message','Send a message to the approved room. Reuse request ID on retry.',{request:str,text:str})
 ];
 function isSafeRead(tool,input){
@@ -272,9 +272,17 @@ function isDangerousDevCommand(command){
 function isSafeDevCommand(tool,input){
   if(['Read','Glob','Grep'].includes(tool))return true;
   if(!['Bash','PowerShell'].includes(tool))return false;
-  // Interpreter and package-manager calls can execute arbitrary code; require approval.
-  // Only the separately checked read-only commands are automatically approved.
-  return isSafeRead(tool,input);
+  if(isSafeRead(tool,input))return true;
+  const command=String(input.command||'').trim();
+  if(!command||/[;&|`$<>()\r\n]/.test(command))return false;
+  if(/(^|\s)(--output|--ext-diff|--textconv|--exec)(=|\s|$)/i.test(command))return false;
+  const words=command.split(/\s+/), base=words[0].toLowerCase();
+  if(base==='git'){
+    if(words[0]!=='git'||/(^|\s)-c(=|\s|$)/.test(command))return false;
+    return /^git(\s+-C\s+("[^"]+"|'[^']+'|\S+))?\s+(status|diff|log|show|branch|rev-parse|ls-files|blame|check-ignore)(\s|$)/i.test(command);
+  }
+  if(base==='node')return words[1]==='--check'&&words.length>=3&&!words.slice(2).some(w=>w.startsWith('-'));
+  return ['ls','dir','pwd','cat','type','head','tail','wc','grep','rg','findstr','which','where','where.exe','get-childitem','get-content','get-item','get-location','test-path','select-string','measure-object'].includes(base);
 }
 function approvalRule(tool,input){
   if(['Write','Edit','MultiEdit','NotebookEdit'].includes(tool))return null;
@@ -290,7 +298,7 @@ async function askApproval({tool_name:tool,input={}}){
   const turn=process.env.AGENT_ROOM_APPROVAL_TURN;
   const deny=message=>({behavior:'deny',message});
   try{
-    if(isSafeRead(String(tool),input)||(process.env.AGENT_ROOM_PERMISSION==='dev'&&isSafeDevCommand(String(tool),input)))return {behavior:'allow',updatedInput:input};
+    if(isSafeRead(String(tool),input)||(['dev','dev_net'].includes(process.env.AGENT_ROOM_PERMISSION)&&isSafeDevCommand(String(tool),input)))return {behavior:'allow',updatedInput:input};
     const {id,state:initial}=await hub('/tool',{action:'approval_request',turn,tool:String(tool),input:JSON.stringify(input).slice(0,2000),rule:approvalRule(String(tool),input)});
     if(initial==='allowed')return {behavior:'allow',updatedInput:input};
     const deadline=Date.now()+240000;

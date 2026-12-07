@@ -257,14 +257,31 @@ button.task-board-card:hover{background:var(--hover)}
 #job-completion{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 0}
 #job-completion[hidden],#room-jobs[hidden]{display:none}
 #job-completion-text{flex:1;min-width:14ch;overflow-wrap:anywhere;font-weight:600}
-#room-jobs-list{display:grid;gap:6px;max-height:30vh;overflow:auto;padding:4px 0}
-.job-card{border:1px solid var(--line);border-radius:8px;padding:8px 10px;overflow-wrap:anywhere}
-.job-card-head{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
-.job-card-head span{color:var(--muted);flex:none;font-size:12px}
-.job-card-head span[data-status="blocked"]{color:var(--warn,#f5c26a)}
-.job-card-head span[data-status="done"]{color:var(--ok,#86efac)}
-.job-card ul{margin:6px 0 0;padding-inline-start:18px}
+#room-jobs-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:10px;max-height:46vh;overflow:auto;padding:6px 0}
+.job-card{--job-tone:var(--accent);display:grid;gap:9px;align-content:start;min-height:150px;border:1px solid var(--line);border-top:3px solid var(--job-tone);border-radius:12px;background:var(--raised);padding:12px 14px;overflow-wrap:anywhere}
+.job-card[data-status="blocked"]{--job-tone:var(--job-warn)}.job-card[data-status="done"]{--job-tone:var(--job-ok)}
+.job-card-head{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.job-badge{flex:none;font-size:11px;line-height:1.6;padding:0 8px;border-radius:999px;background:var(--hover);color:var(--muted)}
+.job-badge.status{background:transparent;border:1px solid var(--job-tone);color:var(--job-tone);font-weight:600}
+.job-title{margin:0;font-size:14px;font-weight:600;line-height:1.4}
+.job-people{display:flex;flex-wrap:wrap;gap:4px 10px}
+.job-person{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--text)}
+.job-av{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:700;color:#1b1f2a;flex:none}
+.job-progress{display:grid;gap:3px;font-size:12px;color:var(--muted)}
+.job-bar{height:6px;border-radius:999px;background:var(--hover);overflow:hidden}
+.job-bar>i{display:block;height:100%;border-radius:999px;background:var(--job-tone)}
+.job-card ul{margin:0;padding:0;list-style:none;display:grid;gap:3px;font-size:12.5px}
+.job-card li{display:grid;grid-template-columns:16px 1fr;gap:6px}
+.job-card li[data-state="done"]>b{color:var(--job-ok)}.job-card li[data-state="dropped"]>b,.job-card li[data-state="missing"]>b{color:var(--job-warn)}
+.job-card li[data-state="done"]>span{color:var(--muted)}
 .job-card small{display:block;color:var(--muted)}
+.job-warn{display:grid;gap:2px;padding:6px 8px;border:1px solid var(--job-warn);border-radius:8px;font-size:12px;color:var(--job-warn)}
+.job-card details{font-size:12.5px}.job-card summary{cursor:pointer;color:var(--muted)}
+.job-card details>p{margin:4px 0 0;white-space:pre-wrap;color:var(--text)}
+.job-arch{display:grid;gap:5px;margin-top:4px}.job-arch>div{padding:5px 8px;border-radius:8px;background:var(--hover)}
+.job-arch small{display:block}
+:root{--job-ok:#86efac;--job-warn:#f5c26a}
+:root[data-theme="light"]{--job-ok:#0d7a52;--job-warn:#9a5b00}
 </style>
 <div id="local-toast" role="status" aria-live="polite"></div>
 <button id="panel-scrim" type="button" hidden aria-label="패널 닫기"></button><aside><button id="close-rooms-mob" type="button">방 목록 닫기</button><h1>Agent Room <small id="current-version" aria-label="현재 버전" title="현재 설치된 Agent Room 버전">버전 확인 중</small></h1><button id="project-btn" type="button" title="작업 프로젝트 폴더 변경">프로젝트: 확인 중…</button><button id="new-room-btn" type="button" aria-label="새 채팅방 만들기" title="새 채팅방 만들기">새 룸 생성</button><div id="error" role="status"></div><nav id="rooms"></nav><div id="side-foot"><button id="app-settings-btn" type="button" title="앱 전체 설정 (테마 · 실행 창 · 원격 연결 · 알림 · 권한 로그 · 업데이트)">⚙ 설정</button></div></aside><dialog id="help-dialog"><div class="dlg-head"><h2>1분 사용법 가이드</h2><button id="help-close" class="dlg-close" type="button" aria-label="닫기">✕</button></div><div class="help-list"><div class="help-item"><strong>1. 첫 대화 시작하기</strong><p>입력창에 첫 질문을 보내면 방과 설치된 에이전트가 자동으로 준비됩니다. 다른 에이전트는 오른쪽 <b>+ 추가</b>에서 연결하세요.</p></div><div class="help-item"><strong>2. 여러 AI 함께 쓰기</strong><p>메시지에 AI 이름을 부르면 그 AI가 먼저 답합니다. 방 설정(<b>⋯</b>)에서 <b>모두 동시 답변</b> · <b>자동 순위 판정</b> · <b>대표 1명에게 맡기기</b>를 고를 수 있습니다.</p></div><div class="help-item"><strong>3. 개발 모드 vs 대화 모드</strong><p>상단 배지를 눌러 전환합니다. <b>개발 모드</b>는 파일 수정·명령 실행을 허용하고, <b>대화 모드</b>는 읽기 전용으로 아이디어·질문에 안전하게 씁니다.</p></div><div class="help-item"><strong>4. 알아두면 편한 기능</strong><p><b>Ctrl+F</b>로 방 전체 검색, 파일·이미지 드래그 첨부, 위험한 명령은 채팅 위 <b>허용 요청 카드</b>에서 직접 허용/거부할 수 있습니다.</p></div><div class="help-item"><strong>막히는 곳이 있나요?</strong><p>사용 길잡이에서 연결, 설정, 화면 사용법을 물어보세요.</p><button id="help-open-guide" type="button">사용 길잡이 열기</button></div></div></dialog><dialog id="app-settings-dialog"><div class="dlg-head"><h2>앱 설정</h2><button id="app-settings-close" class="dlg-close" type="button" aria-label="닫기">✕</button></div><div class="set-section"><h3>화면 · 알림</h3><div class="set-card"><div class="set-row"><div class="set-txt"><b>화면 테마</b><small>앱 전체 배경과 대비를 선택합니다</small></div><div id="theme-seg" class="seg" role="group" aria-label="화면 테마"><button type="button" data-theme="dark">다크</button><button type="button" data-theme="midnight">블랙</button><button type="button" data-theme="light">라이트</button></div></div><div class="set-row"><div class="set-txt"><b>강조 색</b><small>버튼과 선택 표시에 쓰는 색입니다</small></div><div id="accent-seg" class="swatches" role="group" aria-label="강조 색"><button type="button" class="swatch" data-v="blue" data-c="#7c9cff" style="background:#7c9cff" title="파랑" aria-label="파랑"></button><button type="button" class="swatch" data-v="violet" data-c="#a78bfa" style="background:#a78bfa" title="보라" aria-label="보라"></button><button type="button" class="swatch" data-v="pink" data-c="#f472b6" style="background:#f472b6" title="분홍" aria-label="분홍"></button><button type="button" class="swatch" data-v="red" data-c="#f87171" style="background:#f87171" title="빨강" aria-label="빨강"></button><button type="button" class="swatch" data-v="orange" data-c="#fb923c" style="background:#fb923c" title="주황" aria-label="주황"></button><button type="button" class="swatch" data-v="yellow" data-c="#facc15" style="background:#facc15" title="노랑" aria-label="노랑"></button><button type="button" class="swatch" data-v="green" data-c="#4ade80" style="background:#4ade80" title="초록" aria-label="초록"></button><button type="button" class="swatch" data-v="teal" data-c="#2dd4bf" style="background:#2dd4bf" title="청록" aria-label="청록"></button></div></div><div class="set-row"><div class="set-txt"><b>글자 크기</b><small>대화 글자 크기를 바꿉니다</small></div><div id="font-seg" class="seg" role="group" aria-label="글자 크기"><button type="button" data-v="small">작게</button><button type="button" data-v="normal">보통</button><button type="button" data-v="large">크게</button></div></div><div class="set-row"><div class="set-txt"><b>완료 알림</b><small>작업이 끝나거나 승인이 필요하면 알려 줍니다</small></div><div style="display:flex;gap:6px"><button id="notify-toggle" type="button">꺼짐</button><button id="notify-test" type="button" title="현재 PC에서 알림 팝업과 소리를 시험합니다">테스트</button></div></div><div class="set-row"><div class="set-txt"><b>1분 사용법 가이드</b><small>핵심 기능과 단축키를 확인합니다</small></div><button id="app-help-btn" type="button">보기</button></div></div></div><div class="set-section"><h3>대화 꾸미기</h3><div class="set-card"><div class="set-row"><div class="set-txt"><b>메시지 간격</b><small>메시지 사이 여백</small></div><div id="gap-seg" class="seg" role="group" aria-label="메시지 간격"><button type="button" data-v="compact">촘촘</button><button type="button" data-v="normal">보통</button><button type="button" data-v="roomy">넉넉</button></div></div><div class="set-row"><div class="set-txt"><b>말풍선 모서리</b><small>둥근 정도</small></div><div id="radius-seg" class="seg" role="group" aria-label="말풍선 모서리"><button type="button" data-v="square">각지게</button><button type="button" data-v="normal">보통</button><button type="button" data-v="round">둥글게</button></div></div><div class="set-row"><div class="set-txt"><b>내 메시지 위치</b><small>내가 보낸 메시지가 놓일 쪽</small></div><div id="align-seg" class="seg" role="group" aria-label="내 메시지 위치"><button type="button" data-v="right">오른쪽</button><button type="button" data-v="left">왼쪽</button></div></div><div class="set-row"><div class="set-txt"><b>꾸미기 초기화</b><small>색·크기·간격을 기본값으로 되돌립니다</small></div><button id="cosmetic-reset" type="button">초기화</button></div></div></div><details id="app-advanced" class="set-section set-adv"><summary>고급 설정 <small>개발에 익숙한 분용 · 보통은 건드리지 않아도 됩니다</small></summary><div class="set-card"><div class="set-row"><div class="set-txt"><b>아키텍처 문서 자동 관리</b><small>개발 모드에서 프로젝트에 ARCHITECTURE.md(목차)와 docs/architecture/ 영역 문서를 만들고, 에이전트가 구조·의도를 기록·갱신하게 합니다</small></div><button id="arch-docs-toggle" type="button">켜짐</button></div><div class="set-row"><div class="set-txt"><b>로컬 테스트 명령 자동 허용</b><small>로컬 PC 개발 모드에서 node·npm·pytest 등 빌드/테스트 명령을 확인 없이 실행합니다 (기본 꺼짐 · 원격 요청에는 미적용)</small></div><button id="dev-local-tools-toggle" type="button">꺼짐</button></div><div class="set-row"><div class="set-txt"><b>실행 창 방식</b><small>다음 실행부터 적용됩니다</small></div><div id="open-mode-seg" class="seg" role="group" aria-label="실행 창 방식"><button type="button" data-mode="window">앱 창</button><button type="button" data-mode="browser">브라우저</button></div></div><div class="set-row"><div class="set-txt"><b>원격 연결</b><small>직접 서버(PWA) 또는 Cloudflare Workers로 원격 접속합니다</small></div><button id="remote-btn" type="button" title="원격 연결 설정">꺼짐</button></div><div class="set-row"><div class="set-txt"><b>권한 승인 로그</b><small>허용·거부 기록을 확인합니다</small></div><button id="open-approval-log" type="button">열기</button></div><div class="set-row"><div class="set-txt"><b>화면 새로고침</b><small>캐시를 비우고 최신 화면을 불러옵니다</small></div><button id="hard-reload" type="button" title="캐시를 비우고 최신 화면을 다시 불러옵니다">새로고침</button></div><div class="set-row"><div class="set-txt"><b>서버 재시작</b><small>로컬 허브 서버를 껐다 켭니다</small></div><button id="restart-hub" type="button" title="로컬 허브 서버를 재시작합니다">재시작</button></div><div class="set-row"><div class="set-txt"><b>문제 해결</b><small>허브·폴더·CLI·원격 상태를 한 번에 점검합니다</small></div><button id="diagnose-btn" type="button">자가 진단</button></div></div><div id="diag-result" role="status"></div></details></dialog>
@@ -653,22 +670,100 @@ function renderRoomJobs(){
    sessionStorage.setItem(jobSummaryKey(completion),'dismissed');jobRenderKey='';renderRoomJobs();
   };
  }
- for(const job of jobs){
-  const card=el('article');card.className='job-card';
-  const heading=el('div');heading.className='job-card-head';
-  const status=el('span',jobStatusLabels[job.status]||job.status);status.dataset.status=job.status;
-  heading.append(el('strong',job.title),status);card.append(heading);
-  const tasks=el('ul');
-  for(const task of job.tasks||[]){
-   const owner=names.get(task.owner)||task.owner||'미지정';
-   const assigned=task.reassignedTo&&(names.get(task.reassignedTo)||task.reassignedTo);
-   const line=el('li',owner+' · '+(jobStatusLabels[task.status]||task.status)+(assigned?' → '+assigned:''));
-   if(task.reason)line.append(el('small',task.reason));
-   tasks.append(line);
-  }
-  if(tasks.childElementCount)card.append(tasks);
-  list.append(card);
+ for(const job of jobs)list.append(buildJobCard(job,names));
+}
+// 협업 작업 카드. 허브가 아직 보내지 않는 필드(kind, checklist, closingReport, architecture, warnings 등)가 없어도 깨지지 않는다.
+const jobKindLabels={meeting:'회의',group:'묶음',task:'작업'};
+const jobItemMarks={done:'✓',open:'○',dropped:'✕',missing:'⚠'};
+function jobNode(tag,className,text){const node=el(tag,text||'');if(className)node.className=className;return node;}
+function jobPersonName(value,names){
+ if(value&&typeof value==='object')return String(value.name||names.get(value.id)||value.id||'');
+ return String(names.get(value)||value||'');
+}
+function jobAvatar(name){
+ const avatar=jobNode('span','job-av',String(name||'?').trim().charAt(0)||'?');
+ let hue=0;for(const ch of String(name))hue=(hue*31+ch.codePointAt(0))%360;
+ avatar.style.background='hsl('+hue+' 55% 68%)';
+ return avatar;
+}
+function jobText(value){return typeof value==='string'?value:value&&typeof value==='object'?String(value.text||value.title||value.summary||''):'';}
+function buildJobCard(job,names){
+ const state=job.state||job.status||'running';
+ const card=jobNode('article','job-card');card.dataset.status=state;
+ const heading=jobNode('div','job-card-head');
+ heading.append(jobNode('span','job-badge',jobKindLabels[job.kind]||'묶음'),jobNode('span','job-badge status',jobStatusLabels[state]||state));
+ card.append(heading,jobNode('h4','job-title',job.title||'(제목 없음)'));
+ const tasks=Array.isArray(job.tasks)?job.tasks:[];
+ const raw=Array.isArray(job.assignees)?job.assignees.map(person=>jobPersonName(person,names)):tasks.map(task=>jobPersonName(task.owner||'미지정',names));
+ const people=[...new Set(raw.filter(Boolean))];
+ if(people.length){
+  const row=jobNode('div','job-people');
+  for(const name of people){const person=jobNode('span','job-person');person.append(jobAvatar(name),document.createTextNode(name));row.append(person);}
+  card.append(row);
  }
+ const checklist=Array.isArray(job.checklist)?job.checklist:[];
+ const items=checklist.map(item=>{
+  const text=jobText(item);
+  const itemState=item&&typeof item==='object'?String(item.state||(item.done?'done':item.dropped?'dropped':'open')):'open';
+  const reason=item&&typeof item==='object'?String(item.reason||''):'';
+  const missing=Boolean(item?.missing)||(itemState==='dropped'&&!reason)||(itemState==='open'&&state==='done');
+  return {text,state:missing?'missing':itemState,reason};
+ });
+ const total=items.length||tasks.length;
+ const finished=items.length?items.filter(item=>item.state==='done').length:tasks.filter(task=>task.status==='done').length;
+ if(total){
+  const progress=jobNode('div','job-progress');
+  const bar=jobNode('div','job-bar'),fill=document.createElement('i');
+  fill.style.width=Math.round(finished/total*100)+'%';bar.append(fill);
+  bar.setAttribute('role','progressbar');bar.setAttribute('aria-valuemin','0');bar.setAttribute('aria-valuemax',String(total));bar.setAttribute('aria-valuenow',String(finished));
+  progress.append(jobNode('span','',finished+' / '+total+' 완료'),bar);card.append(progress);
+ }
+ if(items.length){
+  const list=document.createElement('ul');
+  for(const item of items){
+   const line=document.createElement('li');line.dataset.state=item.state;
+   const text=jobNode('span','',item.text);
+   if(item.reason)text.append(jobNode('small','',item.reason));
+   line.append(jobNode('b','',jobItemMarks[item.state]||'○'),text);list.append(line);
+  }
+  card.append(list);
+ }else if(tasks.length){
+  const list=document.createElement('ul');
+  for(const task of tasks){
+   const owner=jobPersonName(task.owner||'미지정',names);
+   const assigned=task.reassignedTo&&jobPersonName(task.reassignedTo,names);
+   const line=document.createElement('li');line.dataset.state=task.status==='done'?'done':task.status==='blocked'?'missing':'open';
+   const text=jobNode('span','',owner+' · '+(jobStatusLabels[task.status]||task.status)+(assigned?' → '+assigned:''));
+   if(task.reason)text.append(jobNode('small','',String(task.reason)));
+   line.append(jobNode('b','',task.status==='done'?'✓':task.status==='blocked'?'⚠':'○'),text);list.append(line);
+  }
+  card.append(list);
+ }
+ const warnings=(Array.isArray(job.warnings)?job.warnings.map(jobText):[]).filter(Boolean);
+ const missing=items.filter(item=>item.state==='missing').length,dropped=items.filter(item=>item.state==='dropped').length;
+ // 허브가 warnings를 보내면 그것이 판정이다(같은 경고를 화면이 다시 만들면 두 줄로 보인다). 옛 허브일 때만 화면이 대신 센다.
+ if(!Array.isArray(job.warnings)){
+  if(missing)warnings.push('누락 '+missing+'건');
+  if(dropped)warnings.push('축소 '+dropped+'건');
+ }
+ if(warnings.length){const box=jobNode('div','job-warn');for(const text of [...new Set(warnings)])box.append(jobNode('span','','⚠ '+text));card.append(box);}
+ const fold=(label,body)=>{const details=document.createElement('details');details.append(jobNode('summary','',label),body);card.append(details);};
+ if(job.originalRequest)fold('원문 요청',jobNode('p','',String(job.originalRequest)));
+ if(job.closingReport)fold('종료 보고',jobNode('p','',jobText(job.closingReport)));
+ const architecture=Array.isArray(job.architecture)?job.architecture.filter(item=>item&&typeof item==='object'):[];
+ if(architecture.length){
+  const box=jobNode('div','job-arch');
+  for(const item of architecture){
+   const row=document.createElement('div');
+   row.append(jobNode('strong','',[item.area,item.title].filter(Boolean).join(' · ')));
+   if(item.summary)row.append(jobNode('small','',String(item.summary)));
+   const files=Array.isArray(item.files)?item.files.join(', '):String(item.files||'');
+   if(files)row.append(jobNode('small','',files));
+   box.append(row);
+  }
+  fold('아키텍처 변경 '+architecture.length+'건',box);
+ }
+ return card;
 }
 function notifyApprovals(items){
  if(items.length)notifyEvent('Agent Room · 실행 허용 요청',items.map(i=>i.name+' · '+i.tool).join(', '),'[승인]',659.25,987.77);
