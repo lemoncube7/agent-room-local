@@ -50,9 +50,10 @@ async function runHost(hostDir){
         const options={...job.options};
         const acp=job.provider==='agy'&&(options.permission||'dev')!=='full';
         if(acp)options.onApproval=req=>uiApproval(options.permission||'dev',req);
-        // stream 호스트(Claude, Antigravity 전체 권한)는 interimFile에 직접 쓰고 onInterim도 부른다. 여기서 또 쓰면 중간 출력이 두 번
-        // 저장된다(v1.0.85~88에서 실제로 발생, 사용자 요청 seq 5968). ACP 호스트(Antigravity)는 onInterim으로만 알리므로 그때만 파일에 옮긴다.
-        if(acp&&options.interimFile){const file=options.interimFile;options.onInterim=text=>{try{fs.appendFileSync(file,JSON.stringify(text)+'\n');}catch{}};}
+        // 중간 출력은 정확히 한 번만 파일에 쓴다. stream 호스트(Claude)는 interimFile이 있으면 직접 쓰고 onInterim도 불러서, 예전에는
+        // 여기서 또 써 두 번 저장됐다(v1.0.85~88, 사용자 요청 seq 5968). ACP 호스트(Antigravity)는 onInterim으로만 알린다.
+        // 그래서 아래 CLI 코드에는 interimFile을 넘기지 않고, 어느 쪽이든 부르는 onInterim에서만 파일에 쓴다.
+        if(options.interimFile){const file=options.interimFile;delete options.interimFile;options.onInterim=text=>{try{fs.appendFileSync(file,JSON.stringify(text)+'\n');}catch{}};}
         const result=await runWarm(meta.participant,job.project,job.prompt,job.session,job.provider,job.model,job.effort,options);
         output={ok:true,result};
       }catch(error){output={ok:false,message:error.message,cliCode:error.cliCode,quotaResetAt:error.quotaResetAt};}

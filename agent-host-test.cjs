@@ -25,11 +25,11 @@ const fs=require('node:fs');
 exports.diagnoseCliFailure=()=>({cliCode:'cli_error'});
 exports.discoverModels=async()=>[];
 exports.cliCommand=()=>null;
-exports.runCodex=async(project,prompt,session,provider)=>{
+exports.runCodex=async(project,prompt,session,provider,model,effort,options)=>{
   const marker=(String(prompt).match(/HOSTTEST-[a-z0-9-]+/)||[''])[0];
   const slow=Number((String(prompt).match(/SLOW(\\d+)/)||[0,0])[1]);
   fs.appendFileSync(${JSON.stringify(runLog)},JSON.stringify({pid:process.pid,marker,provider,at:Date.now()})+'\\n');
-  if(slow)await new Promise(r=>setTimeout(r,slow));
+  // 실제 stream 호스트처럼: interimFile이 있으면 직접 쓰고 onInterim도 부른다(둘 다 와도 한 번만 저장돼야 한다).\n  if(String(prompt).includes('INTERIM')){const t='중간-'+marker;options?.onInterim?.(t);if(options?.interimFile)fs.appendFileSync(options.interimFile,JSON.stringify(t)+'\\n');await new Promise(r=>setTimeout(r,1500));}\n  if(slow)await new Promise(r=>setTimeout(r,slow));
   return {id:session||'mock-thread',reply:'답-'+marker};
 };
 `);
@@ -125,6 +125,15 @@ async function main(){
       const [re]=runs(e);
       assert.notEqual(re.pid,oldPid,'옛 호스트가 계속 쓰였다');
       await until(()=>{try{process.kill(oldPid,0);return false;}catch{return true;}},'old host exit',10000);
+    });
+
+    await scenario('중간 출력은 한 번만 저장된다(stream 호스트가 파일에 쓰고 onInterim도 불러도)',async()=>{
+      const g='HOSTTEST-g-'+randomUUID().slice(0,8);
+      await say(g+' INTERIM');
+      await until(()=>replies(room,g).length===1,'reply with interim');
+      await sleep(1500);
+      const interims=db.prepare("SELECT seq FROM messages WHERE room=? AND body=?").all(room,'중간-'+g);
+      assert.equal(interims.length,1,'중간 출력이 '+interims.length+'번 저장됐다');
     });
 
     await scenario('일시정지하면 상주 호스트를 닫는다',async()=>{
