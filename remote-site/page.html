@@ -303,7 +303,7 @@ let ringLimitStyle=false;try{ringLimitStyle=localStorage.getItem('agentRoomRemot
 function applyLimitStyle(){limitStyleBtn.setAttribute('aria-pressed',String(ringLimitStyle));limitStyleBtn.style.color=ringLimitStyle?'var(--accent)':'';limitStyleBtn.style.borderColor=ringLimitStyle?'var(--accent)':'';limitStyleBtn.title=ringLimitStyle?'막대 게이지로 보기':'원형 게이지로 보기';limitStyleBtn.setAttribute('aria-label',limitStyleBtn.title);try{localStorage.setItem('agentRoomRemoteLimitsStyle',ringLimitStyle?'ring':'bar');}catch{}}
 limitStyleBtn.onclick=()=>{ringLimitStyle=!ringLimitStyle;applyLimitStyle();if(lastSnap)render();};applyLimitStyle();
 const modeSel=document.querySelector('#mode-sel'),mainSel=document.querySelector('#main-sel'),agentToggle=document.querySelector('#fab-agents'),titleEl=document.querySelector('#title');
-let cursor='',pending,selected='',request=0,lastSnap=null,lastRooms=[],showAct=!matchMedia('(max-width:850px)').matches;
+let cursor='',pending,selected='',request=0,lastSnap=null,lastSnapAt=0,lastApprovalsKey='',lastRooms=[],showAct=!matchMedia('(max-width:850px)').matches;
 const pushPreviewCache='agent-room-push-previews-v1';
 const pushPreviews=new Map();
 let pushRoom=new URLSearchParams(location.search).get('pushRoom')||'';
@@ -829,16 +829,21 @@ function renderPanel(){
   const empty=el('p',!selected?'방을 선택해 주세요.':!lastSnap?'PC에서 에이전트 상태가 아직 도착하지 않았어요.':'이 방에 표시할 에이전트가 없어요.');
   empty.className='empty';actBox.append(empty);
  }
- appBox.replaceChildren(...(lastSnap?.approvals||[]).filter(item=>item.room===selected&&!optimisticHidden.has('a:'+item.id)).map(item=>{
-  const box=document.createElement('div'),roomName=lastRooms.find(r=>r.id===item.room)?.name||'',btns=document.createElement('footer');
-  const decide=(allow,always=false)=>()=>void sendControl({room:item.room,control:'approval_decide',id_target:item.id,allow,...(always?{always:true}:{})},'a:'+item.id);
-  const deny=el('button','거부'),allow=el('button','이번만 허용');deny.type='button';allow.type='button';
-  deny.onclick=decide(false);allow.onclick=decide(true);btns.append(deny,allow);
-  if(item.rule){const always=el('button','항상 허용');always.type='button';always.title='이 에이전트의 이 규칙을 이후에도 허용: '+item.rule;always.onclick=decide(true,true);btns.append(always);}
-  for(const b of btns.children)b.disabled=[...controlRequests.values()].some(entry=>entry.target===item.id);
-  box.append(el('strong',item.name+' · '+item.tool+' 실행 허용 요청'),el('small',' '+roomName),el('pre',item.input),btns);
-  return box;
- }));
+ const visibleApprovals=(lastSnap?.approvals||[]).filter(item=>item.room===selected&&!optimisticHidden.has('a:'+item.id));
+ const approvalsKey=JSON.stringify(visibleApprovals.map(item=>[item.id,item.name,item.tool,item.input,item.rule||'',[...controlRequests.values()].some(entry=>entry.target===item.id)]));
+ if(approvalsKey!==lastApprovalsKey){
+  lastApprovalsKey=approvalsKey;
+  appBox.replaceChildren(...visibleApprovals.map(item=>{
+   const box=document.createElement('div'),roomName=lastRooms.find(r=>r.id===item.room)?.name||'',btns=document.createElement('footer');
+   const decide=(allow,always=false)=>()=>void sendControl({room:item.room,control:'approval_decide',id_target:item.id,allow,...(always?{always:true}:{})},'a:'+item.id);
+   const deny=el('button','거부'),allow=el('button','이번만 허용');deny.type='button';allow.type='button';
+   deny.onclick=decide(false);allow.onclick=decide(true);btns.append(deny,allow);
+   if(item.rule){const always=el('button','항상 허용');always.type='button';always.title='이 에이전트의 이 규칙을 이후에도 허용: '+item.rule;always.onclick=decide(true,true);btns.append(always);}
+   for(const b of btns.children)b.disabled=[...controlRequests.values()].some(entry=>entry.target===item.id);
+   box.append(el('strong',item.name+' · '+item.tool+' 실행 허용 요청'),el('small',' '+roomName),el('pre',item.input),btns);
+   return box;
+  }));
+ }
 }
 const offlineErrText='내 기기(브라우저)의 인터넷 연결이 끊겼습니다. 네트워크를 확인해 주세요.';
 const netErrText='원격 서버(Site)에 연결하지 못했어요. 기기 네트워크나 Site 주소를 확인해 주세요.';
@@ -1110,7 +1115,15 @@ async function refresh(){
    conn.lastChild.textContent=direct?'PC 직접 연결':'Site 경유 · '+reason+(fresh?'':snapshot?' · PC 동기화 대기':' · PC 중계 미연결');
    conn.title=direct?'':reason+(fresh?' · PC 중계 연결됨':snapshot?' · PC 동기화 대기':' · PC 중계 미연결');
   }
-  lastRooms=rooms;lastSnap=snapshot||null;
+  const incomingAt=direct?Date.now():(Number(snapshot?.syncedAt)||0);
+  const staleSite=!direct&&lastSnap&&incomingAt>0&&incomingAt<lastSnapAt;
+  lastRooms=rooms;
+  if(staleSite){
+   if(Array.isArray(snapshot?.controlResults))lastSnap={...lastSnap,controlResults:snapshot.controlResults};
+  }else{
+   lastSnap=snapshot||null;
+   if(incomingAt>0)lastSnapAt=incomingAt;
+  }
   {
    const bar=document.querySelector('#service-status-bar');
    if(bar){

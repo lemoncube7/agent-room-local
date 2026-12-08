@@ -221,3 +221,17 @@
 - `read_messages`(MCP 도구)는 `after`와 `limit`(기존) 외에 `seq`(한 메시지 지정)와 `full:true`(전문, 최대 30000자)를 받는다. 기본 응답은 본문 800자에서 자르고 `truncated`와 `length`를 준다. `after`는 이제 필수가 아니다.
 - agy가 `SUCCESS`인데 본문이 비면 CLI 원본 JSON을 방에 올리지 않는다. 한 번 재시도하고, 그래도 비면 `Antigravity · 빈 응답(턴 2회, 원인 미상).`으로 표시한다(`managed-codex.cjs`의 `emptyResponseError`, `runCodex`/`runWarmTurn` 재시도).
 - 시험: `context-clip-test.cjs`(글자 수 정확 확인과 소스 연결 확인). `release.ps1` 시험 목록에 들어 있다.
+
+
+## 작업 단위·아키텍처 기록 흐름 (Mermaid)
+
+```mermaid
+stateDiagram-v2
+  [*] --> UnitCreated: 회의·조율 시작 / 위임 1건+ / 태그
+  UnitCreated --> Open: 원문 고정 · 체크리스트 등록
+  Open --> Done: [[ITEM: n done]]
+  Open --> Dropped: [[ITEM: n dropped: 이유]]
+  Open --> Missing: 이유 없는 dropped 또는 닫힘 시 open
+  UnitCreated --> Closed: [[CLOSE: 보고]]
+  Closed --> CardAndDoc: [[ARCH: 영역|제목|요약|파일|Mermaid]]
+```

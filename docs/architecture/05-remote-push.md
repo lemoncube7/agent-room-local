@@ -133,3 +133,18 @@
 - **검증**: `shared-election-test.cjs`(실제 허브 3대와 Site 핸들러: 허브 승계, 옛 epoch 거부, 단독 사본과 삭제, 모두 끈 뒤 복구, 추방 유지, 첨부 복제), `shared-consensus-test.cjs`, `shared-replication-test.cjs`, `shared-direct-test.cjs`(방장 고정 경로).
 
 - 원격 전송 안내는 대상 방의 소유 PC가 마지막으로 동기화한 시각을 기준으로 표시한다. 다른 PC의 최신 상태로 오프라인을 감추지 않으며, 소유 PC의 상태를 모를 때는 오프라인이라 단정하지 않는다.
+
+
+## 원격 스냅샷 동기화 및 역전 방어 (Mermaid)
+
+```mermaid
+sequenceDiagram
+  participant Phone as 원격 브라우저(page.html)
+  participant PC as PC 허브(직결)
+  participant Site as 원격 Site(Worker)
+  Phone->>PC: 2s 폴링 (직결 우선)
+  PC-->>Phone: 최신 snapshot (lastSnapAt 갱신)
+  Phone->>Site: 폴백/제어 확인 폴링
+  Site-->>Phone: snapshot (syncedAt)
+  Note over Phone: syncedAt < lastSnapAt이면<br/>lastSnap(승인 카드) 유지 · controlResults만 반영
+```

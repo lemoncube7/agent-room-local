@@ -280,6 +280,12 @@ button.task-board-card:hover{background:var(--hover)}
 .job-card details>p{margin:4px 0 0;white-space:pre-wrap;color:var(--text)}
 .job-arch{display:grid;gap:5px;margin-top:4px}.job-arch>div{padding:5px 8px;border-radius:8px;background:var(--hover)}
 .job-arch small{display:block}
+.job-diagram{margin-top:6px;border-top:1px solid var(--line);padding-top:4px}
+.job-diagram>summary{font-size:12px;color:var(--accent);cursor:pointer}
+.job-diagram-wrap{margin-top:6px;overflow-x:auto;border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:6px}
+.job-diagram-wrap svg{display:block;max-width:100%;height:auto}
+.job-diagram-src{margin:4px 0 0;padding:6px 8px;border-radius:6px;background:var(--raised);border:1px solid var(--line);font:11.5px/1.45 ui-monospace,Consolas,monospace;white-space:pre-wrap;word-break:break-word;color:var(--text)}
+.job-diagram-raw{margin-top:4px}.job-diagram-raw>summary{font-size:11px;color:var(--muted)}
 :root{--job-ok:#86efac;--job-warn:#f5c26a}
 :root[data-theme="light"]{--job-ok:#0d7a52;--job-warn:#9a5b00}
 </style>
@@ -687,6 +693,131 @@ function jobAvatar(name){
  return avatar;
 }
 function jobText(value){return typeof value==='string'?value:value&&typeof value==='object'?String(value.text||value.title||value.summary||''):'';}
+function renderMermaidDiagram(raw){
+ const src=String(raw||'').replace(/^```mermaid\s*\r?\n?|```\s*$/gi,'').trim();
+ if(!src)return null;
+ const lines=src.split(/\r?\n/).map(l=>l.trim()).filter(l=>l&&!l.startsWith('%%'));
+ const svgNS='http://www.w3.org/2000/svg';
+ const el=(tag,attrs={},text='')=>{
+  const node=document.createElementNS(svgNS,tag);
+  for(const [k,v] of Object.entries(attrs))node.setAttribute(k,String(v));
+  if(text)node.textContent=text;
+  return node;
+ };
+ const makeSvg=(w,h)=>{
+  const svg=el('svg',{viewBox:`0 0 ${w} ${h}`,width:w,height:h,role:'img','aria-label':'아키텍처 다이어그램'});
+  const defs=el('defs'), marker=el('marker',{id:'jd-arrow',viewBox:'0 0 10 10',refX:8,refY:5,markerWidth:6,markerHeight:6,orient:'auto-start-reverse'});
+  marker.append(el('path',{d:'M 0 1 L 10 5 L 0 9 z',fill:'var(--muted)'}));
+  defs.append(marker);svg.append(defs);
+  return svg;
+ };
+ const clip=(s,n=20)=>s.length>n?s.slice(0,n-1)+'…':s;
+ const header=lines[0]||'';
+ if(/^sequenceDiagram\b/i.test(header)){
+  const actors=[], actorIdx=new Map(), edges=[];
+  const ensureActor=(id,label)=>{
+   const key=id.trim();if(!key)return -1;
+   if(!actorIdx.has(key)){actorIdx.set(key,actors.length);actors.push({id:key,label:(label||key).trim()});}
+   else if(label&&actors[actorIdx.get(key)].label===key)actors[actorIdx.get(key)].label=label.trim();
+   return actorIdx.get(key);
+  };
+  for(const line of lines.slice(1)){
+   const pm=line.match(/^(?:participant|actor)\s+([A-Za-z0-9_가-힣.-]+)(?:\s+as\s+(.+))?$/i);
+   if(pm){ensureActor(pm[1],pm[2]);continue;}
+   const em=line.match(/^([A-Za-z0-9_가-힣.-]+)\s*(--?>>?|--?>)\s*([A-Za-z0-9_가-힣.-]+)\s*:\s*(.+)$/);
+   if(em){edges.push({from:ensureActor(em[1]),to:ensureActor(em[3]),dashed:em[2].startsWith('--'),label:em[4].trim()});}
+  }
+  if(actors.length>=2&&edges.length){
+   const colW=138, padX=20, topY=16, boxH=30, rowH=40, w=padX*2+actors.length*colW, h=topY+boxH+22+edges.length*rowH+16;
+   const svg=makeSvg(w,h);
+   const cx=i=>padX+i*colW+colW/2;
+   actors.forEach((a,i)=>{
+    const x=cx(i);
+    svg.append(el('line',{x1:x,y1:topY+boxH,x2:x,y2:h-12,stroke:'var(--line)','stroke-dasharray':'4 3'}));
+    svg.append(el('rect',{x:x-58,y:topY,width:116,height:boxH,rx:6,fill:'var(--raised)',stroke:'var(--line)'}));
+    svg.append(el('text',{x,y:topY+19,'text-anchor':'middle',fill:'var(--text)','font-size':'11.5','font-weight':'600'},clip(a.label,16)));
+   });
+   edges.forEach((e,idx)=>{
+    const y=topY+boxH+28+idx*rowH, x1=cx(e.from), x2=cx(e.to);
+    if(e.from===e.to){
+     svg.append(el('path',{d:`M ${x1} ${y} h 34 v 16 h -34`,fill:'none',stroke:'var(--accent)','stroke-width':'1.5','marker-end':'url(#jd-arrow)'}));
+     svg.append(el('text',{x:x1+38,y:y+11,fill:'var(--text)','font-size':'10.5'},clip(e.label,22)));
+    }else{
+     const attrs={x1,y1:y,x2:x2+(x2>x1?-4:4),y2:y,stroke:'var(--accent)','stroke-width':'1.5','marker-end':'url(#jd-arrow)'};
+     if(e.dashed)attrs['stroke-dasharray']='4 3';
+     svg.append(el('line',attrs));
+     svg.append(el('text',{x:(x1+x2)/2,y:y-6,'text-anchor':'middle',fill:'var(--text)','font-size':'10.5'},clip(e.label,24)));
+    }
+   });
+   return svg;
+  }
+ }
+ if(/^(?:flowchart|graph|stateDiagram(?:-v2)?)\b/i.test(header)){
+  const nodes=new Map(), edges=[];
+  const parseNode=tok=>{
+   const t=tok.trim();
+   if(t==='[*]')return {id:'__start_end__',label:'●'};
+   const m=t.match(/^([A-Za-z0-9_가-힣.-]+)\s*(?:\[\s*"?([^"\]]+)"?\s*\]|\(\s*"?([^")]+)"?\s*\)|\{\s*"?([^"}]+)"?\s*\})?$/);
+   if(!m)return null;
+   return {id:m[1],label:(m[2]||m[3]||m[4]||m[1]).trim()};
+  };
+  const ensureNode=info=>{
+   if(!info)return null;
+   if(!nodes.has(info.id))nodes.set(info.id,{id:info.id,label:info.label,inDeg:0,layer:0});
+   else if(info.label&&info.label!==info.id)nodes.get(info.id).label=info.label;
+   return info.id;
+  };
+  for(const line of lines.slice(1)){
+   if(/^(?:subgraph|end|direction|classDef|style|note)\b/i.test(line))continue;
+   const sm=line.match(/^state\s+"([^"]+)"\s+as\s+([A-Za-z0-9_가-힣.-]+)$/i);
+   if(sm){ensureNode({id:sm[2],label:sm[1]});continue;}
+   const em=line.match(/^(.+?)\s*(?:--+>?|-\.+->|==>)\s*(?:\|([^|]+)\|\s*)?(.+?)$/);
+   if(!em)continue;
+   const a=ensureNode(parseNode(em[1])), b=ensureNode(parseNode(em[3]));
+   if(a&&b){edges.push({from:a,to:b,label:(em[2]||'').trim()});nodes.get(b).inDeg++;}
+  }
+  if(nodes.size>=1&&edges.length){
+   const list=[...nodes.values()], q=list.filter(n=>n.inDeg===0);
+   if(!q.length)q.push(list[0]);
+   const seen=new Set(q.map(n=>n.id));
+   for(let i=0;i<q.length;i++){
+    const cur=q[i];
+    for(const e of edges){
+     if(e.from!==cur.id)continue;
+     const nxt=nodes.get(e.to);
+     if(nxt&&nxt.layer<=cur.layer&&cur.layer<12)nxt.layer=cur.layer+1;
+     if(nxt&&!seen.has(nxt.id)){seen.add(nxt.id);q.push(nxt);}
+    }
+   }
+   const layers=[];
+   for(const n of list){if(!layers[n.layer])layers[n.layer]=[];layers[n.layer].push(n);}
+   const maxCols=Math.max(...layers.map(l=>l?l.length:1),1);
+   const boxW=126, boxH=34, gapX=28, gapY=48, pad=18;
+   const w=Math.max(240,pad*2+maxCols*boxW+(maxCols-1)*gapX), h=pad*2+layers.length*boxH+Math.max(0,layers.length-1)*gapY;
+   const pos=new Map();
+   layers.forEach((row,li)=>{
+    if(!row)return;
+    const rowW=row.length*boxW+(row.length-1)*gapX, startX=(w-rowW)/2;
+    row.forEach((n,ri)=>pos.set(n.id,{x:startX+ri*(boxW+gapX),y:pad+li*(boxH+gapY)}));
+   });
+   const svg=makeSvg(w,h);
+   for(const e of edges){
+    const p1=pos.get(e.from), p2=pos.get(e.to);
+    if(!p1||!p2)continue;
+    const x1=p1.x+boxW/2, y1=p1.y+boxH, x2=p2.x+boxW/2, y2=p2.y;
+    svg.append(el('line',{x1,y1,x2,y2:y2-3,stroke:'var(--muted)','stroke-width':'1.4','marker-end':'url(#jd-arrow)'}));
+    if(e.label)svg.append(el('text',{x:(x1+x2)/2,y:(y1+y2)/2-2,'text-anchor':'middle',fill:'var(--muted)','font-size':'10'},clip(e.label,14)));
+   }
+   for(const n of list){
+    const p=pos.get(n.id);
+    svg.append(el('rect',{x:p.x,y:p.y,width:boxW,height:boxH,rx:8,fill:'var(--raised)',stroke:'var(--line)'}));
+    svg.append(el('text',{x:p.x+boxW/2,y:p.y+21,'text-anchor':'middle',fill:'var(--text)','font-size':'11.5'},clip(n.label,16)));
+   }
+   return svg;
+  }
+ }
+ return null;
+}
 function buildJobCard(job,names){
  const state=job.state||job.status||'running';
  const card=jobNode('article','job-card');card.dataset.status=state;
@@ -759,6 +890,20 @@ function buildJobCard(job,names){
    if(item.summary)row.append(jobNode('small','',String(item.summary)));
    const files=Array.isArray(item.files)?item.files.join(', '):String(item.files||'');
    if(files)row.append(jobNode('small','',files));
+   if(item.diagram){
+    const diag=document.createElement('details');diag.className='job-diagram';
+    diag.append(jobNode('summary','','다이어그램 보기'));
+    const svg=renderMermaidDiagram(item.diagram);
+    if(svg){
+     const wrap=jobNode('div','job-diagram-wrap');wrap.append(svg);diag.append(wrap);
+     const raw=document.createElement('details');raw.className='job-diagram-raw';
+     raw.append(jobNode('summary','','Mermaid 원문'),jobNode('pre','job-diagram-src',String(item.diagram)));
+     diag.append(raw);
+    }else{
+     diag.append(jobNode('pre','job-diagram-src',String(item.diagram)));
+    }
+    row.append(diag);
+   }
    box.append(row);
   }
   fold('아키텍처 변경 '+architecture.length+'건',box);

@@ -1145,6 +1145,7 @@ async function planReplies(plan){
       });
       run('UPDATE reply_plans SET state=?,coordinate_mode=?,wrap_up=?,instructions=?,judge_note=? WHERE seq=?',status,['opinions','coordinating'].includes(status)?coordinateMode:null,collectOpinions?0:wrapUp?1:0,JSON.stringify(assignments),judgeNote,plan.seq);
       db.exec('COMMIT');
+      if(['opinions','coordinating'].includes(status))try{if(ensureUnit(plan.seq))notifyStateChange();}catch{}
     }catch(error){db.exec('ROLLBACK');throw error;}
   }finally{rankingRooms.delete(plan.room);}
 }
@@ -3343,6 +3344,7 @@ function recordDirectUserMessage(room,text,targetId,request=randomUUID(),attachm
     const seq=Number(run('INSERT INTO messages(room,author,request,body,created,recipient,remote_source) VALUES(?,?,?,?,?,?,?)',room,human,req,body,new Date().toISOString(),target.id,remoteSource).lastInsertRowid);
     run("INSERT INTO deliveries(seq,member,state,priority) VALUES(?,?,'queued',1)",seq,target.id);
     db.exec('COMMIT');
+    if(pendingFlowCommand)try{if(ensureUnit(seq))notifyStateChange();}catch{}
     setImmediate(dispatchDesktop);
     return seq;
   }catch(error){db.exec('ROLLBACK');throw error;}
@@ -3422,6 +3424,7 @@ function recordUserMessageInner(room,text,request=randomUUID(),attachments=[],re
     }
     }
     db.exec('COMMIT');
+    if(pendingFlowCommand)try{if(ensureUnit(seq))notifyStateChange();}catch{}
     setImmediate(dispatchDesktop);
     return seq;
   }catch(error){db.exec('ROLLBACK');throw error;}
@@ -4021,9 +4024,12 @@ function finishJob(job){
 }
 function checkCollabJobs(){
   if(draining)return;
+  let changed=false;
+  for(const {seq} of all('SELECT DISTINCT job_seq AS seq FROM handoff_tasks WHERE job_seq IS NOT NULL AND job_seq NOT IN (SELECT seq FROM work_units)')){
+    try{if(ensureUnit(seq))changed=true;}catch{}
+  }
   const active=all(`SELECT job_seq AS seq FROM handoff_tasks WHERE job_seq IS NOT NULL
     AND job_seq NOT IN (SELECT seq FROM collab_jobs WHERE status='done') GROUP BY job_seq HAVING COUNT(*)>=?`,JOB_MIN_TASKS);
-  let changed=false;
   for(const {seq} of active){
     const job=buildJob(seq);
     if(!job)continue;
@@ -4050,7 +4056,7 @@ function checkCollabJobs(){
   if(changed)notifyStateChange();
 }
 function jobsForState(roomId){
-  const visible='FROM collab_jobs j JOIN messages m ON m.seq=j.seq WHERE m.recipient IS NULL AND COALESCE(m.retracted,0)=0';
+  const visible="FROM collab_jobs j JOIN messages m ON m.seq=j.seq WHERE (m.recipient IS NULL OR m.request LIKE 'answer-question:%') AND COALESCE(m.retracted,0)=0";
   const rows=roomId?all('SELECT j.seq '+visible+' AND j.room=? ORDER BY j.seq DESC LIMIT 20',roomId)
     :all('SELECT j.seq,j.room '+visible+' ORDER BY j.seq DESC LIMIT 200').filter((r,i,a)=>a.filter(x=>x.room===r.room).indexOf(r)<20);
   const jobs=rows.map(({seq})=>{
@@ -4072,15 +4078,17 @@ function jobsForState(roomId){
 db.exec(`CREATE TABLE IF NOT EXISTS work_units(seq INTEGER PRIMARY KEY, room TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'task',
     checklist TEXT NOT NULL DEFAULT '[]', closing TEXT, closed_at TEXT, created TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS arch_notes(id INTEGER PRIMARY KEY, unit INTEGER, room TEXT NOT NULL, member TEXT, area TEXT, title TEXT NOT NULL,
-    summary TEXT, files TEXT, doc TEXT, created TEXT NOT NULL);
+    summary TEXT, files TEXT, doc TEXT, diagram TEXT, created TEXT NOT NULL);
   CREATE INDEX IF NOT EXISTS arch_notes_unit ON arch_notes(unit);`);
+if(!all('PRAGMA table_info(arch_notes)').some(c=>c.name==='diagram'))db.exec('ALTER TABLE arch_notes ADD COLUMN diagram TEXT');
+const isPublicUnitMsg=m=>Boolean(m&&!m.retracted&&(!m.recipient||String(m.request||'').startsWith('answer-question:')));
 const UNIT_ITEM_MAX=40;
 function unitRootSeq(seq){
   // Units hang off the user's request: follow relay_root until the human message.
   for(let cur=seq,i=0;cur&&i<8;i++){
-    const m=one('SELECT seq,author,relay_root,recipient FROM messages WHERE seq=?',cur);
+    const m=one('SELECT seq,author,relay_root,recipient,request,retracted FROM messages WHERE seq=?',cur);
     if(!m)return null;
-    if(String(m.author).startsWith('human:'))return m.recipient?null:m.seq;
+    if(String(m.author).startsWith('human:'))return isPublicUnitMsg(m)?m.seq:null;
     cur=m.relay_root;
   }
   return null;
@@ -4139,9 +4147,10 @@ function archDocFor(project,area){
   }catch{}
   return path.join(project,'ARCHITECTURE.md');
 }
-function recordArchNote(seq,room,member,{area,title,summary,files}){
+function recordArchNote(seq,room,member,{area,title,summary,files,diagram}){
   const unit=ensureUnit(seq);
   const project=one('SELECT project FROM cli_sessions WHERE member=?',member)?.project;
+  const cleanDiagram=typeof diagram==='string'?diagram.replace(/\\n/g,'\n').trim().slice(0,4000)||null:null;
   let doc=null;
   if(project&&fs.existsSync(project)){
     // The note is written to the docs here, so docs and the card always carry the same record.
@@ -4150,17 +4159,18 @@ function recordArchNote(seq,room,member,{area,title,summary,files}){
       let text=fs.existsSync(file)?fs.readFileSync(file,'utf8'):'';
       const eol=text.includes('\r\n')?'\r\n':'\n';
       const line='- '+new Date().toISOString().slice(0,10)+' · **'+title+'** — '+(summary||'')+(files?' (파일: '+files+')':'')+(unit?' · 요청 #'+unit.seq:'');
+      const block=cleanDiagram?line+eol+'```mermaid'+eol+cleanDiagram.replace(/\r?\n/g,eol)+eol+'```':line;
       if(!/^## 변경 기록\s*$/m.test(text))text=text.replace(/\s*$/,'')+eol+eol+'## 변경 기록'+eol+eol;
       else if(!text.endsWith(eol))text+=eol;
-      fs.writeFileSync(file,text+line+eol);
+      fs.writeFileSync(file,text+block+eol);
       doc=path.relative(project,file).replace(/\\/g,'/');
     }catch{}
   }
-  run('INSERT INTO arch_notes(unit,room,member,area,title,summary,files,doc,created) VALUES(?,?,?,?,?,?,?,?,?)',unit?.seq??null,room,member,area||null,title,summary||null,files||null,doc,new Date().toISOString());
+  run('INSERT INTO arch_notes(unit,room,member,area,title,summary,files,doc,diagram,created) VALUES(?,?,?,?,?,?,?,?,?,?)',unit?.seq??null,room,member,area||null,title,summary||null,files||null,doc,cleanDiagram,new Date().toISOString());
   if(unit)jobCache.delete(unit.seq);
   return doc;
 }
-// [[CHECKLIST: a ;; b]] · [[ITEM: n done]] · [[ITEM: n dropped: 이유]] · [[CLOSE: 보고]] · [[ARCH: 영역 | 제목 | 무엇을·왜 | 파일]]
+// [[CHECKLIST: a ;; b]] · [[ITEM: n done]] · [[ITEM: n dropped: 이유]] · [[CLOSE: 보고]] · [[ARCH: 영역 | 제목 | 무엇을·왜 | 파일 | (선택)Mermaid]]
 function applyUnitTags(text,room,member,seq){
   if(!/\[\[(CHECKLIST|ITEM|CLOSE|ARCH):/i.test(String(text||'')))return text;
   const notes=[];
@@ -4176,8 +4186,10 @@ function applyUnitTags(text,room,member,seq){
         if(it){const st=/^(done|완료)$/i.test(it[2])?'done':/^open$/i.test(it[2])?'open':'dropped';setUnitItem(seq,Number(it[1]),st,it[3]);}
       }else if(tag==='CLOSE')closeUnit(seq,arg);
       else if(tag==='ARCH'){
-        const [area,title,summary,files]=arg.split('|').map(s=>s.trim());
-        if(title){const doc=recordArchNote(seq,room,member,{area,title,summary,files});notes.push('📐 아키텍처 기록: '+title+(doc?' → '+doc:''));}
+        const parts=arg.split('|').map(s=>s.trim());
+        const [area,title,summary,files]=parts;
+        const diagram=parts.length>4?parts.slice(4).join(' | '):null;
+        if(title){const doc=recordArchNote(seq,room,member,{area,title,summary,files,diagram});notes.push('📐 아키텍처 기록: '+title+(doc?' → '+doc:''));}
       }
     }catch{}
     return true;
@@ -4192,7 +4204,7 @@ function unitCardFields(seq,job=null){
   const closed=Boolean(unit?.closed_at)||job?.status==='done';
   const checklist=items.map((i,n)=>({n:n+1,text:i.text,state:i.state,reason:i.reason||null,
     missing:(i.state==='dropped'&&!i.reason)||(closed&&i.state==='open')}));
-  const architecture=all('SELECT area,title,summary,files,doc FROM arch_notes WHERE unit=? ORDER BY id',seq);
+  const architecture=all('SELECT area,title,summary,files,doc,diagram FROM arch_notes WHERE unit=? ORDER BY id',seq);
   const warnings=[];
   const missing=checklist.filter(i=>i.missing).length, dropped=checklist.filter(i=>i.state==='dropped'&&i.reason).length;
   if(missing)warnings.push('누락 '+missing+'건');
@@ -4204,11 +4216,13 @@ function unitCardFields(seq,job=null){
 }
 function unitOnlyCard(seq){
   const unit=one('SELECT * FROM work_units WHERE seq=?',seq);
-  const msg=one('SELECT room,body,created,retracted,recipient FROM messages WHERE seq=?',seq);
-  if(!unit||!msg||msg.retracted||msg.recipient)return null;
+  const msg=one('SELECT room,body,created,retracted,recipient,request FROM messages WHERE seq=?',seq);
+  if(!unit||!isPublicUnitMsg(msg))return null;
   const fields=unitCardFields(seq);
-  const assignees=unit.kind==='meeting'?all('SELECT DISTINCT m.name FROM coordination_turns t JOIN members m ON m.id=t.member WHERE t.seq=?',seq).map(r=>r.name)
-    :all("SELECT DISTINCT mem.name FROM messages m JOIN members mem ON mem.id=m.author WHERE m.relay_root=? AND m.author NOT LIKE 'human:%' AND m.author NOT LIKE 'system:%'",seq).map(r=>r.name);
+  const assigneeSet=new Set(unit.kind==='meeting'?all('SELECT DISTINCT m.name FROM coordination_turns t JOIN members m ON m.id=t.member WHERE t.seq=?',seq).map(r=>r.name)
+    :all("SELECT DISTINCT mem.name FROM messages m JOIN members mem ON mem.id=m.author WHERE m.relay_root=? AND m.author NOT LIKE 'human:%' AND m.author NOT LIKE 'system:%'",seq).map(r=>r.name));
+  for(const r of all('SELECT DISTINCT m.name FROM handoff_tasks t JOIN members m ON m.id=t.owner WHERE t.job_seq=?',seq))assigneeSet.add(r.name);
+  const assignees=[...assigneeSet];
   const items=fields.checklist;
   const status=unit.closed_at?'done':items.length&&items.every(i=>i.state!=='open')?'done':'running';
   return {id:seq,room:unit.room,title:String(msg.body||'').replace(/\s+/g,' ').trim().slice(0,60),status,startedAt:unit.created||msg.created,

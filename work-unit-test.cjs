@@ -27,7 +27,7 @@ exports.discoverModels=async()=>[];
 exports.cliCommand=()=>null;
 exports.runCodex=async(project,prompt,session)=>{
   const p=String(prompt);
-  if(p.includes('UNIT-STEP1'))return {id:session||'t',reply:'[[CHECKLIST: 잘림 수정 ;; 카드 UI ;; 평가 세트]]\\n[[ITEM: 1 done]]\\n[[ITEM: 2 dropped]]\\n[[ARCH: 06 | 단위 카드 | 카드에 체크리스트 표시 | index.html]]\\n1단계 답-UNIT'};
+  if(p.includes('UNIT-STEP1'))return {id:session||'t',reply:'[[CHECKLIST: 잘림 수정 ;; 카드 UI ;; 평가 세트]]\\n[[ITEM: 1 done]]\\n[[ITEM: 2 dropped]]\\n[[ARCH: 06 | 단위 카드 | 카드에 체크리스트 표시 | index.html | flowchart LR\\\\n  A[요청] --> B[카드]]]\\n1단계 답-UNIT'};
   if(p.includes('UNIT-STEP2'))return {id:session||'t',reply:'[[ITEM: 2 dropped: 시간 부족]]\\n[[CLOSE: 1 완료 / 3 못 함 / 2 축소]]\\n2단계 답-UNIT'+(p.includes('Original user request')?' PINNED':'')};
   return {id:session||'t',reply:'기타'};
 };
@@ -62,12 +62,13 @@ async function main(){
     assert.ok(!/\[\[(CHECKLIST|ITEM|ARCH)/.test(first.body),'태그가 답에 남았다: '+first.body);
     assert.match(first.body,/📐 아키텍처 기록: 단위 카드 → docs\/architecture\/06-ui-update\.md/);
     const doc=fs.readFileSync(path.join(root,'docs/architecture/06-ui-update.md'),'utf8');
-    assert.match(doc,/## 변경 기록\r\n\r\n- \d{4}-\d\d-\d\d · \*\*단위 카드\*\* — 카드에 체크리스트 표시 \(파일: index\.html\) · 요청 #\d+\r\n$/);
+    assert.match(doc,/## 변경 기록\r\n\r\n- \d{4}-\d\d-\d\d · \*\*단위 카드\*\* — 카드에 체크리스트 표시 \(파일: index\.html\) · 요청 #\d+\r\n```mermaid\r\nflowchart LR\r\n  A\[요청\] --> B\[카드\]\r\n```\r\n$/);
     let card=(await state()).jobs.find(j=>j.room===room);
     assert.ok(card,'카드가 없다');
     assert.equal(card.originalRequest,request);
     assert.deepEqual(card.checklist.map(i=>[i.state,i.missing]),[['done',false],['dropped',true],['open',false]]);
     assert.equal(card.architecture.length,1);
+    assert.equal(card.architecture[0].diagram,'flowchart LR\n  A[요청] --> B[카드]');
     assert.deepEqual(card.warnings,['누락 1건']);
     // 두 번째 턴: 같은 요청의 후속(에이전트 메시지에 relay_root가 걸린 경우)으로 이유를 달고 닫는다.
     const firstSeq=db.prepare('SELECT seq FROM messages WHERE room=? AND body=?').get(room,request).seq;
@@ -79,7 +80,12 @@ async function main(){
     assert.deepEqual(card.checklist.map(i=>i.state),['done','dropped','open'],'다른 요청의 태그가 이전 단위를 바꿨다');
     const second=cards.find(j=>j.id!==firstSeq);
     assert.ok(second&&second.closingReport==='1 완료 / 3 못 함 / 2 축소','두 번째 요청이 자기 단위로 닫히지 않았다');
-    console.log('Passed: work unit tags, hub-side missing/dropped judgement, architecture note to doc and card, original request on card.');
+    // 질문 카드 답변(recipient가 있어도 answer-question:*) + 단일 위임(handoff_tasks 1건)도 공개 카드로 노출돼야 한다.
+    const qSeq=Number(db.prepare("INSERT INTO messages(room,author,request,body,created,recipient) VALUES(?,?,'answer-question:q-test','[질문에 대한 답변]\\n질문: 배포할까요?\\n답변: O',?,?)").run(room,'human:'+room,new Date().toISOString(),agent).lastInsertRowid);
+    db.prepare("INSERT INTO handoff_tasks(room,title,summary,next,status,owner,revision,job_seq,updated) VALUES(?,?,'요약','다음','open',?,1,?,?)").run(room,'단일 위임 테스트',agent,qSeq,new Date().toISOString());
+    const qCard=await until(async()=>(await state()).jobs.find(j=>j.id===qSeq),'question-answer single-delegation card',8000);
+    assert.ok(qCard&&qCard.tasks.some(t=>t.owner==='클로드'),'질문 답변 단일 위임 카드가 공개 노출되지 않았다');
+    console.log('Passed: work unit tags, hub-side missing/dropped judgement, architecture note (+Mermaid) to doc and card, question-answer & single-delegation visibility.');
   }finally{
     try{db.close();}catch{}
     if(hub.exitCode===null){const c=once(hub,'exit');hub.kill();await c;}
