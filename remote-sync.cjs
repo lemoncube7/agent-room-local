@@ -91,6 +91,9 @@ async function main(){
         members:(state.members||[]).filter(m=>allowed.has(m.room)&&m.state!=='disconnected').map(({id,room,name,state:st,provider,model,paused,busy,progress,conflict,cliError,effort,role,parent,permission,permission_profile})=>({id,room,name,state:st,provider,model,paused,busy,progress,conflict,cliError,effort,role,parent,permission:permission||permission_profile||'dev'})),
         questions:(state.questions||[]).filter(q=>allowed.has(q.room)),
         approvals:(state.approvals||[]).filter(a=>allowed.has(a.room)).map(({id,room,name,tool,input,rule,created})=>({id,room,name,tool,input:String(input||'').slice(0,800),rule:rule||null,created})),
+        // 원격 작업 카드 격자는 협업 작업(jobs)과 일반 작업 카드(tasks)를 함께 그린다(seq 6174). 끝난 카드는 24시간까지만 보낸다.
+        tasks:(state.tasks||[]).filter(t=>allowed.has(t.room)&&(t.status!=='done'||Date.now()-Date.parse(t.updated||0)<86400000)).slice(-60)
+          .map(({id,room,title,status,owner,owner_name,next,done_when,files,summary,verifier,verifier_name,parent_task,updated,execution_state,execution_reason,job_seq})=>({id,room,title,status,owner,owner_name,next:String(next||'').slice(0,600),done_when,files,summary:String(summary||'').slice(0,600),verifier,verifier_name,parent_task,updated,execution_state,execution_reason,job_seq})),
         deliveries,
         deliveryHistory:(state.deliveryHistory||[]).filter(h=>state.messages.some(m=>m.seq===h.seq&&allowed.has(m.room)&&!m.recipient&&!m.retracted&&m.seq>selection.find(x=>x.room===m.room).since)),
         desktops:state.mesh?.enabled&&allowed.has(state.mesh.room)?{room:state.mesh.room,host:state.mesh.hostNodeId,tasks:(state.tasks||[]).filter(t=>t.room===state.mesh.room&&t.status!=='done').slice(0,40).map(({id,title,next,owner_node,status,revision})=>({id,title,next,owner_node,status,revision})),nodes:state.mesh.nodes.map(({node_id,label,last_seen,report})=>({node_id,label,last_seen,report}))}:null,

@@ -95,32 +95,52 @@ article.typing small{display:block;margin-top:4px;color:#ffcf90;font-size:11px}
 #remote-questions{flex:none;max-height:32dvh;overflow:auto;margin:4px 12px;padding:6px 10px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
 #remote-jobs{display:grid;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}
 #remote-jobs h3{margin:0;font-size:12px;color:var(--muted);font-weight:600}
-.rjob-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}
-.rjob-card{display:flex;flex-direction:column;gap:8px;padding:11px 12px;background:var(--panel);border:1px solid var(--line);border-radius:12px;min-width:0}
-.rjob-head{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
-.rjob-badge{font-size:11px;padding:2px 7px;border-radius:999px;border:1px solid var(--line);background:var(--raised);color:var(--muted);font-weight:600}
+.rjob-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(320px,100%),320px));gap:12px;justify-content:start}
+#remote-jobs>details>summary{cursor:pointer;color:var(--muted);font-size:12px;padding:2px 0 8px}
+.rjob-card{box-sizing:border-box;width:100%;max-width:320px;aspect-ratio:1.586/1;display:flex;flex-direction:column;gap:8px;text-align:start;font:inherit;color:var(--text);cursor:pointer;
+ padding:12px 14px;background:var(--panel);border:1px solid var(--line);border-top:3px solid var(--accent);border-radius:14px;overflow:hidden}
+.rjob-card[data-status="blocked"]{border-top-color:var(--warn)}.rjob-card[data-status="done"]{border-top-color:var(--ok)}
+.rjob-card:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.rjob-head{display:flex;align-items:center;gap:6px}
+.rjob-badge{flex:none;font-size:11px;padding:1px 8px;border-radius:999px;border:1px solid var(--line);background:var(--raised);color:var(--muted);font-weight:600}
 .rjob-badge.kind-meeting{border-color:var(--accent);color:var(--accent)}
 .rjob-badge.kind-group{border-color:var(--ok);color:var(--ok)}
 .rjob-badge.st-running{color:var(--accent);border-color:var(--accent)}
 .rjob-badge.st-done{color:var(--ok);border-color:var(--ok)}
 .rjob-badge.st-blocked{color:var(--warn);border-color:var(--warn)}
-.rjob-title{margin:0;font-size:13.5px;font-weight:600;line-height:1.35;overflow-wrap:anywhere}
-.rjob-assignees{display:flex;flex-wrap:wrap;gap:5px}
-.rjob-chip{font-size:11px;padding:2px 7px;border-radius:8px;background:var(--raised);border:1px solid var(--line);color:var(--text)}
-.rjob-prog{display:grid;gap:4px}
-.rjob-prog-meta{display:flex;justify-content:space-between;font-size:11px;color:var(--muted)}
-.rjob-bar{height:5px;border-radius:999px;background:var(--raised);overflow:hidden}
-.rjob-bar i{display:block;height:100%;background:var(--ok)}
-.rjob-warns{display:flex;flex-wrap:wrap;gap:5px}
-.rjob-warn{font-size:11px;padding:2px 7px;border-radius:8px;background:rgba(245,196,81,.14);border:1px solid var(--warn);color:var(--warn)}
-.rjob-det{border-top:1px solid var(--line);padding-top:6px;font-size:12px}
-.rjob-det summary{cursor:pointer;color:var(--muted);font-weight:600}
-.rjob-det pre{margin:6px 0 0;padding:7px 8px;background:var(--bg);border:1px solid var(--line);border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:11.5px;max-height:160px;overflow:auto}
-.rjob-check{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:4px}
-.rjob-check li{font-size:12px;line-height:1.35;overflow-wrap:anywhere}
-.rjob-check li.missing{color:var(--err)}
-.rjob-arch{display:grid;gap:6px;margin-top:6px}
+.rjob-warn-icon{margin-inline-start:auto;color:var(--warn);font-size:15px;line-height:1}
+.rjob-title{margin:0;font-size:14px;font-weight:600;line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.rjob-people{display:flex;align-items:center;min-width:0}
+.rjob-people .rjob-av{margin-inline-end:-5px;border:2px solid var(--panel)}
+.rjob-names{margin-inline-start:11px;font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.rjob-av{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:700;color:#1b1f2a;flex:none}
+.rjob-prog{margin-top:auto;display:grid;gap:4px;font-size:12px;color:var(--muted)}
+.rjob-bar{height:6px;border-radius:999px;background:var(--raised);overflow:hidden}
+.rjob-bar i{display:block;height:100%;border-radius:999px;background:var(--ok)}
+#rjob-sheet{position:fixed;z-index:70;inset:auto 0 0 0;max-height:75dvh;overflow:auto;display:grid;gap:10px;align-content:start;background:var(--panel);
+ border-top:1px solid var(--line);border-radius:16px 16px 0 0;box-shadow:0 -8px 24px rgba(0,0,0,.3);padding:16px 18px calc(16px + env(safe-area-inset-bottom))}
+#rjob-sheet[hidden]{display:none}
+@media (min-width:900px){#rjob-sheet{inset:0 0 0 auto;width:min(440px,92vw);max-height:none;border-top:0;border-inline-start:1px solid var(--line);border-radius:0;box-shadow:-8px 0 24px rgba(0,0,0,.3)}}
+.rjob-close{margin-inline-start:auto;padding:2px 9px}
+.rjob-sheet-title{margin:0;font-size:16px;line-height:1.4;overflow-wrap:anywhere}
+.rjob-sheet-people{display:flex;flex-wrap:wrap;gap:6px 12px}.rjob-person{display:inline-flex;align-items:center;gap:5px;font-size:12.5px}
+.rjob-warns{display:grid;gap:3px}
+.rjob-warn{font-size:12px;padding:3px 8px;border-radius:8px;background:rgba(245,196,81,.14);border:1px solid var(--warn);color:var(--warn)}
+.rjob-det{font-size:12.5px}.rjob-det summary{cursor:pointer;color:var(--muted);font-weight:600;margin-bottom:4px}
+.rjob-text{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}
+.rjob-note{margin:0;font-size:12px;color:var(--muted)}
+.rjob-check{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+.rjob-check li{font-size:12.5px;line-height:1.4;overflow-wrap:anywhere}
+.rjob-check li[data-state="missing"],.rjob-check li[data-state="dropped"]{color:var(--warn)}.rjob-check li[data-state="done"]{color:var(--muted)}
+.rjob-dl{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;margin:0;font-size:12.5px}.rjob-dl dt{color:var(--muted)}.rjob-dl dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.rjob-arch{display:grid;gap:6px}
 .rjob-arch-item{padding:6px 8px;border-radius:8px;background:var(--raised);border:1px solid var(--line);display:grid;gap:3px}
+.rjob-arch-item pre{margin:3px 0 0;padding:6px 8px;overflow:auto;font:11.5px/1.45 ui-monospace,Consolas,monospace;background:var(--bg);border-radius:6px}
+.rjob-timeline{display:grid;gap:3px;margin:4px 0;padding:0;list-style:none;font-size:12px}
+.rjob-timeline li{display:grid;grid-template-columns:54px 18px 1fr;gap:6px;align-items:start}
+.rjob-timeline time{color:var(--muted);font-variant-numeric:tabular-nums}
+.rjob-timeline li[data-ok="false"]{color:var(--warn)}
+.rjob-timeline small{display:block;color:var(--muted);white-space:pre-wrap;overflow-wrap:anywhere;max-height:6em;overflow:hidden}
 #remote-questions summary{cursor:pointer}
 .remote-question{display:grid;gap:6px;padding:8px 0;border-top:1px solid var(--line)}
 .remote-question header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0;border:0;background:none}
@@ -647,101 +667,234 @@ function renderRooms(rooms){
   return b;
  }));
 }
-function renderPanel(){
-  const jobPanel=document.querySelector('#remote-jobs');
-  if(jobPanel){
-   const jobs=(Array.isArray(lastSnap?.jobs)?lastSnap.jobs:[]).filter(job=>job.room===selected);
-   jobPanel.hidden=!jobs.length;
-   const jobsKey=JSON.stringify(jobs);
-   if(jobsKey!==lastJobsKey){
-    lastJobsKey=jobsKey;
-    const labels={running:'진행 중',blocked:'확인 필요',done:'완료',open:'대기',working:'진행 중',reassigned:'재배정'};
-    const kindLabels={meeting:'회의',group:'묶음',task:'작업'};
-    const grid=document.createElement('div');grid.className='rjob-grid';
-    for(const job of jobs){
-     const card=document.createElement('article');card.className='rjob-card';
-     const head=document.createElement('div');head.className='rjob-head';
-     const kind=job.kind||'task';
-     const kb=el('span',kindLabels[kind]||kind);kb.className='rjob-badge kind-'+kind;
-     const st=job.status||'running';
-     const sb=el('span',labels[st]||st);sb.className='rjob-badge st-'+st;
-     head.append(kb,sb);
-     const title=el('h4',job.title||'작업 단위');title.className='rjob-title';
-     card.append(head,title);
-     const tasks=Array.isArray(job.tasks)?job.tasks:[];
-     if(tasks.length){
-      const row=document.createElement('div');row.className='rjob-assignees';
-      for(const task of tasks){
-       const member=(lastSnap?.members||[]).find(m=>m.id===task.owner);
-       const next=(lastSnap?.members||[]).find(m=>m.id===task.reassignedTo);
-       const chip=el('span',(member?.name||task.owner||'미지정')+(task.reassignedTo?' → '+(next?.name||task.reassignedTo):''));
-       chip.className='rjob-chip';
-       if(task.reason)chip.title=task.reason;
-       row.append(chip);
-      }
-      card.append(row);
-     }
-     const checklist=Array.isArray(job.checklist)?job.checklist:[];
-     if(checklist.length){
-      const doneCnt=checklist.filter(i=>i.state==='done').length;
-      const pct=Math.round((doneCnt/checklist.length)*100);
-      const prog=document.createElement('div');prog.className='rjob-prog';
-      const meta=document.createElement('div');meta.className='rjob-prog-meta';
-      meta.append(el('span','체크리스트'),el('span',doneCnt+'/'+checklist.length+' ('+pct+'%)'));
-      const bar=document.createElement('div');bar.className='rjob-bar';
-      const fill=document.createElement('i');fill.style.width=pct+'%';bar.append(fill);
-      prog.append(meta,bar);card.append(prog);
-      const det=document.createElement('details');det.className='rjob-det';
-      det.append(el('summary','항목 보기 ('+checklist.length+')'));
-      const ul=document.createElement('ul');ul.className='rjob-check';
-      for(const it of checklist){
-       const mark=it.state==='done'?'✓ ':it.state==='dropped'?'✕ ':'○ ';
-       const li=el('li',mark+it.text+(it.reason?' ('+it.reason+')':'')+(it.missing?' [누락]':''));
-       if(it.missing)li.className='missing';
-       ul.append(li);
-      }
-      det.append(ul);card.append(det);
-     }
-     const warns=Array.isArray(job.warnings)?job.warnings:[];
-     if(warns.length){
-      const wrow=document.createElement('div');wrow.className='rjob-warns';
-      for(const w of warns){const wb=el('span','⚠ '+w);wb.className='rjob-warn';wrow.append(wb);}
-      card.append(wrow);
-     }
-     if(job.originalRequest){
-      const det=document.createElement('details');det.className='rjob-det';
-      det.append(el('summary','원문 요청'),el('pre',job.originalRequest));
-      card.append(det);
-     }
-     if(job.closingReport){
-      const det=document.createElement('details');det.className='rjob-det';
-      det.append(el('summary','종료 보고'),el('pre',job.closingReport));
-      card.append(det);
-     }
-     const arch=Array.isArray(job.architecture)?job.architecture:[];
-     if(arch.length){
-      const det=document.createElement('details');det.className='rjob-det';
-      det.append(el('summary','아키텍처 변경 ('+arch.length+')'));
-      const wrap=document.createElement('div');wrap.className='rjob-arch';
-      for(const a of arch){
-       const item=document.createElement('div');item.className='rjob-arch-item';
-       item.append(el('strong',(a.area?'['+a.area+'] ':'')+(a.title||'변경 기록')));
-       if(a.summary)item.append(el('span',a.summary));
-       if(a.files)item.append(el('small','파일: '+a.files));
-       if(a.diagram){
-        const ddet=document.createElement('details');ddet.className='rjob-det';
-        ddet.append(el('summary','다이어그램 (Mermaid)'),el('pre',a.diagram));
-        item.append(ddet);
-       }
-       wrap.append(item);
-      }
-      det.append(wrap);card.append(det);
-     }
-     grid.append(card);
-    }
-    jobPanel.replaceChildren(el('h3','작업 카드 ('+jobs.length+')'),grid);
-   }
+// 작업 카드 격자: 협업 작업(jobs)과 일반 작업 카드(tasks)를 같은 크기·모양의 신용카드 비율 카드로 보여 준다.
+// 앞면은 요약만, 눌러서 여는 상세 시트에 원문 요청·체크리스트·종료 보고·아키텍처를 둔다. 허브가 보내지 않는 필드는 생략한다.
+const rjobKindLabels={meeting:'회의',group:'묶음',task:'작업'};
+const rjobStatusLabels={running:'진행 중',blocked:'확인 필요',done:'완료',open:'대기',working:'진행 중',reassigned:'재배정'};
+const rjobTaskLabels={open:'진행 가능',offered:'제안됨',verifying:'검증 대기',done:'완료'};
+const rjobItemMarks={done:'✓',open:'○',dropped:'✕',missing:'⚠'};
+const rjobActivityIcons={read:'📖',edit:'✏️',cmd:'⌨️',search:'🔎',todo:'☑️',interim:'💬',web:'🌐',other:'•'};
+let rjobModels=new Map(),rjobDetailKey='',rjobSheet=null,rjobDoneOpen=false;
+function rjobNode(tag,className,text){const node=el(tag,text||'');if(className)node.className=className;return node;}
+function rjobName(value){
+ const members=lastSnap?.members||[];
+ if(value&&typeof value==='object')return String(value.name||members.find(m=>m.id===value.id)?.name||value.id||'');
+ return String(members.find(m=>m.id===value)?.name||value||'');
+}
+function rjobAvatar(name){
+ const node=rjobNode('span','rjob-av',String(name||'?').trim().charAt(0)||'?');
+ let hue=0;for(const ch of String(name))hue=(hue*31+ch.codePointAt(0))%360;
+ node.style.background='hsl('+hue+' 55% 68%)';
+ return node;
+}
+function rjobText(value){return typeof value==='string'?value:value&&typeof value==='object'?String(value.text||value.title||value.summary||''):'';}
+function rjobJobModel(job){
+ const state=job.state||job.status||'running';
+ const tasks=Array.isArray(job.tasks)?job.tasks:[];
+ const raw=Array.isArray(job.assignees)?job.assignees.map(rjobName):tasks.map(task=>rjobName(task.owner||'미지정'));
+ const items=(Array.isArray(job.checklist)?job.checklist:[]).map(item=>{
+  const text=rjobText(item);
+  const itemState=item&&typeof item==='object'?String(item.state||(item.done?'done':item.dropped?'dropped':'open')):'open';
+  const reason=item&&typeof item==='object'?String(item.reason||''):'';
+  const missing=Boolean(item?.missing)||(itemState==='dropped'&&!reason)||(itemState==='open'&&state==='done');
+  return {text,state:missing?'missing':itemState,reason};
+ });
+ const total=items.length||tasks.length;
+ const finished=items.length?items.filter(item=>item.state==='done').length:tasks.filter(task=>task.status==='done').length;
+ const warnings=(Array.isArray(job.warnings)?job.warnings.map(rjobText):[]).filter(Boolean);
+ const missing=items.filter(item=>item.state==='missing').length,dropped=items.filter(item=>item.state==='dropped').length;
+ if(missing)warnings.push('누락 '+missing+'건: 이유 없이 빠졌거나 끝나지 않았어요');
+ if(dropped)warnings.push('축소 '+dropped+'건: 이유가 적혀 있어요');
+ if(state==='done'&&Array.isArray(job.architecture)&&!job.architecture.length)warnings.push('문서 기록 없음');
+ return {key:'job:'+job.id,source:'job',kind:job.kind||'group',title:job.title||'(제목 없음)',state,statusLabel:rjobStatusLabels[state]||state,
+  people:[...new Set(raw.filter(Boolean))],items,tasks:tasks.map(task=>({owner:rjobName(task.owner||'미지정'),
+   reassignedTo:task.reassignedTo?rjobName(task.reassignedTo):'',status:task.status,reason:task.reason?String(task.reason):''})),
+  total,finished,warnings:[...new Set(warnings)],originalRequest:job.originalRequest?String(job.originalRequest):'',
+  closingReport:job.closingReport?rjobText(job.closingReport):'',
+  architecture:Array.isArray(job.architecture)?job.architecture.filter(item=>item&&typeof item==='object'):[],at:job.doneAt||job.startedAt||0};
+}
+function rjobTaskModel(task){
+ const blocked=task.execution_state==='blocked'||task.execution_state==='failed';
+ const state=task.status==='done'?'done':blocked?'blocked':'running';
+ const owner=rjobName(task.owner||'');
+ return {key:'task:'+task.id,source:'task',kind:'task',title:'#'+task.id+' '+(task.title||''),state,
+  statusLabel:task.status==='open'?(blocked?rjobStatusLabels.blocked:rjobTaskLabels.open):rjobTaskLabels[task.status]||task.status,
+  people:owner?[owner]:[],items:[],tasks:[],total:0,finished:task.status==='done'?1:0,
+  warnings:blocked&&task.execution_reason?['실행 상태: '+task.execution_reason]:[],originalRequest:'',closingReport:'',architecture:[],at:task.updated||0,
+  detail:[['요약',task.summary],['다음 행동',task.next],['완료 기준',task.done_when],['담당 파일',task.files],
+   ['검증',task.verifier?rjobName(task.verifier):''],['상위 작업',task.parent_task?'#'+task.parent_task:'']].filter(([,value])=>value)};
+}
+function rjobFront(model){
+ const card=rjobNode('button','rjob-card');card.type='button';card.dataset.status=model.state;
+ const head=rjobNode('div','rjob-head');
+ head.append(rjobNode('span','rjob-badge kind-'+model.kind,rjobKindLabels[model.kind]||'묶음'),rjobNode('span','rjob-badge st-'+model.state,model.statusLabel));
+ if(model.warnings.length){const warn=rjobNode('span','rjob-warn-icon','⚠');warn.title=model.warnings.join('\n');head.append(warn);}
+ card.append(head,rjobNode('h4','rjob-title',model.title));
+ const people=rjobNode('div','rjob-people');
+ for(const name of model.people.slice(0,5)){const av=rjobAvatar(name);av.title=name;people.append(av);}
+ if(model.people.length>5)people.append(rjobNode('span','rjob-names','+'+(model.people.length-5)));
+ if(model.people.length)people.append(rjobNode('span','rjob-names',model.people.slice(0,2).join(', ')+(model.people.length>2?' 외':'')));
+ card.append(people);
+ const foot=rjobNode('div','rjob-prog');
+ if(model.total){
+  const bar=rjobNode('div','rjob-bar'),fill=document.createElement('i');
+  fill.style.width=Math.round(model.finished/model.total*100)+'%';bar.append(fill);
+  bar.setAttribute('role','progressbar');bar.setAttribute('aria-valuemin','0');bar.setAttribute('aria-valuemax',String(model.total));bar.setAttribute('aria-valuenow',String(model.finished));
+  foot.append(rjobNode('span','',model.finished+' / '+model.total),bar);
+ }else foot.append(rjobNode('span','',model.state==='done'?'완료':model.statusLabel));
+ card.append(foot);
+ card.onclick=()=>openRjobSheet(model.key);
+ return card;
+}
+function rjobSection(label,body,open){
+ const details=document.createElement('details');details.className='rjob-det';if(open)details.open=true;
+ details.append(rjobNode('summary','',label),body);return details;
+}
+function rjobTimeline(items){
+ const list=document.createElement('ul');list.className='rjob-timeline';list.setAttribute('aria-label','작업 기록');
+ for(const item of items.filter(entry=>entry&&typeof entry==='object')){
+  const row=document.createElement('li');row.dataset.ok=item.ok===false?'false':'true';
+  const when=Number(item.at);
+  const body=rjobNode('span','',String(item.label||''));
+  if(item.detail)body.append(rjobNode('small','',String(item.detail).slice(0,600)));
+  row.append(rjobNode('time','',Number.isFinite(when)&&when>0?new Date(when).toLocaleTimeString('ko-KR',{hour12:false}):''),
+   rjobNode('span','',item.ok===false?'✕':rjobActivityIcons[item.kind]||rjobActivityIcons.other),body);
+  list.append(row);
+ }
+ return list;
+}
+function rjobFillSheet(model){
+ const box=rjobSheet;box.replaceChildren();
+ const close=rjobNode('button','rjob-close','✕');close.type='button';close.setAttribute('aria-label','상세 닫기');close.onclick=closeRjobSheet;
+ if(model.source==='agent'){
+  box.dataset.status='running';
+  const agentHead=rjobNode('div','rjob-head');
+  agentHead.append(rjobNode('span','rjob-badge st-running','작업 기록'),close);
+  box.append(agentHead,rjobNode('h3','rjob-sheet-title',model.title));
+  if(model.status)box.append(rjobNode('p','rjob-text',model.status));
+  box.append(model.activity.length?rjobTimeline(model.activity):rjobNode('p','rjob-text','아직 기록이 없어요. 허브가 작업 기록을 보내면 여기에 시간순으로 표시돼요.'));
+  return;
+ }
+ box.dataset.status=model.state;
+ const head=rjobNode('div','rjob-head');
+ head.append(rjobNode('span','rjob-badge kind-'+model.kind,rjobKindLabels[model.kind]||'묶음'),rjobNode('span','rjob-badge st-'+model.state,model.statusLabel),close);
+ box.append(head,rjobNode('h3','rjob-sheet-title',model.title));
+ if(model.total){
+  const bar=rjobNode('div','rjob-bar'),fill=document.createElement('i');
+  fill.style.width=Math.round(model.finished/model.total*100)+'%';bar.append(fill);
+  box.append(rjobNode('div','rjob-prog',model.finished+' / '+model.total+' 완료'),bar);
+ }
+ if(model.warnings.length){const warn=rjobNode('div','rjob-warns');for(const text of model.warnings)warn.append(rjobNode('span','rjob-warn','⚠ '+text));box.append(warn);}
+ if(model.people.length){
+  const row=rjobNode('div','rjob-sheet-people');
+  for(const name of model.people){const person=rjobNode('span','rjob-person');person.append(rjobAvatar(name),document.createTextNode(name));row.append(person);}
+  box.append(row);
+ }
+ if(model.originalRequest)box.append(rjobSection('원문 요청',rjobNode('p','rjob-text',model.originalRequest),true));
+ if(model.items.length){
+  const list=document.createElement('ul');list.className='rjob-check';
+  for(const item of model.items){
+   const line=document.createElement('li');line.dataset.state=item.state;
+   line.textContent=(rjobItemMarks[item.state]||'○')+' '+item.text+(item.reason?' ('+item.reason+')':'');
+   list.append(line);
   }
+  box.append(rjobSection('체크리스트',list,true));
+ }
+ if(model.tasks.length){
+  const list=document.createElement('ul');list.className='rjob-check';
+  for(const task of model.tasks){
+   const line=document.createElement('li');line.dataset.state=task.status==='blocked'?'missing':task.status==='done'?'done':'open';
+   line.textContent=(task.status==='done'?'✓':task.status==='blocked'?'⚠':'○')+' '+task.owner+' · '+(rjobStatusLabels[task.status]||task.status)+(task.reassignedTo?' → '+task.reassignedTo:'')+(task.reason?' ('+task.reason+')':'');
+   list.append(line);
+  }
+  box.append(rjobSection('담당별 현황',list,!model.items.length));
+ }
+ if(model.detail?.length){
+  const dl=document.createElement('dl');dl.className='rjob-dl';
+  for(const [label,value] of model.detail){dl.append(rjobNode('dt','',label),rjobNode('dd','',String(value)));}
+  box.append(dl);
+ }
+ if(model.closingReport)box.append(rjobSection('종료 보고',rjobNode('p','rjob-text',model.closingReport),true));
+ if(model.architecture.length){
+  const wrap=rjobNode('div','rjob-arch');
+  for(const item of model.architecture){
+   const row=rjobNode('div','rjob-arch-item');
+   row.append(rjobNode('strong','',[item.area,item.title].filter(Boolean).join(' · ')));
+   if(item.summary)row.append(rjobNode('span','',String(item.summary)));
+   const files=Array.isArray(item.files)?item.files.join(', '):String(item.files||'');
+   if(files)row.append(rjobNode('small','','파일: '+files));
+   const diagram=item.diagram||item.mermaid;
+   if(diagram)row.append(rjobNode('pre','',String(diagram)));
+   wrap.append(row);
+  }
+  box.append(rjobSection('아키텍처 변경 '+model.architecture.length+'건',wrap,true));
+ }
+ if(model.source==='task')box.append(rjobNode('p','rjob-note','PC의 작업 파일 경로는 이 화면에서 직접 열 수 없어요. PC에서 확인해 주세요.'));
+}
+function openRjobSheet(key){
+ const model=rjobModels.get(key);if(!model)return;
+ if(!rjobSheet){
+  rjobSheet=rjobNode('div','');rjobSheet.id='rjob-sheet';rjobSheet.setAttribute('role','dialog');rjobSheet.setAttribute('aria-label','작업 상세');
+  document.body.append(rjobSheet);
+  document.addEventListener('keydown',event=>{if(event.key==='Escape'&&rjobDetailKey)closeRjobSheet();});
+ }
+ rjobDetailKey=key;rjobSheet.hidden=false;rjobFillSheet(model);
+}
+function closeRjobSheet(){rjobDetailKey='';if(rjobSheet)rjobSheet.hidden=true;}
+// 에이전트 진행 칩을 누르면 그 에이전트의 작업 기록(members[].progress.activity)을 같은 시트에 보여 준다.
+function agentActivityModel(memberId){
+ const member=(lastSnap?.members||[]).find(m=>m.id===memberId);if(!member)return null;
+ const progress=member.progress||{};
+ return {source:'agent',key:'agent:'+memberId,title:member.name+' · 작업 기록',status:[progress.task,progress.step].filter((v,i,a)=>v&&a.indexOf(v)===i).join(' · '),
+  activity:Array.isArray(progress.activity)?progress.activity:[]};
+}
+function openAgentActivity(memberId){
+ const model=agentActivityModel(memberId);if(!model)return;
+ rjobModels.set(model.key,model);openRjobSheet(model.key);
+}
+function refreshRjobSheet(){
+ if(!rjobDetailKey||!rjobSheet)return;
+ if(rjobDetailKey.startsWith('agent:')){
+  const model=agentActivityModel(rjobDetailKey.slice(6));
+  if(model){rjobModels.set(model.key,model);rjobFillSheet(model);}else closeRjobSheet();
+  return;
+ }
+ const model=rjobModels.get(rjobDetailKey);
+ if(model)rjobFillSheet(model);else closeRjobSheet();
+}
+function renderRemoteJobs(){
+ const jobPanel=document.querySelector('#remote-jobs');
+ if(!jobPanel)return;
+ const jobs=(Array.isArray(lastSnap?.jobs)?lastSnap.jobs:[]).filter(job=>job.room===selected);
+ const jobIds=new Set(jobs.map(job=>job.id));
+ const now=Date.now();
+ const tasks=(Array.isArray(lastSnap?.tasks)?lastSnap.tasks:[]).filter(task=>task.room===selected&&!(task.job_seq&&jobIds.has(task.job_seq))&&
+  (task.status!=='done'||now-Date.parse(task.updated)<86400000));
+ const members=(lastSnap?.members||[]).filter(m=>m.room===selected).map(m=>[m.id,m.name]);
+ const jobsKey=JSON.stringify([selected,jobs,tasks,members,rjobDoneOpen]);
+ jobPanel.hidden=!jobs.length&&!tasks.length;
+ if(jobsKey===lastJobsKey)return;
+ lastJobsKey=jobsKey;
+ const models=[...jobs.map(rjobJobModel),...tasks.map(rjobTaskModel)];
+ const rank={blocked:0,running:1,done:2};
+ models.sort((a,b)=>(rank[a.state]??1)-(rank[b.state]??1)||String(b.at).localeCompare(String(a.at)));
+ for(const key of [...rjobModels.keys()])if(!key.startsWith('agent:'))rjobModels.delete(key);
+ for(const model of models)rjobModels.set(model.key,model);
+ if(rjobDetailKey&&!rjobDetailKey.startsWith('agent:')){if(rjobModels.has(rjobDetailKey))rjobFillSheet(rjobModels.get(rjobDetailKey));else closeRjobSheet();}
+ const live=models.filter(model=>model.state!=='done'),finished=models.filter(model=>model.state==='done');
+ const nodes=[rjobNode('h3','','작업 카드 ('+models.length+')')];
+ if(live.length){const grid=rjobNode('div','rjob-grid');for(const model of live)grid.append(rjobFront(model));nodes.push(grid);}
+ if(finished.length){
+  const done=rjobNode('div','rjob-grid');for(const model of finished)done.append(rjobFront(model));
+  const fold=rjobSection('끝난 작업 '+finished.length+'건',done,rjobDoneOpen||!live.length);
+  fold.ontoggle=()=>{rjobDoneOpen=fold.open;};
+  nodes.push(fold);
+ }
+ jobPanel.replaceChildren(...nodes);
+}
+function renderPanel(){
+  renderRemoteJobs();
+  refreshRjobSheet();
  const desktops=lastSnap?.desktops;
  const panel=document.querySelector('#desktop-status');
  panel.hidden=desktops?.room!==selected||!desktops?.nodes?.length;
@@ -789,7 +942,7 @@ function renderPanel(){
    const dot=document.createElement('i');
    const txt=el('span',b.name+' · '+(b.progress?.task||b.progress?.step||'작업 중…')+(sec>=2?' ('+sec+'초)':''));
    chip.append(dot,txt);
-   chip.onclick=()=>{if(mobileView())openMobilePane('agents');else showAgentPanel(true);};
+   chip.onclick=()=>{if(Array.isArray(b.progress?.activity)&&b.progress.activity.length){openAgentActivity(b.id);return;}if(mobileView())openMobilePane('agents');else showAgentPanel(true);};
    return chip;
   }));
  }

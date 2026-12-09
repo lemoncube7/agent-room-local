@@ -66,10 +66,12 @@ async function main(){
     let card=(await state()).jobs.find(j=>j.room===room);
     assert.ok(card,'카드가 없다');
     assert.equal(card.originalRequest,request);
-    assert.deepEqual(card.checklist.map(i=>[i.state,i.missing]),[['done',false],['dropped',true],['open',false]]);
+    // 턴이 끝났고 남은 전달·작업이 없으므로 카드는 완료다. 그래서 끝까지 열린 3번도 '누락'이고, 종료 보고가 없다는 경고가 붙는다.
+    assert.equal(card.status,'done');
+    assert.deepEqual(card.checklist.map(i=>[i.state,i.missing]),[['done',false],['dropped',true],['open',true]]);
     assert.equal(card.architecture.length,1);
     assert.equal(card.architecture[0].diagram,'flowchart LR\n  A[요청] --> B[카드]');
-    assert.deepEqual(card.warnings,['누락 1건']);
+    assert.deepEqual(card.warnings,['누락 2건','종료 보고 없음']);
     // 두 번째 턴: 같은 요청의 후속(에이전트 메시지에 relay_root가 걸린 경우)으로 이유를 달고 닫는다.
     const firstSeq=db.prepare('SELECT seq FROM messages WHERE room=? AND body=?').get(room,request).seq;
     await control({action:'user_message',room,text:'UNIT-STEP2 마무리'});

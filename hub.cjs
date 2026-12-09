@@ -3932,6 +3932,7 @@ const JOB_MIN_TASKS=2, JOB_REASSIGN_GRACE_MS=60000;
 const jobBlockedSince=new Map();
 const jobCache=new Map();
 const jobNoCandidate=new Set();
+// @arch 03#협업-작업-흐름
 function jobTaskState(t){
   if(t.status==='done')return {status:'done',reason:null};
   if(t.status==='offered')return {status:'open',reason:'offered'};
@@ -3950,6 +3951,7 @@ function jobTaskState(t){
   }
   return {status:'open',reason:null};
 }
+// @arch 03#협업-작업-흐름
 function buildJob(seq){
   const msg=one('SELECT seq,room,body,created,retracted,recipient FROM messages WHERE seq=?',seq);
   // A private (recipient-only) request must not leak its text into a room-wide job card or summary.
@@ -3999,6 +4001,7 @@ function reassignJobTask(job,task){
   setImmediate(dispatchQueuedTurns);
   return true;
 }
+// @arch 03#협업-작업-흐름
 function finishJob(job){
   if(one("SELECT 1 FROM collab_jobs WHERE seq=? AND status='done'",job.id))return;
   const author=ensureJobAuthor(job.room);
@@ -4022,6 +4025,7 @@ function finishJob(job){
   }
   setImmediate(dispatchQueuedTurns);
 }
+// @arch 03#협업-작업-흐름
 function checkCollabJobs(){
   if(draining)return;
   let changed=false;
@@ -4083,6 +4087,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS work_units(seq INTEGER PRIMARY KEY, room TEX
 if(!all('PRAGMA table_info(arch_notes)').some(c=>c.name==='diagram'))db.exec('ALTER TABLE arch_notes ADD COLUMN diagram TEXT');
 const isPublicUnitMsg=m=>Boolean(m&&!m.retracted&&(!m.recipient||String(m.request||'').startsWith('answer-question:')));
 const UNIT_ITEM_MAX=40;
+// @arch 03#작업-단위-흐름
 function unitRootSeq(seq){
   // Units hang off the user's request: follow relay_root until the human message.
   for(let cur=seq,i=0;cur&&i<8;i++){
@@ -4093,12 +4098,14 @@ function unitRootSeq(seq){
   }
   return null;
 }
+// @arch 03#작업-단위-흐름
 function unitKind(seq){
   const plan=one('SELECT coordinate_mode FROM reply_plans WHERE seq=?',seq);
   if(plan?.coordinate_mode==='discuss')return 'meeting';
   if(plan?.coordinate_mode||one('SELECT 1 FROM collab_jobs WHERE seq=?',seq)||one('SELECT COUNT(*) AS n FROM handoff_tasks WHERE job_seq=?',seq)?.n>=JOB_MIN_TASKS)return 'group';
   return 'task';
 }
+// @arch 03#작업-단위-흐름
 function ensureUnit(seq){
   const root=unitRootSeq(seq);
   if(!root)return null;
@@ -4109,6 +4116,7 @@ function ensureUnit(seq){
   return one('SELECT * FROM work_units WHERE seq=?',root);
 }
 const unitItems=unit=>{try{const v=JSON.parse(unit?.checklist||'[]');return Array.isArray(v)?v:[];}catch{return [];}};
+// @arch 03#작업-단위-흐름
 function setUnitChecklist(seq,texts,member){
   const unit=ensureUnit(seq);
   if(!unit)return;
@@ -4121,6 +4129,7 @@ function setUnitChecklist(seq,texts,member){
   run('UPDATE work_units SET checklist=? WHERE seq=?',JSON.stringify(items),unit.seq);
   jobCache.delete(unit.seq);notifyStateChange();
 }
+// @arch 03#작업-단위-흐름
 function setUnitItem(seq,n,state,reason){
   const unit=ensureUnit(seq);
   const items=unitItems(unit);
@@ -4131,6 +4140,7 @@ function setUnitItem(seq,n,state,reason){
   jobCache.delete(unit.seq);
   return true;
 }
+// @arch 03#작업-단위-흐름
 function closeUnit(seq,report){
   const unit=ensureUnit(seq);
   if(!unit)return;
@@ -4147,6 +4157,7 @@ function archDocFor(project,area){
   }catch{}
   return path.join(project,'ARCHITECTURE.md');
 }
+// @arch 03#작업-단위-흐름
 function recordArchNote(seq,room,member,{area,title,summary,files,diagram}){
   const unit=ensureUnit(seq);
   const project=one('SELECT project FROM cli_sessions WHERE member=?',member)?.project;
@@ -4171,6 +4182,7 @@ function recordArchNote(seq,room,member,{area,title,summary,files,diagram}){
   return doc;
 }
 // [[CHECKLIST: a ;; b]] · [[ITEM: n done]] · [[ITEM: n dropped: 이유]] · [[CLOSE: 보고]] · [[ARCH: 영역 | 제목 | 무엇을·왜 | 파일 | (선택)Mermaid]]
+// @arch 03#작업-단위-흐름
 function applyUnitTags(text,room,member,seq){
   if(!/\[\[(CHECKLIST|ITEM|CLOSE|ARCH):/i.test(String(text||'')))return text;
   const notes=[];
@@ -4197,6 +4209,7 @@ function applyUnitTags(text,room,member,seq){
   notifyStateChange();
   return (body+(notes.length?'\n\n'+notes.join('\n'):'')).trim();
 }
+// @arch 03#작업-단위-흐름
 function unitCardFields(seq,job=null){
   const unit=one('SELECT * FROM work_units WHERE seq=?',seq);
   const msg=one('SELECT body FROM messages WHERE seq=?',seq);
@@ -4214,20 +4227,36 @@ function unitCardFields(seq,job=null){
   if(closed&&kind!=='meeting'&&!architecture.length&&unit&&roomArchDocs(unit.room))warnings.push('아키텍처 기록 없음');
   return {kind,originalRequest:msg?.body||'',checklist,closingReport:unit?.closing||null,architecture,warnings};
 }
+// @arch 03#작업-단위-흐름
+// A unit card is "running" only while something is actually still happening for that request: a delivery of the
+// request (or of a message relayed from it) is queued/working, or a task card of it is still open. Otherwise it is done,
+// even without [[CLOSE]] — before this, every unit without a closing tag stayed "running" forever (seq 6174).
+const UNIT_ACTIVE_STATES="'queued','working','submitting','accepted','uncertain','coordination_speaking','ranking'";
+function unitActivity(seq){
+  const active=new Set(all("SELECT DISTINCT d.member FROM deliveries d JOIN messages m ON m.seq=d.seq WHERE (m.seq=? OR m.relay_root=?) AND d.state IN ("+UNIT_ACTIVE_STATES+")",seq,seq).map(r=>r.member));
+  for(const r of all("SELECT owner FROM handoff_tasks WHERE job_seq=? AND status NOT IN ('done','cancelled','declined') AND owner IS NOT NULL",seq))active.add(r.owner);
+  return active;
+}
+// @arch 03#작업-단위-흐름
 function unitOnlyCard(seq){
   const unit=one('SELECT * FROM work_units WHERE seq=?',seq);
   const msg=one('SELECT room,body,created,retracted,recipient,request FROM messages WHERE seq=?',seq);
   if(!unit||!isPublicUnitMsg(msg))return null;
-  const fields=unitCardFields(seq);
-  const assigneeSet=new Set(unit.kind==='meeting'?all('SELECT DISTINCT m.name FROM coordination_turns t JOIN members m ON m.id=t.member WHERE t.seq=?',seq).map(r=>r.name)
-    :all("SELECT DISTINCT mem.name FROM messages m JOIN members mem ON mem.id=m.author WHERE m.relay_root=? AND m.author NOT LIKE 'human:%' AND m.author NOT LIKE 'system:%'",seq).map(r=>r.name));
-  for(const r of all('SELECT DISTINCT m.name FROM handoff_tasks t JOIN members m ON m.id=t.owner WHERE t.job_seq=?',seq))assigneeSet.add(r.name);
-  const assignees=[...assigneeSet];
-  const items=fields.checklist;
-  const status=unit.closed_at?'done':items.length&&items.every(i=>i.state!=='open')?'done':'running';
+  const members=new Map();
+  const add=rows=>{for(const r of rows)if(r.id&&!members.has(r.id))members.set(r.id,r.name);};
+  if(unit.kind==='meeting')add(all('SELECT DISTINCT m.id,m.name FROM coordination_turns t JOIN members m ON m.id=t.member WHERE t.seq=?',seq));
+  add(all("SELECT DISTINCT mem.id,mem.name FROM messages m JOIN members mem ON mem.id=m.author WHERE m.relay_root=? AND m.author NOT LIKE 'human:%' AND m.author NOT LIKE 'system:%'",seq));
+  add(all('SELECT DISTINCT m.id,m.name FROM handoff_tasks t JOIN members m ON m.id=t.owner WHERE t.job_seq=?',seq));
+  const active=unitActivity(seq);
+  if(active.size)add(all('SELECT id,name FROM members WHERE id IN ('+[...active].map(()=>'?').join(',')+')',...active));
+  const status=unit.closed_at?'done':active.size?'running':'done';
+  const fields=unitCardFields(seq,{status});
+  const last=one("SELECT MAX(m.created) AS at FROM messages m WHERE m.relay_root=? AND m.author NOT LIKE 'human:%'",seq)?.at;
   return {id:seq,room:unit.room,title:String(msg.body||'').replace(/\s+/g,' ').trim().slice(0,60),status,startedAt:unit.created||msg.created,
-    doneAt:unit.closed_at||null,summarySeq:null,tasks:assignees.map((name,i)=>({id:-(i+1),owner:name,status,reason:null,reassignedTo:null})),...fields};
+    doneAt:unit.closed_at||(status==='done'?last||unit.created:null),summarySeq:null,
+    tasks:[...members].map(([id,name],i)=>({id:-(i+1),owner:name,status:unit.closed_at||!active.has(id)?'done':'working',reason:null,reassignedTo:null})),...fields};
 }
+// @arch 03#작업-단위-흐름
 function unitBlock(room,seq){
   const root=seq?unitRootSeq(seq):null;
   if(!root)return '';

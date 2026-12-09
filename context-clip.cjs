@@ -14,6 +14,7 @@ function truncationNote(seq) {
 }
 
 // text를 limit 글자까지 남기고 잘림 안내를 붙인다. 자르지 않았으면 원문 그대로.
+// @arch 03#맥락-자르기
 function clipText(text, limit, seq) {
   const source = String(text ?? '');
   if (source.length <= limit) return source;
@@ -22,6 +23,7 @@ function clipText(text, limit, seq) {
 
 // 방 맥락용 자르기. recent=true면 최신·직전 발언 한도, false면 오래된 맥락 한도.
 // 오래된 맥락은 코드 블록을 먼저 줄인다.
+// @arch 03#맥락-자르기
 function clipContext(text, recent, seq) {
   const source = recent ? String(text ?? '') : String(text ?? '').replace(/```[\s\S]*?```/g, '`[code omitted]`');
   return clipText(source, recent ? DEFAULT_RECENT_LIMIT : DEFAULT_OLDER_LIMIT, seq);

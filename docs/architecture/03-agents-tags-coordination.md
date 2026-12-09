@@ -1,8 +1,112 @@
 # 에이전트 실행, 실시간 끼어들기, 제어 태그
 
+> **이 문서를 읽는 법:** 맨 위 "한눈에 보기" 세 절(흐름도 · 역할 표 · 상태도)만 읽어도 메시지가 에이전트에게 가서 답이 되기까지와 작업 단위·협업 작업이 어떻게 관리되는지 알 수 있다. 아래 3.x 절은 세부 규칙과 변경 기록이다. 코드의 `// @arch 03#절-이름` 주석이 이 문서의 절을 가리키고, `doc-sync-test.cjs`가 양쪽이 어긋나면 배포를 막는다.
+
+## 한눈에 보기: 메시지가 답이 되기까지
+
+```mermaid
+sequenceDiagram
+  participant U as 사용자(PC·원격)
+  participant H as 허브 hub.cjs
+  participant HO as 상주 호스트 bridge.cjs host
+  participant C as CLI(claude·agy)
+  U->>H: 메시지 저장(messages) + 전달 대기(deliveries=queued)
+  H->>H: dispatchQueuedTurns → 순위·조율 필요 시 coordinateTurn
+  H->>H: cliTurn: 프롬프트 조립(정책·방 맥락·unitBlock 원문 고정)
+  H->>HO: runDetached: spool에 job 파일, 호스트 queue에 넣음
+  HO->>C: 같은 CLI 프로세스로 턴 실행(warm)
+  C-->>HO: 스트림(텍스트·도구·결과)
+  HO-->>H: interim.jsonl(중간 출력) · progress.json(진행·활동 기록)
+  H->>U: storeInterim → 중간 출력 메시지
+  HO-->>H: result.json(최종 답)
+  H->>H: 태그 처리(질문·작업 단위·위임·CALL) → 답 저장 → 다음 전달
+```
+
+| 위치 | 하는 일 | 입력 → 출력 | 누가 부르나 |
+|---|---|---|---|
+| `hub.cjs` `dispatchQueuedTurns` | 대기 중인 전달을 에이전트별로 하나씩 실행 | deliveries(queued) → cliTurn 호출 | 메시지 저장 직후, 턴 종료 후 |
+| `hub.cjs` `cliTurn` | 한 에이전트의 한 턴: 프롬프트 조립, 실행, 답 처리 | 전달 1건 → 답 메시지·태그 효과 | dispatchQueuedTurns |
+| `hub.cjs` `runDetached` | 턴을 허브 밖(상주 호스트)에 맡기고 결과 파일을 기다림 | job → result | cliTurn |
+| `hub.cjs` `ensureAgentHost` | 에이전트별 상주 호스트를 띄우거나 재사용 | participant → 호스트 폴더·pid | cliTurn |
+| `hub.cjs` `storeInterim` | 중간 출력을 방 메시지로 저장(태그도 처리) | interim 한 줄 → messages | runDetached |
+| `hub.cjs` `coordinateTurn` | 회의·조율의 한 발언(JSON 노트) | 조율 순서 → coordination_turns | dispatchCoordination |
+| `hub.cjs` `registerAgentQuestions` | `[[ASK_USER]]`를 질문 카드로 등록 | 답 본문 → agent_questions | cliTurn, storeInterim |
+| `hub.cjs` `acceptDelegationLines` | `[[DELEGATE]]`로 서브에이전트 작업 생성 | 답 본문 → handoff_tasks | cliTurn, storeInterim |
+
+## 작업 단위 흐름
+
+사용자 요청 하나 = 작업 단위 하나. 원문을 매 턴 붙이고, 체크리스트와 종료 보고로 "무엇을 안 했는지"를 코드가 판정한다.
+
+```mermaid
+stateDiagram-v2
+  [*] --> 진행중: 회의·조율 시작 / 위임 / 협업 작업 / [[CHECKLIST]]
+  진행중 --> 진행중: [[ITEM: n done]] · [[ITEM: n dropped: 이유]] · [[ARCH]]
+  진행중 --> 완료: [[CLOSE]] 또는 남은 전달·열린 작업 카드 없음
+  완료 --> [*]
+  note right of 완료: 열린 항목 = 누락, 이유 없는 dropped = 누락, 이유 있는 dropped = 축소
+```
+
+| 위치 | 하는 일 | 입력 → 출력 | 누가 부르나 |
+|---|---|---|---|
+| `hub.cjs` `ensureUnit` | 요청의 단위 행을 만들고 종류(회의·묶음·작업) 결정 | 메시지 seq → work_units | 태그 처리, 협업 작업 감시 |
+| `hub.cjs` `unitBlock` | 턴 프롬프트에 원문 요청·체크리스트·태그 안내를 붙임 | 단위 → 프롬프트 블록 | cliTurn |
+| `hub.cjs` `applyUnitTags` | 답의 CHECKLIST·ITEM·CLOSE·ARCH 태그를 기록하고 본문에서 뺌 | 답 본문 → work_units·arch_notes | cliTurn |
+| `hub.cjs` `setUnitChecklist` | 체크리스트 추가(중복 제외, 최대 40개) | 항목 목록 → checklist JSON | 회의 첫 발언, CHECKLIST 태그 |
+| `hub.cjs` `recordArchNote` | 아키텍처 기록을 문서 "변경 기록"과 카드에 동시에 남김 | ARCH 태그 → md 한 줄 + arch_notes | applyUnitTags |
+| `hub.cjs` `unitActivity` | 이 요청에 아직 처리 중인 전달·열린 작업이 있는 에이전트 | seq → 에이전트 집합 | unitOnlyCard |
+| `hub.cjs` `unitCardFields` | 누락·축소·경고 판정(코드가 판정, 모델 말은 근거로 안 씀) | 단위 → checklist·warnings | 카드 생성 |
+| `hub.cjs` `unitOnlyCard` | 협업 작업이 없는 단위의 카드(실제 활동으로 진행/완료 판정) | 단위 → /state.jobs 카드 | jobsForState |
+
+## 협업 작업 흐름
+
+한 요청에서 작업 카드가 2개 이상 생기면 협업 작업이다. 허브가 담당자 상태를 보고, 한도 소진·실패 시 한 번 재배정하고, 모두 끝나면 요약을 올린다.
+
+```mermaid
+flowchart LR
+  A[요청에서 작업 카드 2개 이상] --> B[checkCollabJobs 주기 감시]
+  B --> C{각 작업 상태 jobTaskState}
+  C -->|한도 소진·실패| D[reassignJobTask 1회 재배정]
+  C -->|모두 done| E[finishJob 요약 + 종료 보고 요청]
+  C -->|진행 중| B
+  D --> B
+```
+
+| 위치 | 하는 일 | 입력 → 출력 | 누가 부르나 |
+|---|---|---|---|
+| `hub.cjs` `checkCollabJobs` | 진행 중 협업 작업을 주기적으로 점검 | handoff_tasks(job_seq) → collab_jobs | 타이머 |
+| `hub.cjs` `buildJob` | 협업 작업 카드 데이터 조립 | job seq → 작업·담당·상태 | checkCollabJobs, jobsForState |
+| `hub.cjs` `jobTaskState` | 작업 하나의 실제 상태(진행·막힘·완료) 판정 | handoff_task → 상태·이유 | buildJob |
+| `hub.cjs` `reassignJobTask` | 막힌 작업을 다른 에이전트에게 한 번 넘김 | 작업 → 재배정 메시지 | checkCollabJobs |
+| `hub.cjs` `finishJob` | 완료 요약을 올리고 종료 보고([[CLOSE]])를 요청 | job → 요약 메시지 | checkCollabJobs |
+
+## 맥락 자르기
+
+다른 에이전트의 긴 발언을 프롬프트에 넣을 때 어디까지 넣고, 잘랐다면 어떻게 전문을 읽게 하는지.
+
+| 위치 | 하는 일 | 입력 → 출력 | 누가 부르나 |
+|---|---|---|---|
+| `context-clip.cjs` `clipText` | 한도를 넘으면 자르고 `(잘림 · read_messages {"seq":N,"full":true}로 전체 보기)`를 붙임 | 본문·한도·seq → 문자열 | clipContext, 회의 프롬프트 |
+| `context-clip.cjs` `clipContext` | 최근 발언(6000자)과 오래된 발언의 한도를 골라 clipText 호출 | 본문·최근 여부 → 문자열 | 조율·턴 프롬프트 |
+
+**왜 이렇게 했나:** 조용히 자르면 에이전트가 잘린 줄 모르고 반쪽 내용으로 판단했다(네온의 합집합 정리). 그래서 잘린 곳에 표시와 전문 읽기 방법을 함께 둔다.
+
+
 - **중간 보고의 호출 태그:** 줄 처음의 `[[CALL:이름]] 설명`도 분리해 호출을 처리한다. 인용문과 코드 블록 예시는 계속 본문으로 두며, 최종 답변 전용 태그는 중간 보고에서 실행하지 않는다.
 
 - **텍스트 조회 도구:** 허브가 실행한 에이전트는 응답 전체를 `[[TOOL:read_messages {"limit":5}]]`, `[[TOOL:handoff_list {}]]`, `[[TOOL:handoff_history {"id":1}]]` 중 한 줄로 보내 현재 방을 조회할 수 있다. 결과는 같은 모델 세션에 `[[RESULT:…]]`로 돌려주며, 후속 턴은 대화 권한으로 실행한다. 원래 요청당 최대 세 번 조회하고, 인용·코드 블록·다른 방·파일·명령은 처리하지 않는다. 방에 글을 보낼 때는 일반 답장을 사용한다.
+
+## 진행 기록
+
+에이전트 진행상황 칩을 누르면 보이는 활동 기록. 한 줄 상태("명령 실행 중…")만으로는 무엇을 하는지 알 수 없다는 요청(seq 6172)으로 추가했다.
+
+| 위치 | 하는 일 | 입력 → 출력 | 누가 부르나 |
+|---|---|---|---|
+| `managed-codex.cjs` `createProgressWriter` | 진행 파일(progress.json)에 한 줄 상태·미리보기·활동 기록(최근 40개)을 씀 | 스트림 이벤트 → progress.json | CLI 스트림 호스트 |
+| `managed-codex.cjs` `describeStreamActivity` | 스트림 이벤트를 활동 항목으로 바꿈(도구 호출 → 항목, 도구 결과 → 같은 항목에 성공 여부·출력 끝 몇 줄) | 이벤트 → {kind,label,detail,ok,output} | 스트림 호스트 |
+| `managed-codex.cjs` `toolActivity` | 도구 이름·입력을 읽기·수정·명령·검색·할 일·웹으로 분류하고 요약 | 도구 호출 → 항목 | describeStreamActivity |
+
+- 허브는 progress.json을 그대로 `/state members[].progress`로 내보내고, 원격 스냅샷도 같은 객체를 싣는다.
+- **왜:** 생각(thinking)은 기록하지 않는다. 명령과 출력은 길이를 자르고 키·토큰처럼 보이는 값은 `•••`로 가린다. 화면과 원격에 그대로 나가기 때문이다.
 
 ## 3.1 턴 디스패치 및 끼어들기 (`hub.cjs`)
 - 호출·전달 태그(`CALL`, `NEXT`, `FORWARD`, `AFTER`, `TO`)는 줄 첫머리에서 대소문자와 콜론 주변 공백을 허용하고 같은 줄 뒤의 설명도 보존한다. 코드 펜스와 인용문 안의 예시는 실행하지 않는다. 태그 뒤 설명을 같은 줄에 써서 호출이 누락되는 일을 줄이기 위한 처리다.

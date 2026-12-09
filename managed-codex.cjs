@@ -174,6 +174,7 @@ function mergeLiveReplies(parts){
 function createProgressWriter(progressFile){
   if(!progressFile)return()=>{};
   let lastStep='', preview='', lastChunk='', lastAt=0, task='';
+  const activity=[];
   const taskLine=/^\[\[WORK:[ \t]*([^\r\n]{1,120}?)\]\][ \t]*(?:\r?\n|$)/gm;
   const extractTask=text=>text.replace(taskLine,(_line,title)=>{if(title.trim())task=title.trim()+' 작업 중…';return '';});
   const cleanPreview=text=>String(text||'').replace(/^(?:\[\[(?:CALL|TO):[^\]\r\n]+\]\]\s*)+/,'').trim();
@@ -196,13 +197,65 @@ function createProgressWriter(progressFile){
     const now=Date.now();
     if(!nextChunk&&nextStep===lastStep&&now-lastAt<250)return;
     lastStep=nextStep; lastAt=now;
-    try{fs.writeFileSync(progressFile,JSON.stringify({step:nextStep,task,preview,updatedAt:now}));}catch{}
+    try{fs.writeFileSync(progressFile,JSON.stringify({step:nextStep,task,preview,activity,updatedAt:now}));}catch{}
   };
   write.reset=()=>{
     preview='';
-    try{fs.writeFileSync(progressFile,JSON.stringify({step:lastStep||'작업 진행 중…',task,preview,updatedAt:Date.now()}));}catch{}
+    try{fs.writeFileSync(progressFile,JSON.stringify({step:lastStep||'작업 진행 중…',task,preview,activity,updatedAt:Date.now()}));}catch{}
+  };
+  // @arch 03#진행-기록
+  // Activity log behind the progress chip: what the CLI read, edited, ran and searched (last 40), not just one line.
+  // Thinking is never recorded; command text/output is clipped and anything that looks like a secret is masked.
+  write.activity=(entry,id=null,updateOnly=false)=>{
+    if(!entry)return;
+    const prev=id?activity.find(a=>a.id===id):null;
+    if(prev){const {output,...rest}=entry;Object.assign(prev,rest,prev.kind==='cmd'&&output?{output}:{});}
+    else if(updateOnly)return;
+    else if(id)activity.push({...entry,id,at:Date.now()});
+    else activity.push({...entry,at:Date.now()});
+    while(activity.length>40)activity.shift();
+    try{fs.writeFileSync(progressFile,JSON.stringify({step:lastStep||'작업 진행 중…',task,preview,activity,updatedAt:Date.now()}));}catch{}
   };
   return write;
+}
+const maskSecrets=text=>String(text||'').replace(/(sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[abp]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|\b[A-Fa-f0-9]{40,}\b|(?:Bearer|token|key|secret|password)[=: ]+["']?[^\s"']{8,})/gi,'•••');
+const clipLine=(text,n)=>{const s=maskSecrets(String(text||'').replace(/\s+/g,' ').trim());return s.length>n?s.slice(0,n-1)+'…':s;};
+const tailLines=(text,lines=4,n=400)=>{const s=maskSecrets(String(text||'')).trimEnd().split(/\r?\n/).slice(-lines).join('\n');return s.length>n?'…'+s.slice(-n):s;};
+function toolActivity(name,input){
+  const n=String(name||''), i=input||{};
+  const file=i.file_path||i.path||i.notebook_path||i.TargetFile||i.AbsolutePath||'';
+  if(/^(read|read_file|view_file|notebookread)$/i.test(n))return {kind:'read',label:path.basename(String(file))||n,detail:String(file)};
+  if(/^(edit|multiedit|write|notebookedit|edit_file|write_file|write_to_file|replace_file_content|multi_replace_file_content)$/i.test(n)){
+    const lines=s=>String(s||'').split(/\n/).length;
+    const detail=i.old_string!=null?'-'+lines(i.old_string)+' / +'+lines(i.new_string)+'줄':i.content!=null?lines(i.content)+'줄 작성':Array.isArray(i.edits)?i.edits.length+'곳 수정':'';
+    return {kind:'edit',label:path.basename(String(file))||n,detail:[String(file),detail].filter(Boolean).join(' · ')};
+  }
+  if(/^(bash|powershell|run_command|exec|shell)$/i.test(n))return {kind:'cmd',label:clipLine(i.command||i.CommandLine||i.cmd,160),detail:clipLine(i.description||'',120)};
+  if(/^(grep|glob|search|grep_search|find_by_name|codebase_search)$/i.test(n))return {kind:'search',label:clipLine(i.pattern||i.query||i.Query||'',120),detail:clipLine(i.path||i.glob||i.SearchPath||'',120)};
+  if(/^todowrite$/i.test(n)&&Array.isArray(i.todos)){
+    const doing=i.todos.find(x=>x.status==='in_progress'), done=i.todos.filter(x=>x.status==='completed').length;
+    return {kind:'todo',label:clipLine(doing?.activeForm||doing?.content||'할 일 정리',120),detail:done+'/'+i.todos.length+' 완료'};
+  }
+  if(/^(websearch|webfetch|search_web|read_url_content)$/i.test(n))return {kind:'web',label:clipLine(i.query||i.url||i.Url||'',160)};
+  return {kind:'other',label:clipLine(n,80),detail:clipLine(JSON.stringify(i),160)};
+}
+// One stream event → activity entries ({entry,id}). Tool results update the tool's own entry (ok + short output tail).
+function describeStreamActivity(event){
+  const out=[];
+  if(!event||typeof event!=='object')return out;
+  if(event.type==='assistant'&&!event.parent_tool_use_id&&Array.isArray(event.message?.content)){
+    for(const b of event.message.content)if(b?.type==='tool_use')out.push({entry:toolActivity(b.name,b.input),id:b.id||null});
+  }else if(event.type==='user'&&!event.parent_tool_use_id&&Array.isArray(event.message?.content)){
+    for(const b of event.message.content)if(b?.type==='tool_result'&&b.tool_use_id){
+      const text=Array.isArray(b.content)?b.content.filter(c=>c?.type==='text').map(c=>c.text).join('\n'):typeof b.content==='string'?b.content:'';
+      out.push({entry:{ok:!b.is_error,...(text?{output:tailLines(text)}:{})},id:b.tool_use_id,update:true});
+    }
+  }else if(event.type==='step_update'||event.event==='step_update'){
+    const su=(event.event==='step_update'&&event.step_update&&typeof event.step_update==='object')?event.step_update:event;
+    const name=su.tool_info?.name||su.tool_name;
+    if(name)out.push({entry:toolActivity(name,su.tool_info?.parameters||su.tool_info?.input),id:su.step_index!=null?'agy-'+su.step_index:null});
+  }
+  return out;
 }
 function saveProviderLimits(provider,windows,status=null,updatedAt=Date.now()){
   if(!windows||typeof windows!=='object'||!Object.keys(windows).length)return false;
@@ -451,6 +504,7 @@ function createStreamHost(provider,file,prefix,args,project,session,persistent=f
       }
       const info=describeStreamProgress(event);
       if(info)turn.writeProgress(info.step,info.text,info.delta);
+      for(const a of describeStreamActivity(event))turn.writeProgress.activity?.(a.entry,a.id,Boolean(a.update));
       if(provider==='claude'&&event.type==='assistant'&&!event.parent_tool_use_id&&Array.isArray(event.message?.content)){
         for(const block of event.message.content){
           if(block?.type==='text'&&block.text){turn.flushInterim();turn.pendingInterim=block.text;}
@@ -536,6 +590,7 @@ function createStreamHost(provider,file,prefix,args,project,session,persistent=f
             turn.pendingInterim='';
             if(!text)return;
             turn.flushedInterims.push(text);
+            writeProgress.activity?.({kind:'interim',label:clipLine(text,160)});
             if(options.onInterim)try{options.onInterim(text);}catch{}
             if(options.interimFile)try{fs.appendFileSync(options.interimFile,JSON.stringify(text)+'\n');writeProgress.reset?.();}catch{}
           },
