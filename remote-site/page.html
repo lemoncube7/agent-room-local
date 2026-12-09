@@ -1367,7 +1367,9 @@ async function refresh(){
   const qs=selected?('?room='+encodeURIComponent(selected)+(since>0?'&since='+since:'')):'';
   const options={cache:'no-store',signal:AbortSignal.timeout(12000)};
   const siteForControl=controlRequests.size>0;
-  const useSite=siteForControl||pushSiteFirst||[...pushPreviews.values()].some(item=>item.room===selected&&Date.now()-item.at<600000);
+  // A pushed item is surely on the Site, so read it there once; after that the preview no longer pins the Site path.
+  const useSite=siteForControl||pushSiteFirst||[...pushPreviews.values()].some(item=>item.room===selected&&!item.siteRead&&Date.now()-item.at<600000);
+  if(useSite)lastProbeQs=qs;
   const snapshotCheckedAt=Date.now();
   const r=useSite?await fetch('/api/room/browser'+qs,options):await roomRequest(qs,options);
   if(turn!==request)return;
@@ -1464,7 +1466,7 @@ async function refresh(){
   const events=selected?mergeEvents(cached,delta):[];
   if(selected&&delta.length)writeCachedEvents(selected,events);
   reconcilePushPreviews(selected,events,useSite?snapshot:null,snapshotCheckedAt);
-  if(useSite)pushSiteFirst=false;
+  if(useSite){pushSiteFirst=false;for(const item of pushPreviews.values())if(item.room===selected)item.siteRead=true;void probeDirectInBackground();}
   if(selected&&events.length){
    const prevMax=seenMaxSeq.get(selected);
    const maxSeq=events[events.length-1].seq;
@@ -1656,6 +1658,7 @@ hostedShareForm.onsubmit=async event=>{
 const directSettingsKey='agentRoomDirectLink';
 let directLink=null;
 const directResponses=new WeakSet();
+let directAlive=false, directProbeBusy=false, directProbeTimer=0, lastProbeQs='';
 function parseDirectLink(value){
  let url;try{url=new URL(value);}catch{throw Error('PC에서 발급한 LAN 링크 전체를 붙여넣어 주세요.');}
  const host=url.hostname;
@@ -1670,7 +1673,7 @@ try{directLink=parseDirectLink(localStorage.getItem(directSettingsKey)||'');}cat
 let autoLinks=[],autoIdx=0;
 function adoptAutoLinks(list){
  const next=[];for(const item of Array.isArray(list)?list:[]){try{next.push(parseDirectLink(item.url));}catch{}}
- if(next.map(String).join()!==autoLinks.map(String).join()){autoLinks=next;autoIdx=0;resetDirectRetry();if(typeof showDirectSettings==='function')showDirectSettings();}
+ if(next.map(String).join()!==autoLinks.map(String).join()){autoLinks=next;autoIdx=0;restartDirect();if(typeof showDirectSettings==='function')showDirectSettings();}
 }
 const allDirectCandidates=()=>{
  const seen=new Set(),out=[];
@@ -1743,49 +1746,57 @@ async function tryDirectLink(link,qs,options,signal){
  }
  return {ok:false};
 }
-async function roomRequest(qs,options={}){
- const signal=options.signal||AbortSignal.timeout(15000);
- signal.throwIfAborted();
+// @arch 05#원격-직결-터널-점검
+// Site first, direct in the background (seq 6363). The phone never waits on an unknown direct link: until a probe
+// has succeeded it reads and sends through the Site at once, while probeDirectInBackground keeps trying the PC's
+// direct addresses with backoff. The first success switches the next refresh to direct; a later direct failure
+// drops back to the Site for that same request and restarts the background probes.
+function restartDirect(){directAlive=false;resetDirectRetry();}
+async function probeDirectInBackground(qs=lastProbeQs){
+ if(directAlive||directProbeBusy||document.hidden||Date.now()<directRetryAt)return;
  const candidates=allDirectCandidates();
- if(candidates.length&&Date.now()>=directRetryAt){
-  const tried=new Set();
+ if(!candidates.length)return;
+ directProbeBusy=true;
+ try{
+  const signal=AbortSignal.timeout(15000);
   for(let i=0;i<candidates.length;i++){
    const idx=(autoIdx+i)%candidates.length;
-   const link=candidates[idx];
-   tried.add(link.href);
-   const res=await tryDirectLink(link,qs,options,signal);
-   if(res.ok){autoIdx=idx;return res.response;}
-  }
-  // All known direct links failed: fetch latest PC directLinks from Site once and immediately probe any newly published address before falling back.
-  if(options.method!=='POST'){
-   try{
-    const siteRes=await fetch('/api/room/browser'+qs,{...options,signal,redirect:'error'});
-    if(siteRes.ok){
-     const peek=await siteRes.clone().json().catch(()=>null);
-     if(peek?.snapshot&&Array.isArray(peek.snapshot.directLinks)){
-      adoptAutoLinks(peek.snapshot.directLinks);
-      const freshList=allDirectCandidates();
-      for(let i=0;i<freshList.length;i++){
-       if(tried.has(freshList[i].href))continue;
-       const res=await tryDirectLink(freshList[i],qs,options,signal);
-       if(res.ok){autoIdx=i;return res.response;}
-      }
-     }
-    }
-    directFailures=Math.min(directFailures+1,5);
-    directRetryAt=Date.now()+Math.min(20000,1500*2**(directFailures-1));
-    return siteRes;
-   }catch(error){if(signal.aborted)throw signal.reason;}
+   const res=await tryDirectLink(candidates[idx],qs,{cache:'no-store'},signal).catch(()=>({ok:false}));
+   if(res.ok&&directResponses.has(res.response)){
+    autoIdx=idx;directAlive=true;
+    try{await res.response.body?.cancel();}catch{}
+    if(!document.hidden)void refresh();
+    return;
+   }
   }
   directFailures=Math.min(directFailures+1,5);
   directRetryAt=Date.now()+Math.min(20000,1500*2**(directFailures-1));
+  clearTimeout(directProbeTimer);
+  directProbeTimer=setTimeout(()=>void probeDirectInBackground(),directRetryAt-Date.now()+50);
+ }finally{directProbeBusy=false;}
+}
+async function roomRequest(qs,options={}){
+ const signal=options.signal||AbortSignal.timeout(15000);
+ signal.throwIfAborted();
+ if(options.method!=='POST')lastProbeQs=qs;
+ const candidates=allDirectCandidates();
+ if(directAlive&&candidates.length){
+  const res=await tryDirectLink(candidates[autoIdx%candidates.length],qs,options,signal);
+  if(res.ok)return res.response;
+  directAlive=false;
  }
  // Reuse the exact serialized message, including its original id.
- return fetch('/api/room/browser'+qs,{...options,signal,redirect:'error'});
+ const siteRes=await fetch('/api/room/browser'+qs,{...options,signal,redirect:'error'});
+ if(options.method!=='POST'&&siteRes.ok){
+  const peek=await siteRes.clone().json().catch(()=>null);
+  if(Array.isArray(peek?.snapshot?.directLinks))adoptAutoLinks(peek.snapshot.directLinks);
+ }
+ void probeDirectInBackground();
+ return siteRes;
 }
-window.addEventListener('online',()=>{netLog('인터넷 연결됨');lastDirectState='';resetDirectRetry();if(!document.hidden)void refresh();});
+window.addEventListener('online',()=>{netLog('인터넷 연결됨');lastDirectState='';restartDirect();if(!document.hidden)void refresh();});
 window.addEventListener('offline',()=>{netLog('인터넷 끊김');});
-navigator.connection?.addEventListener?.('change',()=>{netLog('네트워크 변경');lastDirectState='';resetDirectRetry();if(!document.hidden)void refresh();});
+navigator.connection?.addEventListener?.('change',()=>{netLog('네트워크 변경');lastDirectState='';restartDirect();if(!document.hidden)void refresh();});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)netLog('화면 다시 켜짐');});
 netLog('페이지 시작');
 {const box=document.querySelector('#net-log-box');box?.addEventListener('toggle',renderNetLog);
@@ -1805,13 +1816,13 @@ directForm.onsubmit=event=>{
  try{
   const link=parseDirectLink(directInput.value.trim());
   localStorage.setItem(directSettingsKey,link.href);
-  directLink=link;resetDirectRetry();showDirectSettings();void refresh();
+  directLink=link;restartDirect();showDirectSettings();void refresh();
  }catch(error){directFeedback.textContent=error.message;}
 };
 removeDirect.onclick=()=>{
  try{
   localStorage.removeItem(directSettingsKey);
-  directLink=null;resetDirectRetry();showDirectSettings();void refresh();
+  directLink=null;restartDirect();showDirectSettings();void refresh();
  }catch(error){directFeedback.textContent=error.message;}
 };
 const roomNameForm=document.querySelector('#remote-room-name-form');

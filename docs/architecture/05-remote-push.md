@@ -168,4 +168,15 @@ sequenceDiagram
 
 - 3회 연속 실패(약 6분)면 `tunnelProc`를 끄고, 기존 exit 처리가 즉시 새 터널을 띄워 새 주소를 Site에 다시 올린다.
 - 모든 점검 결과는 `local/remote-connection.log`에 `터널 점검 실패 n/3`, `터널 점검 회복`, `터널 재시작`으로 남는다.
-- 휴대폰 쪽 GET 직결 탐색 시간초과는 4초(3G 왕복 지연 550ms에서도 TLS+요청이 들어가도록).
+- 휴대폰 쪽 직결 탐색 시간초과는 GET 4초 · POST 5초(3G 왕복 지연 550ms에서도 TLS+요청이 들어가도록).
+
+### 휴대폰: Site 먼저, 직결은 뒤에서 (siteVersion 1.0.35, seq 6363)
+
+| 파일 | 함수 | 역할 |
+|---|---|---|
+| `remote-site/page.html` | `roomRequest` | 직결이 확인된 상태(`directAlive`)면 직결, 아니면 기다리지 않고 바로 Site로 읽기·보내기. 직결이 실패하면 같은 요청을 Site로 보내고 다시 뒤에서 탐색 |
+| `remote-site/page.html` | `probeDirectInBackground` | Site로 붙어 있는 동안 직결 주소들을 뒤에서 계속 시도(1.5초→최대 20초 간격). 성공하면 `directAlive`를 켜고 바로 새로고침해 직결로 넘어감 |
+| `remote-site/page.html` | `restartDirect` | 네트워크 변경·온라인 복귀·직결 주소 변경 때 다시 "Site 먼저" 상태로 |
+
+- 알림 미리보기는 그 방을 Site에서 **한 번** 읽고 나면(`siteRead`) 더 이상 Site 경로를 고정하지 않는다. 예전에는 짝을 못 찾은 미리보기가 최대 10분 동안 Site를 붙잡았다.
+- 검증: `remote-direct-order-test.cjs`(가짜 fetch로 Site 우선 → 뒤 탐색 → 직결 전환 → 실패 시 Site 복귀).
