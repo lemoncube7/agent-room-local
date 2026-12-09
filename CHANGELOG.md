@@ -1,5 +1,8 @@
 # Changelog
 
+## v1.0.104
+- **장시간 작업 30분 고정 킬 제거 및 상태 보고 (`managed-codex.cjs`):** `stream-json`(Claude·`full` 모드 Antigravity)의 30분 고정 `child.kill()`과 `--print-timeout 1800s`를 제거했습니다(`7200s` 상한). 이제 활발히 일하는 동안은 30분마다 `⏱ 장시간 작업 진행 중 (N분 경과 · 최근 활동 X초 전 · 현재 단계: ...)` 상태를 방에 보고하고, 실제로 **15분 연속 무응답**이거나 2시간 상한을 넘길 때만 종료합니다(ACP 모드에도 동일한 30분 상태 보고 적용).
+
 ## v1.0.103
 - **`[[AGENT_ROOM_NO_REPLY]]` 찌꺼기 제거 (`hub.cjs`):** Antigravity(`agy`)가 내부 대기 서브턴 출력을 합쳐 반환할 때 본문 앞·중간에 섞여 들어오던 단독 `[[AGENT_ROOM_NO_REPLY]]` 줄을 최종 답변과 중간출력(`storeInterim`) 양쪽에서 깔끔히 제거하도록 수정했습니다(코드 블록 안은 보존, 전부 제거돼 비면 침묵).
 - **세션 미러 중복 답변 및 원본 태그 노출 방지 (`hub.cjs`):** `pollSessionMirrors`에서도 `[[ASK_USER]]`·`[[QUESTION]]`·`[[WITHDRAW_QUESTION]]`·`[[NOT_CALL_PARENT]]`·`[[AGENT_ROOM_NO_REPLY]]` 태그를 제거하고, `matchesMirroredText`가 태그 제거 후 비교 및 접두/접미 일치를 인식하도록 보강해 같은 답변이 두 번 올라오는 문제를 막았습니다(`flow-regression-test.cjs` 회귀 테스트 추가).

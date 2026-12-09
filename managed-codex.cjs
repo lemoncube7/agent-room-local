@@ -430,10 +430,16 @@ function buildStreamArgs(provider,session,model,effort,options={}){
     return args;
   }
   const agyPerm=(options.rank||permission==='chat')?['--mode','plan']:permission==='full'?['--dangerously-skip-permissions']:['--mode',permission==='edit'?'accept-edits':'auto'];
-  const args=['--input-format','stream-json','--output-format','stream-json',...agyPerm,...(session?['--conversation',session]:[]),'--print-timeout','1800s'];
+  const args=['--input-format','stream-json','--output-format','stream-json',...agyPerm,...(session?['--conversation',session]:[]),'--print-timeout','7200s'];
   if(model)args.push('--model',model);
   if(effort)args.push('--effort',effort);
   return args;
+}
+function formatLongTurnStatus(elapsedMs,idleMs,step){
+  const mins=Math.max(1,Math.round(elapsedMs/60000));
+  const idleSec=Math.max(0,Math.round(idleMs/1000));
+  const idleText=idleSec<60?idleSec+'초 전':Math.floor(idleSec/60)+'분 전';
+  return '⏱ 장시간 작업 진행 중 ('+mins+'분 경과 · 최근 활동 '+idleText+(step?' · 현재 단계: '+step:'')+')';
 }
 function createStreamHost(provider,file,prefix,args,project,session,persistent=false,onExit=null){
   const hostStarted=performance.now();
@@ -466,7 +472,7 @@ function createStreamHost(provider,file,prefix,args,project,session,persistent=f
   };
   const finishTurn=turn=>{
     trace(turn,id&&turn.parts.length?'finished':'failed');
-    clearInterval(turn.poller);clearTimeout(turn.killer);
+    clearInterval(turn.poller);clearInterval(turn.killer);
     for(const item of [turn.closingFile,turn.liveFile])if(item)fs.rmSync(item,{force:true});
     active=null;turnsCompleted++;
     if(id&&turn.parts.length)turn.resolve({id,reply:mergeLiveReplies(turn.parts),usage:turn.usage});
@@ -474,7 +480,7 @@ function createStreamHost(provider,file,prefix,args,project,session,persistent=f
   };
   const failTurn=(turn,err)=>{
     trace(turn,turn.timedOut?'timeout':'failed');
-    clearInterval(turn.poller);clearTimeout(turn.killer);
+    clearInterval(turn.poller);clearInterval(turn.killer);
     for(const item of [turn.inboxFile,turn.closingFile,turn.liveFile])if(item)fs.rmSync(item,{force:true});
     active=null;
     turn.reject(err);
@@ -505,7 +511,7 @@ function createStreamHost(provider,file,prefix,args,project,session,persistent=f
         if(kind==='result')trace(turn,'result');
       }
       const info=describeStreamProgress(event);
-      if(info)turn.writeProgress(info.step,info.text,info.delta);
+      if(info){if(info.step)turn.lastStep=info.step;turn.writeProgress(info.step,info.text,info.delta);}
       for(const a of describeStreamActivity(event))turn.writeProgress.activity?.(a.entry,a.id,Boolean(a.update));
       if(provider==='claude'&&event.type==='assistant'&&!event.parent_tool_use_id&&Array.isArray(event.message?.content)){
         for(const block of event.message.content){
@@ -585,7 +591,7 @@ function createStreamHost(provider,file,prefix,args,project,session,persistent=f
           traceId:provider==='claude'&&options.progressFile?child.pid+':'+(++attempts):null,
           tracePhases:new Set(),startedAt:performance.now(),resumeSession:Boolean(id),
           sent:0,done:0,offset:0,parts:[],usage:{turns:0,inputTokens:0,outputTokens:0,costUsd:0},
-          failure:'',pendingInterim:'',agyStepIndex:null,flushedInterims:[],lastEvent:Date.now(),timedOut:false,closing:false,
+          failure:'',pendingInterim:'',agyStepIndex:null,flushedInterims:[],lastEvent:Date.now(),startedWall:Date.now(),lastStatusAt:Date.now(),lastStep:'',timedOut:false,closing:false,
           inboxFile,closingFile,liveFile,writeProgress,resolve,reject,
           flushInterim(){
             const text=cleanInterim(turn.pendingInterim);
@@ -624,7 +630,29 @@ function createStreamHost(provider,file,prefix,args,project,session,persistent=f
         };
         active=turn;
         turn.poller=setInterval(()=>turn.poll(),300);
-        turn.killer=setTimeout(()=>{turn.timedOut=true;child.kill();},1800000);
+        const idleLimitMs=Number(options.idleTimeoutMs)||15*60*1000;
+        const statusEveryMs=Number(options.statusIntervalMs)||30*60*1000;
+        const maxTurnMs=Number(options.maxTurnMs)||2*60*60*1000;
+        turn.killer=setInterval(()=>{
+          if(turn.closing||active!==turn)return;
+          const now=Date.now(), elapsed=now-turn.startedWall, idle=now-turn.lastEvent;
+          if(idle>idleLimitMs||elapsed>maxTurnMs){
+            turn.timedOut=true;
+            turn.failure+='\n'+(idle>idleLimitMs?'Stream turn timed out after '+Math.round(idleLimitMs/60000)+' minutes of inactivity':'Turn exceeded '+Math.round(maxTurnMs/60000)+' minute limit');
+            clearInterval(turn.killer);
+            child.kill();
+            return;
+          }
+          if(now-turn.lastStatusAt>=statusEveryMs){
+            turn.lastStatusAt=now;
+            let step=turn.lastStep;
+            if(!step&&options.progressFile){try{step=JSON.parse(fs.readFileSync(options.progressFile,'utf8'))?.step||'';}catch{}}
+            const msg=formatLongTurnStatus(elapsed,idle,step);
+            if(options.onInterim)try{options.onInterim(msg);}catch{}
+            else if(options.interimFile)try{fs.appendFileSync(options.interimFile,JSON.stringify(msg)+'\n');}catch{}
+          }
+        },15000);
+        turn.killer.unref?.();
         if(liveFile)fs.writeFileSync(liveFile,'1');
         turn.sent++;
         trace(turn,'request_sent');
@@ -706,6 +734,7 @@ function createAcpHost(file,prefix,project,session,model,effort,options={},onExi
         const kind=u.sessionUpdate||u.type||'';
         if(kind==='agent_thought_chunk'){
           if(active.pendingInterim)active.flushInterim();
+          active.lastStep='생각 중…';
           active.writeProgress('생각 중…');
         }
         else if(kind==='agent_message_chunk'){
@@ -713,13 +742,16 @@ function createAcpHost(file,prefix,project,session,model,effort,options={},onExi
           if(txt){
             if(active.needsGap&&active.text&&!/\n$/.test(active.text)&&!/^\n/.test(txt))active.text+='\n\n';
             active.needsGap=false;
+            active.lastStep='답변 작성 중…';
             active.text+=txt;active.pendingInterim+=txt;active.writeProgress('답변 작성 중…',txt,true);
             active.scheduleInterimFlush();
           }
         }else if(kind==='tool_call'||kind==='tool_call_update'){
           if(active.text)active.needsGap=true;
           if(active.pendingInterim)active.flushInterim();
-          active.writeProgress(toolLabel(u.title||u.kind,u.rawInput));
+          const step=toolLabel(u.title||u.kind,u.rawInput);
+          active.lastStep=step;
+          active.writeProgress(step);
         }
       }
     }
@@ -743,7 +775,7 @@ function createAcpHost(file,prefix,project,session,model,effort,options={},onExi
       await ready;
       const liveFile=turnOpts.inboxFile?turnOpts.inboxFile+'.live':null;
       const turn={
-        text:'',pendingInterim:'',emittedInterim:false,lastActivity:Date.now(),writeProgress,onApproval:turnOpts.onApproval,interimTimer:null,
+        text:'',pendingInterim:'',emittedInterim:false,lastActivity:Date.now(),startedWall:Date.now(),lastStatusAt:Date.now(),lastStep:'',writeProgress,onApproval:turnOpts.onApproval,interimTimer:null,
         scheduleInterimFlush(){
           clearTimeout(turn.interimTimer);
           turn.interimTimer=setTimeout(()=>{if(active===turn&&turn.pendingInterim)turn.flushInterim();},1200);
@@ -784,13 +816,21 @@ function createAcpHost(file,prefix,project,session,model,effort,options={},onExi
       let watchdog, steerPoll, steerCount=0;
       try{
         const timeoutPromise=new Promise((_,reject)=>{
+          const acpStatusEveryMs=Number(turnOpts.statusIntervalMs)||30*60*1000;
           watchdog=setInterval(()=>{
             if(turn.awaitingApproval>0){turn.lastActivity=Date.now();return;}
-            if(Date.now()-turn.lastActivity>15*60*1000){
+            const now=Date.now(), idle=now-turn.lastActivity;
+            if(idle>15*60*1000){
               clearInterval(watchdog);
               alive=false;
               try{child.kill();}catch{}
               reject(diagnoseCliFailure('agy',{killed:true},'ACP turn timed out after 15 minutes of inactivity'));
+              return;
+            }
+            if(now-turn.lastStatusAt>=acpStatusEveryMs){
+              turn.lastStatusAt=now;
+              const msg=formatLongTurnStatus(now-turn.startedWall,idle,turn.lastStep);
+              if(turnOpts.onInterim)try{turnOpts.onInterim(msg);}catch{}
             }
           },15000);
           watchdog.unref?.();
@@ -1114,7 +1154,7 @@ async function runCodexOnce(project, prompt, session, provider='codex',model=nul
     return runStreamLive('claude',file,prefix,claudeArgs,project,prompt,session,options.inboxFile,options.progressFile,options.interimFile);
   }
   if(agy&&!options.rank&&options.inboxFile){
-    const liveArgs=['--input-format','stream-json','--output-format','stream-json',...agyPerm,...(session?['--conversation',session]:[]),'--print-timeout','1800s'];
+    const liveArgs=['--input-format','stream-json','--output-format','stream-json',...agyPerm,...(session?['--conversation',session]:[]),'--print-timeout','7200s'];
     if(model)liveArgs.push('--model',model);
     if(effort)liveArgs.push('--effort',effort);
     return runStreamLive('agy',file,prefix,liveArgs,project,prompt,session,options.inboxFile,options.progressFile,options.interimFile);
