@@ -21,7 +21,7 @@
 | C5 | Claude 설치 · winget 없음 | winget(App Installer)이 없는 VM이나 사용자 | Git 안내 문구(다운로드 주소)가 나오고 npm으로 Claude Code가 설치된다. Git Bash는 ✕로 남고 "Git 설치" 버튼이 다운로드 페이지를 연다 | 같은 곳, `install_cli` provider `git` | 미검증 |
 | C6 | Git Bash 누락 진단 | Claude만 설치되고 Git이 없는 상태에서 첫 메시지 보내기 | 실행이 실패하면 오류가 `git_bash_missing` 전용 안내로 보인다. 자가 진단의 "Git 설치" 버튼을 누르면 설치 창이 열리고, 설치 뒤 ✓로 바뀐다 | `managed-codex.cjs` `diagnoseCliFailure`(수소), `index.html` 진단 버튼 | 미검증 |
 | C7 | 창이 실제로 열리는지 (v1.0.75 detached 수정) | 각각 한 번씩 누른다: Codex·Claude "로그인 열기", "설치 열기", Antigravity "설치 열기"(다운로드 페이지), 메시지의 로컬 파일 링크 | 네 가지 모두 **실제로 창이나 페이지가 뜬다**. 눌렀는데 아무 일도 없으면 실패다. 이 PC(Windows 11 26320)와 **다른 일반 빌드**에서 보는 것이 핵심이다 | `openPowerShellCommand`, `openCliInstall`, `open_file` | 미검증 |
-| C8 | 로그인 후 첫 답변 | C2·C3 뒤 로그인하고 새 방에 에이전트를 하나 추가해 "파일은 수정하지 말고 한 줄로 인사해 주세요."를 보낸다 | 3분 안에 **실제 답변**이 방에 보인다. 최초 실행의 약관·폴더 신뢰 창 때문에 멈추면 그 단계를 기록한다 | 전 구간 | 미검증 |
+| C8 | 로그인 후 첫 답변 | C2·C3 뒤 로그인하고 새 방에 에이전트를 하나 추가해 "파일은 수정하지 말고 한 줄로 인사해 주세요."를 보낸다 | 3분 안에 **실제 답변**이 방에 보인다. 최초 실행의 약관·폴더 신뢰 창 때문에 멈추면 그 단계를 기록한다 | 전 구간 | 부분 통과 (Antigravity 완료, Codex·Claude 미검증) |
 | C9 | 길잡이가 직접 고치는지 | Claude만 설치되고 Git이 없는 상태에서 길잡이에게 "왜 안 돼?"를 묻는다 | 길잡이가 개발 모드에서 진단을 실행해 Git Bash 누락을 짚고, 설치를 제안하거나 승인 카드로 실행한다. Agent Room 프로그램 파일은 고치지 않는다 | 길잡이 지침(`assistantRoomMemo`) | 미검증 |
 
 ## 범위 밖 (다른 담당)
@@ -31,3 +31,17 @@
 
 ## 실패하면
 실패 항목은 상태를 `실패`로 바꾸고, 증거 경로와 한 줄 원인 추정을 표 아래에 적습니다. 고치는 작업은 따로 카드로 만듭니다. 이 문서에서는 코드를 고치지 않습니다.
+
+## 실행 증거 (2026-12-09 · AR-Win11)
+- **환경:** `AR-Win11` (Windows 11 Home `10.0.26300.0`, `C:\OldAR\Agent-Room\app`, 앱 버전 `v1.0.94`, Node.js `v24.24.0`)
+- **발견한 결함 (Antigravity CLI 설치 경로 불일치):**
+  - `hub.cjs`의 `openCliInstall('agy')`(`3177~3180`줄)가 `https://antigravity.google/download`만 열어 **Antigravity Desktop IDE**(`%LOCALAPPDATA%\Programs\Antigravity`, `2.39.0`)만 설치되며, Agent Room(`managed-codex.cjs:44`, `setup.ps1:117`)이 찾는 `%LOCALAPPDATA%\agy\bin\agy.exe`는 생성되지 않았음 (`s84~s88.png`).
+  - 사용자가 Antigravity Desktop 로그인을 완료한 뒤 VM에서 `irm https://antigravity.google/cli/install.ps1 | iex`를 실행해 `C:\Users\tester\AppData\Local\agy\bin\agy.exe`(`1.5.27`)를 설치하고 사용자 `PATH`에 반영함 (`s90~s93.png`). `agy models` 실행 시 기존 Desktop 로그인을 그대로 이어받아 모델 목록을 정상 조회함 (`s96.png`).
+  - **후속 조치 필요(코드 수정은 별도 카드):** `openCliInstall('agy')`가 CLI 설치 스크립트(`https://antigravity.google/cli/install.ps1`) 또는 Desktop + CLI 안내를 함께 처리하도록 개선 필요.
+- **C8 (Antigravity `agy` 1.5.27 첫 답변) 검증 기록:**
+  - `Agent Room v1.0.94` 시작 화면(`s97.png`): `Node.js v24 ✓ · Codex ✓ · Claude 미감지 · Antigravity ✓`
+  - `local/cli.json`(`s99.png`, `s109.png`): `{"agy":"C:\\Users\\tester\\AppData\\Local\\agy\\bin\\agy.exe","claude":{},"codex":"C:\\Users\\tester\\AppData\\Roaming\\npm\\node_modules\\@openai\\codex\\bin\\codex.js"}`
+  - `node .\setup-check.cjs doctor`(`s100.png`): `ok:true`, `EXIT:0` (`Antigravity (1.5.27)`, `Codex CLI`, `rooms.db` 정상, `local/hub-errors.log` 미생성/`False` `s109.png`)
+  - `node .\setup-check.cjs test-message --provider agy` 1차·2차 실행(`s101~s105.png`):
+    - 1차(`s102~s103.png`): `기능 테스트` 방(`759ee674-7805-4574-c949e9494db7f`)과 `Antigravity 테스트` 에이전트(`b9e56917-404f-410b-b2e5-ec59705bab61`) 생성 후 실제 답 `"안녕하세요, Antigravity 테스트입니다! 반갑습니다."` 수신 (`ok:true`, `EXIT:0`).
+    - 2차(15초 이상 경과 후, `s104~s105.png`): 같은 방·같은 에이전트를 재사용해 `"안녕하세요, Antigravity 테스트입니다! 무엇을 도와드릴까요?"` 수신 (`ok:true`, `EXIT:0`).

@@ -5408,9 +5408,11 @@ const server=http.createServer(async(req,res)=>{
       } else throw Error('Unknown control.');
       result??=state(typeof args.room==='string'&&args.room?args.room:null);
       if(!isLocalSession&&result?.remoteSync)result={...result,remoteSync:{...result.remoteSync,directUrls:[]}};
-    } else if(req.url==='/tool'&&(args.action==='check_update'||args.action==='apply_update'||args.action==='remote_sync'||args.action==='rotate_direct_key'||args.action==='restart_hub')){
+    } else if(req.url==='/tool'&&(args.action==='check_update'||args.action==='apply_update'||args.action==='trigger_site_update'||args.action==='remote_sync'||args.action==='rotate_direct_key'||args.action==='restart_hub')){
       if(args.action==='check_update')result=await checkUpdateWithSite();
       else if(args.action==='apply_update')result=await applyUpdateRelease(args.tag,{participant:args.participant,room:args.room});
+      // Agents may redeploy the user's own remote Site to the installed version (seq 6380), same as the update dialog button.
+      else if(args.action==='trigger_site_update')result={siteUpdateJob:await runDedicatedSiteUpdate('v'+version,'manual')};
       else if(args.action==='remote_sync'){applyRemoteSyncConfig(args);result={remoteSync:remoteSyncState()};}
       else if(args.action==='rotate_direct_key'){const cur=readRemoteConfig();saveRemoteConfig({...cur,directKey:randomBytes(24).toString('hex')});result={remoteSync:remoteSyncState()};}
       else{restartHubProcess(res);return;}

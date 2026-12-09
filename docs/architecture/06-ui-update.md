@@ -171,3 +171,8 @@
 - `open_cli`는 예전에 `invalidateAgentHost`로 호스트를 프로세스 트리째 죽였다. 상주 호스트에서는 그게 진행 중인 턴(과 그 턴이 띄운 배포 같은 자식 프로세스)까지 끊었다.
 - 이제 에이전트가 바쁘면(`cliBusy`) 호스트 폴더에 `retire` 파일만 남긴다. 호스트(`bridge.cjs host`)는 지금 턴을 끝낸 뒤 `retire`를 보고 스스로 종료하고, 다음 턴은 새 호스트로 시작한다. 쉬는 중이면 예전처럼 바로 닫는다.
 - 참고: 턴 첫 문장이 방에 안 보이는 경우는 허브 문제가 아니었다. Claude CLI 세션 기록에 그 문장이 text가 아닌 thinking 블록으로 남아, 스트림에 텍스트로 나오지 않았다.
+
+## 에이전트가 원격 Site 업데이트 (v1.0.98, seq 6380)
+- 화면의 "원격 사이트 업데이트" 버튼(`/control` `trigger_site_update`)은 브라우저 로컬 세션 전용이라, 에이전트는 PC 앱만 올리고 Site는 사용자가 눌러야 했다. 그래서 Site가 1.0.27에 머물렀다(자동 Site 업데이트 설정도 꺼져 있었음).
+- 이제 에이전트 `/tool`에도 `trigger_site_update`가 있다. `hub.cjs`의 `runDedicatedSiteUpdate`를 **설치된 PC 앱 버전(`vversion`)으로만** 실행한다. 다른 태그는 받지 않는다. Cloudflare Workers Site는 `cloudflare-setup.cjs`의 `updateExistingWorker`로 기존 Worker·D1·비밀값을 그대로 두고 코드만 바꾼다.
+- 배포 순서: 릴리스 → `/tool` `apply_update` → 버전 확인 → `/tool` `trigger_site_update` → `siteUpdateJob`이 `done`인지 확인.

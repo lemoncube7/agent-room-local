@@ -682,6 +682,8 @@ function createAcpHost(file,prefix,project,session,model,effort,options={},onExi
         if(active)active.lastActivity=Date.now();
         const p=msg.params||{}, tc=p.toolCall||{}, opts=Array.isArray(p.options)?p.options:[];
         const handler=active?.onApproval||options.onApproval;
+        const waitingTurn=active;
+        if(waitingTurn)waitingTurn.awaitingApproval=(waitingTurn.awaitingApproval||0)+1;
         Promise.resolve(handler?handler({tool:tc.title||tc.kind||'Tool',kind:tc.kind||'other',input:tc.rawInput||{},locations:tc.locations||[]}):'allow_once')
           .then(decision=>{
             const pick=decision==='allow_always'
@@ -691,7 +693,8 @@ function createAcpHost(file,prefix,project,session,model,effort,options={},onExi
                 :opts.find(o=>o.kind==='reject_once'||o.kind==='reject_always');
             send({id:msg.id,result:{outcome:pick?{outcome:'selected',optionId:pick.optionId}:{outcome:'cancelled'}}});
           })
-          .catch(()=>send({id:msg.id,result:{outcome:{outcome:'cancelled'}}}));
+          .catch(()=>send({id:msg.id,result:{outcome:{outcome:'cancelled'}}}))
+          .finally(()=>{if(waitingTurn){waitingTurn.awaitingApproval=Math.max(0,(waitingTurn.awaitingApproval||1)-1);waitingTurn.lastActivity=Date.now();}});
         continue;
       }
       if(msg.method==='session/update'&&active){
@@ -759,11 +762,12 @@ function createAcpHost(file,prefix,project,session,model,effort,options={},onExi
         const promptPromise=rpc('session/prompt',{sessionId,prompt:[{type:'text',text:prompt}]});
         const timeoutPromise=new Promise((_,reject)=>{
           watchdog=setInterval(()=>{
-            if(Date.now()-turn.lastActivity>5*60*1000){
+            if(turn.awaitingApproval>0){turn.lastActivity=Date.now();return;}
+            if(Date.now()-turn.lastActivity>15*60*1000){
               clearInterval(watchdog);
               alive=false;
               try{child.kill();}catch{}
-              reject(diagnoseCliFailure('agy',{killed:true},'ACP turn timed out after 5 minutes of inactivity'));
+              reject(diagnoseCliFailure('agy',{killed:true},'ACP turn timed out after 15 minutes of inactivity'));
             }
           },15000);
           watchdog.unref?.();
@@ -1127,7 +1131,7 @@ async function runCodexOnce(project, prompt, session, provider='codex',model=nul
   return new Promise((resolve,reject)=>{
     const interim=provider==='codex'?createCodexInterim(options.interimFile):null;
     const child=execFile(file,[...prefix,...(agy?agyArgs:claude?claudeArgs:codexArgs)],{
-      cwd:project,windowsHide:HIDE_CONSOLE,env:cliEnv(),timeout:options.rank?25000:agy?300000:1800000,maxBuffer:8*1024*1024
+      cwd:project,windowsHide:HIDE_CONSOLE,env:cliEnv(),timeout:options.rank?25000:agy?900000:1800000,maxBuffer:8*1024*1024
     },(error,stdout,stderr)=>{
       let result;
       try {
