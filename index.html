@@ -1155,8 +1155,11 @@ function renderUpdateNotice(progress,disconnected=false){
  let phase='', title='', detail='', noticeKey='';
  if(terminal){
   phase=progress.phase;
-  const atText=progress.at?' ('+new Date(progress.at).toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false})+')':'';
-  title=(phase==='done'?'업데이트 완료 · '+progress.target:'업데이트 실패')+atText;
+  // 절대 시각 대신 "3분 전" 같은 상대 시간으로 보여 준다(상태가 갱신될 때마다 다시 계산). 정확한 시각은 마우스를 올리면 나온다.
+  const gap=Math.max(0,Date.now()-(Number(progress.at)||Date.now())),mins=Math.floor(gap/60000);
+  const ago=mins<1?'방금':mins<60?mins+'분 전':Math.floor(mins/60)+'시간 전'+(mins%60?' '+(mins%60)+'분':'');
+  title=phase==='done'?ago+(ago==='방금'?' 업데이트됨':'에 업데이트됨')+(progress.target?' · '+progress.target:''):ago+' 업데이트 실패';
+  banner.title=progress.at?new Date(progress.at).toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}):'';
   detail=phase==='done'?'새 버전으로 앱에 다시 연결됐어요.'+recoverySummary():progress.error||progress.detail;
   noticeKey=phase+':'+progress.at;
   if(request)rememberUpdate(null);

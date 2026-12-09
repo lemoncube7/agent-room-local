@@ -32,8 +32,8 @@
 
 | 항목 | 상태 | 기록 |
 |---|---|---|
-| 전역 설정과 신뢰 목록 | 부분 통과 (`S1` 기준 임의 생성·변경 없음; Codex·Claude 로그인 후 해시 비교는 미검증) | `AR-Win11`(`v1.0.94`, `S1`, 2026-12-09): `Antigravity` 첫 답변(`S1`)·`doctor`·`test-message --provider codex`·`adopt-self` 실행 전후 `%USERPROFILE%\.codex\config.toml` 및 `%USERPROFILE%\.claude.json` 모두 `exists=False`로 임의 생성·수정 없음 확인 (`s117.png`, `PRE_CFG`/`POST_CFG`) |
-| `dev`·`dev_net`·원격 권한 | 미검증 (Codex 로그인 필요) | `AR-Win11`에 Codex 인증이 없어 실제 Codex 파일 쓰기 비교는 미검증(`/control set_room_permission` `dev_net`→`dev` `200 ok:true` 전환만 확인) |
+| 전역 설정과 신뢰 목록 | 부분 통과 (앱 기동·`doctor`·Codex 실행 중 임의 생성·변경 없음; 로그인 후 Codex 성공 턴은 한도로 미검증) | `AR-Win11`(`v1.0.94`→`v1.0.101`, `S1+AllCLIs`, 2026-12-09): `%USERPROFILE%\.codex\config.toml`은 전 구간 `exists=False`. `%USERPROFILE%\.claude.json`은 허브 시작 전(`PRE_HUB`)·`doctor` 후(`POST_DOCTOR`)·Codex 시도 후(`POST_CODEX`) 모두 SHA-256(`9D3C568BA879E059133EFA319DDF2FACC0F2FFF6B858198E40F43AA4F0DA020B`)이 완전히 동일했고, Claude Code CLI 실제 첫 답변(`test-message --provider claude`) 이후에만 CLI 자체에 의해 해시가 변경됨(`7DFC902E...`→`FD6E56A8...`). |
+| `dev`·`dev_net`·원격 권한 | 미검증 (Codex 계정 `usage_limit` 한도로 차단) | `AR-Win11`(`v1.0.101`, `S1+AllCLIs`): `/control set_room_permission` `dev`↔`dev_net`(`200 ok:true, updated:4`) 전환 후 프로젝트 안(`perm-in`)·밖(`C:\Users\tester\perm-out`) 파일 쓰기를 각각 요청했으나, Codex가 `cliError.code:"usage_limit"`(`start_failed`)로 중단돼 실제 생성(`in=false, out=false`) 차이를 비교할 수 없었음. |
 | 재부팅 후 기존 Worker 업데이트 | 미검증 | 앱/Site 전후 버전, Worker 주소·D1 동일 여부, 시험 메시지 보존과 로그인 결과 |
 | 액세스 토큰 만료 후 갱신 | 미검증 | 수행 시각, 갱신이 필요했던 근거, 재승인 여부와 결과 |
 

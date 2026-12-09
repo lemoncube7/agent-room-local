@@ -62,4 +62,37 @@
 ## `AR-Win11` 현재 스냅샷 상태 (2026-12-09)
 - `S0` (`3f02f982-330a-4e3c-a058-b165d2d614ac`): 깨끗한 Windows 11 Home `10.0.26300.0` (Node·Git·CLI 없음)
 - `S0+Node` (`e19162ee-4ee3-4a83-ae0d-ca7bc6cdc861`): Node.js `v24.24.0` + `C:\Agent-Room` (`v1.0.93`)
-- `S1` (`b7f08662-6630-4585-a1b8-eca146661111`, 현재 기준): `C:\OldAR\Agent-Room` (`v1.0.94`) + Node.js `v24.24.0` + Antigravity CLI `1.5.27`(로그인 완료·첫 답변 수신 완료) + Codex npm 설치(미로그인)
+- `S1` (`b7f08662-6630-4585-a1b8-eca146661111`): `C:\OldAR\Agent-Room` (`v1.0.94`) + Node.js `v24.24.0` + Antigravity CLI `1.5.27`(로그인 완료·첫 답변 수신 완료) + Codex npm 설치(미로그인)
+- `S1+AllCLIs` (`6b90168f-0f78-43ff-985d-af0a0bea6175`): `S1` 기반 + **Antigravity(`agy` 1.5.27) · Codex(ChatGPT 로그인) · Claude Code(로그인 + Git Bash)** 3종 모두 로그인 완료 상태 저장
+- `S1+AllCLIs+CF` (`e27a219e-ee40-4423-860c-8a860f9ed455`, 현재 기준): `S1+AllCLIs` + `v1.0.102` + **Cloudflare/Wrangler OAuth 로그인 + 시험용 Worker/D1(`Site v1.0.35`) + `usbtablet`** 저장 (재부팅 후 오프라인 스냅샷)
+
+## 남은 미검증 항목 (기존 계획 기준)
+1. **사용자 로그인·외부 계정·수동 조작이 필요한 항목:**
+   - **Codex 한도 회복 후 재검증:** `C8`(Codex 첫 답변), `A-3`(로그인된 Codex 2회), [sol-permissions-and-worker-update.md](sol-permissions-and-worker-update.md) §2(`dev` vs `dev_net` 파일 쓰기 비교)·§1(Codex 성공 턴 후 `config.toml` 해시 비교)
+   - **기존 Worker 업데이트 & OAuth 만료 갱신:** [sol-permissions-and-worker-update.md](sol-permissions-and-worker-update.md) §3(재부팅 후 구버전→신규 Site 버전 업데이트·OAuth 만료 후 갱신). *참고: [terra-remote.md](terra-remote.md) 원격 자동 설정·양방향·Site 접수 복원·`항상 허용`·버튼 부재 4항목은 `S1+AllCLIs+CF`(`v1.0.102`, `Site v1.0.35`)에서 VM 통과 완료(별도 실기 터치·닫힌 앱 푸시만 미검증).*
+   - **함께 쓰는 방 (`B-1~B-5`):** [sonnet-setupcheck-and-shared-room.md](sonnet-setupcheck-and-shared-room.md) (호스트 ↔ VM NAT/터널/승계/첨부/브리지·방화벽)
+   - **MOTW SmartScreen 실브라우저 다운로드(`FR-2`):** Edge로 GitHub ZIP을 직접 내려받아 SmartScreen 경고 문구·추가 정보 실행 확인
+2. **사용자 입력 없이(`S0+Node` 사본 등에서) 추가 진행 가능한 미검증 항목:**
+   - **CLI 설치·재감지 (`C1~C6`, `C9`):** [opus-cli-setup.md](opus-cli-setup.md) — `C1`(CLI 0개 길잡이), `C2`(Codex 20초 자동 재감지), `C3~C5`(Claude winget/npm/winget 없음), `C6`·`C9`(Git Bash 누락 진단·길잡이 안내), `C7` Claude 버튼
+   - **README 절차·튜토리얼 (`1~7단계`):** [haiku-readme-tutorial.md](haiku-readme-tutorial.md)
+   - **설치 점검 도구 잔여 (`A-2` 분기, `A-4`, `A-6`):** `CODEX_THREAD_ID`/`CLAUDE_CODE_SESSION_ID` 환경 변수 `adopt-self`, 세션 동시 사용(`A-6`)
+   - **업데이트 해시 불일치 (`B-1`):** [hydrogen-in-app-update.md](hydrogen-in-app-update.md) (로컬 스테이징/TLS 프록시 구성 시 확인 가능)
+
+## 추가 검증 권장 항목 (v1.0.85~v1.0.102 신규 기능)
+- **실시간 작업 중 지시 반영 (`v1.0.100` live-steer):** VM 또는 실제 방에서 Antigravity(`agy`) 에이전트가 긴 작업을 도는 도중 새 지시를 보내 첫 답을 기다리지 않고 반영되는지, 중복 답변이 없는지 확인
+- **상주 호스트 업데이트 중 턴 유지 (`v1.0.85~v1.0.89`):** VM에서 `agy`/`claude` 에이전트가 응답을 생성하는 도중 `v1.0.101→v1.0.102` 업데이트를 눌러도 턴이 끊기지 않고 재시작 후 답변·승인 토큰이 이어지는지 확인
+- **미로그인 Codex `auth_expired` 진단 실기 확인 (`v1.0.99`):** `S0+Node`에서 로그인 없이 `codex` 실행 시 `network`가 아닌 `auth_expired` 안내가 뜨는지 확인
+- **직결 터널 자동 복구(`v1.0.96`) & 원격 Site 자동 배포(`v1.0.98`):** 빠른 터널 끊김 시 2분×3회 점검 후 자동 재기동(`remote-connection.log`), 에이전트 주도 Site 배포 실기 확인
+- **작업 카드·현황 창·창 닫기 화면 (`v1.0.93~v1.0.104`, 소네트):** 실제 화면 확인이 한 번도 없었다. VM의 앱 창에서 협업 작업을 하나 만들어 ① 현황 창(📊)에 신용카드 비율 카드가 협업·일반 작업 모두 같은 크기로 나오는지(라이트·다크·블랙 테마 대비 포함) ② 방 위쪽에는 카드 없이 `작업 · 진행 중 n건` 한 줄만 있는지 ③ 카드 클릭 상세 패널과 `ESC`·바깥 클릭으로 상세·현황·출력 패널·설정 등 `<dialog>`가 닫히는지, 입력 중인 글이 있으면 바깥 클릭으로 안 닫히는지 ④ 업데이트 뒤 배너가 `N분 전에 업데이트됨`으로 나오는지 확인
+- **원격 작업 출력 시트 (`Site 1.0.34~1.0.35`):** 원격 화면에서 작업 중 칩을 누르면 에이전트 패널이 아니라 실시간 출력·작업 기록 시트가 열리는지, 바깥 탭·ESC로 닫히는지 (VM 안 브라우저로 원격 주소를 열어 확인, 실제 휴대폰 터치는 별도)
+- **`NO_REPLY` 찌꺼기·세션 미러 중복 (`v1.0.103`):** `agy` 에이전트가 대기 중 `[[AGENT_ROOM_NO_REPLY]]`를 여러 번 내는 긴 턴에서 방에 그 줄이 남지 않고 같은 답이 두 번 올라오지 않는지
+- **30분 고정 종료 제거와 상태 보고 (`v1.0.104`):** 30분 넘게 도는 `agy`·`claude` 턴이 강제 종료되지 않고 30분마다 `⏱ 장시간 작업 진행 중…` 보고가 오는지, 15분 무응답일 때만 종료되는지(시간이 길어 VM에서 반나절 단위로 따로 진행)
+- **일반 Windows 빌드(25H2 등) 교차 확인:** 현재 `AR-Win11`은 빌드 `26300`이므로 `C7`(창 분리 실행)을 일반 배포 빌드에서도 한 번 교차 확인 권장
+
+### 기존 핵심 기능 · 환경 엣지 케이스 (신규 기능 외)
+- **포트 `4317` 충돌 시 자동 이동 및 런처·WebView2 연동 (`hub.cjs`, `launcher.cs` `HubAddress`, `start.ps1` `Get-HubBase`):** 다른 프로세스가 `4317`을 점유한 상태에서 `Agent Room.exe` 기동 시 다음 포트로 자동 이동하고 WebView2 창·런처(`● 허브 실행 중`)·`setup-check.cjs`가 `local/hub.json` 주소로 정상 접속되는지 확인
+- **자동 시작 & 시작 창 건너뛰기 (`start.ps1` `AutoStartCheck`/`AutoOpenCheck`):** `"Windows 로그인 시 허브 백그라운드 자동 시작"`(`Startup\Agent-Room-Hub.vbs`)과 `"다음부터 바로 열기"`(`local/launcher.json`) 설정 후 VM 재부팅 시 백그라운드 허브 기동 및 시작 창 생략 동작 확인
+- **단일 창(Mutex) & WebView2 폴백 (`launcher.cs` `AgentRoom.Window`):** 창이 열린 상태에서 `Agent Room.exe` 재실행 시 기존 창 전면 활성화(중복 창 미생성), WebView2 DLL/런타임 부재 시 기본 브라우저 폴백 확인
+- **업데이트 새 허브 기동 실패 시 자동 롤백 (`update.ps1` `catch` 블록):** 파일 교체 후 `Wait-RoomHub`가 실패할 때 백업에서 구버전 파일 복구 및 이전 버전 허브 재기동 확인
+- **로그인 만료/강제 로그아웃 후 재로그인 복구 (`07-verification-release.md` 3번):** 3종 CLI 각각 세션 만료/로그아웃 상태에서 요청 실패 안내 확인 후 재로그인하고 기존 방·대화가 그대로 이어지는지 확인
+- **작업 중 CLI 강제 종료 복구 & 비영문 프로젝트 경로:** 턴 도중 CLI 프로세스 강제 종료 시 중단 안내·재시도 동작, 그리고 방 작업 폴더 경로에 한글·공백이 들어간 상태에서 CLI 도구 실행이 깨지지 않는지 확인
