@@ -8,7 +8,7 @@ const local=path.join(__dirname,'local');
 const provider=process.argv[2];
 let thread=process.argv[3]||process.env.CODEX_THREAD_ID||'';
 const claude=provider==='claude';
-if(!['claude','codex','work','agy','approval','turn','host','say','watch'].includes(provider))throw Error('Specify claude, codex, work, or agy.');
+if(!['claude','codex','work','agy','approval','room','turn','host','say','watch'].includes(provider))throw Error('Specify claude, codex, work, or agy.');
 // 상주 호스트 (v1.0.85, 사용자 요청 seq 5886~5893): Claude·Antigravity CLI를 켜 둔 채 허브 밖에서 산다.
 // 허브가 업데이트·재시작으로 꺼져도 이 프로세스와 CLI는 그대로라 진행 중인 턴이 끊기지 않는다.
 // 허브는 턴을 파일로 넘긴다: <hostDir>/queue/<순번> 안에 spool 작업 파일 경로를 적고, 결과는 작업의 resultFile로 받는다.
@@ -295,6 +295,8 @@ async function askApproval({tool_name:tool,input={}}){
   const turn=process.env.AGENT_ROOM_APPROVAL_TURN;
   const deny=message=>({behavior:'deny',message});
   try{
+    // The room MCP tools only act on this agent's own room and turn.
+    if(/^mcp__room__/.test(String(tool)))return {behavior:'allow',updatedInput:input};
     if(isSafeRead(String(tool),input)||(['dev','dev_net'].includes(process.env.AGENT_ROOM_PERMISSION)&&isSafeDevCommand(String(tool),input)))return {behavior:'allow',updatedInput:input};
     const {id,state:initial}=await hub('/tool',{action:'approval_request',turn,tool:String(tool),input:JSON.stringify(input).slice(0,2000),rule:approvalRule(String(tool),input)});
     if(initial==='allowed')return {behavior:'allow',updatedInput:input};
@@ -318,8 +320,53 @@ async function invokeApproval(req){
   if(req.method==='tools/call'&&req.params.name==='permission_prompt')return result({content:[{type:'text',text:JSON.stringify(await askApproval(req.params.arguments||{}))}]});
   return emit({id:req.id,error:{code:-32601,message:'Method not found'}});
 }
+// @arch 03#room-mcp-도구
+// "room" MCP server: started by the hub for every managed turn with AGENT_ROOM_TURN, so the agent can act on its room
+// without joining. Each call goes to the hub's /tool room_tool (hub.cjs runRoomTool).
+const text=(description,extra={})=>({type:'string',description,...extra});
+const roomTools=[
+  {name:'ask_user',description:'Ask the user (나) a question shown as a card. Prefer 2-6 options or type "ox" (yes/no) over free text. Your turn then waits for the answer, so finish your reply after calling this.',
+    inputSchema:{type:'object',properties:{question:text('The question'),options:{type:'array',items:{type:'string'},description:'2-6 answer choices'},type:{type:'string',enum:['ox']}},required:['question'],additionalProperties:false}},
+  {name:'call_agent',description:'Bring another agent in this room in. mode "call" (default): they act on your reply after you finish. mode "after": they go first and you continue with their result (only when it is essential).',
+    inputSchema:{type:'object',properties:{name:text('Agent name as shown in the room'),mode:{type:'string',enum:['call','after']}},required:['name'],additionalProperties:false}},
+  {name:'delegate',description:'Give a task to one of your resident subagents (heavy or parallel work). Verify their result before reporting completion.',
+    inputSchema:{type:'object',properties:{name:text('Subagent name'),task:text('What to do'),files:text('File scope, distinct from yours (or -)'),done_when:text('Done criteria')},required:['name','task'],additionalProperties:false}},
+  {name:'finish',description:'Say how this turn ends: done (request complete), continue (you keep working in a follow-up turn), wait (blocked; give the reason), or no_reply (nothing useful to add; your reply is not posted).',
+    inputSchema:{type:'object',properties:{status:{type:'string',enum:['done','continue','wait','no_reply']},reason:text('Why you wait')},required:['status'],additionalProperties:false}},
+  {name:'checklist',description:'At the start of work on a user request, record every requirement as a checklist item without narrowing the scope. The user sees it on the work card.',
+    inputSchema:{type:'object',properties:{items:{type:'array',items:{type:'string'},minItems:1}},required:['items'],additionalProperties:false}},
+  {name:'check_item',description:'Mark checklist item n (1-based) as done, dropped (reason required, shown to the user), or open.',
+    inputSchema:{type:'object',properties:{n:{type:'integer',minimum:1},state:{type:'string',enum:['done','dropped','open']},reason:{type:'string'}},required:['n','state'],additionalProperties:false}},
+  {name:'close_work',description:'When the whole user request is finished, close it with a report: what was done / not done / reduced and why.',
+    inputSchema:{type:'object',properties:{report:text('Closing report')},required:['report'],additionalProperties:false}},
+  {name:'record_architecture',description:'Record an architecture change instead of hand-editing docs: it is written to docs/architecture and to the work card.',
+    inputSchema:{type:'object',properties:{area:text('docs/architecture file prefix, e.g. 03'),title:text('Title'),summary:text('What changed and why'),files:text('Related files'),diagram:text('Optional Mermaid diagram')},required:['area','title','summary'],additionalProperties:false}},
+  {name:'record_decision',description:'When the user turns an idea down or sets a direction, record it in docs/architecture/08-decisions.md. kind: 안함 (decided not to do), 방향 (direction), 보류 (on hold).',
+    inputSchema:{type:'object',properties:{kind:{type:'string',enum:['안함','방향','보류']},title:text('Short title'),reason:text('Reason'),reopen:text('Optional: when to reconsider')},required:['kind','title','reason'],additionalProperties:false}},
+  {name:'read_room',description:'Read messages in your room. limit 1-10, after a seq, or one seq; full:true for the full text of long messages.',
+    inputSchema:{type:'object',properties:{limit:{type:'integer',minimum:1,maximum:10},after:{type:'integer',minimum:0},seq:{type:'integer',minimum:1},full:{type:'boolean'}},additionalProperties:false}},
+  {name:'room_status',description:'Room info: handoff_list (tasks), handoff_history (one task, needs id), agent_status, recent_errors (needs lines).',
+    inputSchema:{type:'object',properties:{what:{type:'string',enum:['handoff_list','handoff_history','agent_status','recent_errors']},id:{type:'integer',minimum:1},lines:{type:'integer',minimum:1,maximum:50}},required:['what'],additionalProperties:false}}
+];
+async function invokeRoom(req){
+  if(req.id===undefined)return;
+  const result=value=>emit({id:req.id,result:value});
+  if(req.method==='initialize')return result({protocolVersion:req.params.protocolVersion,serverInfo:{name:'room',version:'1.0.0'},capabilities:{tools:{}},
+    instructions:'Agent Room actions for your current room and turn: questions to the user, calling or delegating to agents, ending the turn, work checklists, architecture and decision records, and reading the room. Prefer these tools over [[...]] text tags.'});
+  if(req.method==='ping')return result({});
+  if(req.method==='tools/list')return result({tools:roomTools});
+  if(req.method==='tools/call'){
+    const {name,arguments:args={}}=req.params||{};
+    try{
+      const data=await hub('/tool',{action:'room_tool',turn:process.env.AGENT_ROOM_TURN||'',name,args});
+      return result({...(data&&data.ok===false?{isError:true}:{}),content:[{type:'text',text:JSON.stringify(data)}]});
+    }catch(error){return result({isError:true,content:[{type:'text',text:'Agent Room hub is not reachable: '+error.message}]});}
+  }
+  return emit({id:req.id,error:{code:-32601,message:'Method not found'}});
+}
 async function invoke(req){
   if(provider==='approval')return invokeApproval(req);
+  if(provider==='room')return invokeRoom(req);
   if(req.method==='notifications/initialized'){
     timer??=setInterval(receive,1600);
     return;

@@ -159,6 +159,13 @@ const cliEnv=()=>{
 const devCommands=['git status','git diff','git log','git show','git add','git commit','git branch','git fetch','git remote','git rev-parse','git ls-files','git blame','ls','pwd','cat','head','tail','wc','grep'];
 const devLocalExtraCommands=['node','npm','npx','pytest','cargo test','cargo build','go test','go build','dotnet test','dotnet build'];
 const devPowerShellCommands=['Get-ChildItem','Get-Content','Get-Location','Test-Path','Select-String','Measure-Object'];
+// @arch 03#room-mcp-도구
+// The Agent Room "room" MCP server is always allowed: it only acts on the agent's own room and turn.
+const ROOM_TOOLS_ALLOW='mcp__room';
+const ROOM_TOOL_NAMES=['ask_user','call_agent','delegate','finish','checklist','check_item','close_work','record_architecture','record_decision','read_room','room_status'];
+const isRoomToolTitle=title=>new RegExp('^(?:mcp_+room_+|room[/:._-]+)?(?:'+ROOM_TOOL_NAMES.join('|')+')\\b','i').test(String(title||'').trim());
+// Codex reads extra MCP servers from -c overrides (TOML values), so no ~/.codex/config.toml entry is needed.
+const codexRoomMcpArgs=options=>options.roomToolToken&&options.roomBridge?['-c','mcp_servers.room.command='+JSON.stringify(process.execPath),'-c','mcp_servers.room.args='+JSON.stringify([options.roomBridge,'room']),'-c','mcp_servers.room.env={AGENT_ROOM_TURN='+JSON.stringify(options.roomToolToken)+'}']:[];
 const devAllowedTools=[...['Bash','PowerShell'].flatMap(tool=>devCommands.map(command=>tool+'('+command+':*)')),...devPowerShellCommands.map(command=>'PowerShell('+command+':*)'),'WebSearch','WebFetch'].join(',');
 const devAllowedToolsExtended=[...['Bash','PowerShell'].flatMap(tool=>[...devCommands,...devLocalExtraCommands].map(command=>tool+'('+command+':*)')),...devPowerShellCommands.map(command=>'PowerShell('+command+':*)'),'WebSearch','WebFetch'].join(',');
 function mergeLiveReplies(parts){
@@ -421,9 +428,11 @@ function buildStreamArgs(provider,session,model,effort,options={}){
       if(i>=0)args[i+1]='plan';
       args.push('--tools','','--no-session-persistence','--strict-mcp-config');
     }else{
-      if(permission==='chat')args.push('--allowedTools','Read,Glob,Grep,WebSearch,WebFetch');
-      else if(permission==='dev'||permission==='dev_net')args.push('--allowedTools',options.devLocalTools?devAllowedToolsExtended:devAllowedTools);
-      if(permission!=='full'&&options.approvalConfig)args.push('--mcp-config',options.approvalConfig,'--permission-prompt-tool','mcp__agent-room-approval__permission_prompt');
+      if(permission==='chat')args.push('--allowedTools','Read,Glob,Grep,WebSearch,WebFetch,'+ROOM_TOOLS_ALLOW);
+      else if(permission==='dev'||permission==='dev_net')args.push('--allowedTools',(options.devLocalTools?devAllowedToolsExtended:devAllowedTools)+','+ROOM_TOOLS_ALLOW);
+      else if(permission==='edit')args.push('--allowedTools',ROOM_TOOLS_ALLOW);
+      // The config carries the room tools in every mode; the approval prompt only outside full mode.
+      if(options.approvalConfig)args.push('--mcp-config',options.approvalConfig,...(permission!=='full'?['--permission-prompt-tool','mcp__agent-room-approval__permission_prompt']:[]));
     }
     if(model)args.push('--model',model);
     if(effort)args.push('--effort',effort);
@@ -673,15 +682,17 @@ function createAcpHost(file,prefix,project,session,model,effort,options={},onExi
     pending.set(id,{resolve,reject});
     send({id,method,params});
   });
+  // ACP sessions take MCP servers directly (stdio: name, command, args, env as name/value pairs).
+  const acpMcpServers=options.roomToolToken&&options.roomBridge?[{name:'room',command:process.execPath,args:[options.roomBridge,'room'],env:[{name:'AGENT_ROOM_TURN',value:options.roomToolToken}]}]:[];
   const ready=(async()=>{
     await rpc('initialize',{protocolVersion:1,clientCapabilities:{fs:{readTextFile:false,writeTextFile:false},terminal:false},clientInfo:{name:'agent-room',version:'0.2.40'}});
     send({method:'initialized',params:{}});
     let res=null;
     if(sessionId){
-      try{res=await rpc('session/resume',{sessionId,cwd:project,mcpServers:[]});}catch{sessionId=null;}
+      try{res=await rpc('session/resume',{sessionId,cwd:project,mcpServers:acpMcpServers});}catch{sessionId=null;}
     }
     if(!res){
-      res=await rpc('session/new',{cwd:project,mcpServers:[]});
+      res=await rpc('session/new',{cwd:project,mcpServers:acpMcpServers});
     }
     sessionId=res?.sessionId||sessionId;
     if(!sessionId)throw Error('ACP session initialization failed.');
@@ -712,7 +723,8 @@ function createAcpHost(file,prefix,project,session,model,effort,options={},onExi
       if(msg.method==='session/request_permission'&&msg.id!==undefined){
         if(active)active.lastActivity=Date.now();
         const p=msg.params||{}, tc=p.toolCall||{}, opts=Array.isArray(p.options)?p.options:[];
-        const handler=active?.onApproval||options.onApproval;
+        // Room tools act only on this agent's own room and turn, so they never wait for the user.
+        const handler=isRoomToolTitle(tc.title)||isRoomToolTitle(tc.rawInput?.name)?()=>'allow_once':active?.onApproval||options.onApproval;
         const waitingTurn=active;
         if(waitingTurn)waitingTurn.awaitingApproval=(waitingTurn.awaitingApproval||0)+1;
         Promise.resolve(handler?handler({tool:tc.title||tc.kind||'Tool',kind:tc.kind||'other',input:tc.rawInput||{},locations:tc.locations||[]}):'allow_once')
@@ -860,7 +872,7 @@ function createAcpHost(file,prefix,project,session,model,effort,options={},onExi
         }
         turnsCompleted++;
         const reply=(turn.emittedInterim?turn.pendingInterim.trim():turn.text.trim())||'[[AGENT_ROOM_NO_REPLY]]';
-        if(/^\s*⚠?\s*(?:third-party quota reached|quota reached)/i.test(reply))throw diagnoseCliFailure('agy',null,reply);
+        if(/^\s*⚠?\s*(?:third-party quota reached|individual quota reached|quota reached)/i.test(reply))throw diagnoseCliFailure('agy',null,reply);
         return {id:sessionId,reply,usage:{turns:1,inputTokens:0,outputTokens:0,costUsd:0},stopReason:res?.stopReason};
       }catch(err){
         throw Object.assign(err.cliCode?err:diagnoseCliFailure('agy',err,stderr),{warmReused:turnsCompleted>0});
@@ -1122,6 +1134,7 @@ async function runCodexOnce(project, prompt, session, provider='codex',model=nul
   const name=agy?'Antigravity':claude?'Claude Code':'Codex';
   const [file,...prefix]=cliCommand(provider);
   const codexArgs=session?['exec','resume','--json','--skip-git-repo-check',session,'-']:['exec','--json','--skip-git-repo-check','-'];
+  if(!options.rank&&provider==='codex')codexArgs.unshift(...codexRoomMcpArgs(options));
   if(provider==='codex'&&process.platform==='win32'&&(process.env.AGENT_ROOM_CODEX_SANDBOX||cliSettings().codexSandbox)==='mxc')codexArgs.unshift('-c','windows.sandbox="mxc"');
   const permission=options.permission||'dev';
   // `codex exec resume` rejects --sandbox ("unexpected argument"), so resumed read-only turns use a config override.
@@ -1136,9 +1149,10 @@ async function runCodexOnce(project, prompt, session, provider='codex',model=nul
   const claudeArgs=['--print','--output-format','json','--permission-mode',(options.rank||permission==='chat')?'plan':permission==='full'?'bypassPermissions':'acceptEdits',...(session?['--resume',session]:[])];
   if(options.rank)claudeArgs.push('--tools','','--no-session-persistence','--strict-mcp-config');
   else{
-    if(permission==='chat')claudeArgs.push('--allowedTools','Read,Glob,Grep,WebSearch,WebFetch');
-    else if(permission==='dev'||permission==='dev_net')claudeArgs.push('--allowedTools',options.devLocalTools?devAllowedToolsExtended:devAllowedTools);
-    if(permission!=='full'&&options.approvalConfig)claudeArgs.push('--mcp-config',options.approvalConfig,'--permission-prompt-tool','mcp__agent-room-approval__permission_prompt');
+    if(permission==='chat')claudeArgs.push('--allowedTools','Read,Glob,Grep,WebSearch,WebFetch,'+ROOM_TOOLS_ALLOW);
+    else if(permission==='dev'||permission==='dev_net')claudeArgs.push('--allowedTools',(options.devLocalTools?devAllowedToolsExtended:devAllowedTools)+','+ROOM_TOOLS_ALLOW);
+    else if(permission==='edit')claudeArgs.push('--allowedTools',ROOM_TOOLS_ALLOW);
+    if(options.approvalConfig)claudeArgs.push('--mcp-config',options.approvalConfig,...(permission!=='full'?['--permission-prompt-tool','mcp__agent-room-approval__permission_prompt']:[]));
   }
   const agyPerm=(options.rank||permission==='chat')?['--mode','plan']:permission==='full'?['--dangerously-skip-permissions']:['--mode',permission==='edit'?'accept-edits':'auto'];
   const agyArgs=['-p',prompt,'--output-format','json',...agyPerm,...(session?['--conversation',session]:[]),'--print-timeout',options.rank?'24s':'285s'];
@@ -1192,7 +1206,7 @@ async function runCodexOnce(project, prompt, session, provider='codex',model=nul
     const args=[...prefix];
     if(codexArgs[0]==='-c')args.push(...codexArgs.slice(0,2));
     const appSandbox=permission==='chat'?'read-only':permission==='full'||permission==='dev_net'?'danger-full-access':'workspace-write';
-    args.push('-c','sandbox_mode='+JSON.stringify(appSandbox),'-c','approval_policy="never"');
+    args.push('-c','sandbox_mode='+JSON.stringify(appSandbox),'-c','approval_policy="never"',...codexRoomMcpArgs(options));
     const interim=createCodexInterim(options.interimFile);
     try{
       const result=await require('./codex-app-server.cjs').runAppServer({

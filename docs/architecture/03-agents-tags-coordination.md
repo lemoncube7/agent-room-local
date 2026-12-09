@@ -129,6 +129,31 @@ flowchart LR
 - 검증: `live-steer-test.cjs`(가짜 ACP 에이전트로 작업 중 지시 → 취소·재개, 답 끝 직전 지시 인계).
 - 남은 지연: 메시지마다 담당 판정(순위 판정)에 3~8초가 걸린 뒤에 전달된다.
 
+## room MCP 도구
+
+에이전트가 `[[ASK_USER]]`·`[[ARCH]]` 같은 텍스트 태그를 자주 빠뜨려서(통계: 도구 호출은 잘 쓰는데 태그는 안 씀), Agent Room 동작을 **MCP 도구**로 옮겼다(v1.0.105, 사용자 요청 seq 6474). 텍스트 태그는 도구가 없는 세션을 위한 대체 수단으로만 남는다.
+
+- **어디서나 붙음:** 허브가 매 턴 `room` MCP 서버(`bridge.cjs room`)를 직접 붙인다. 전역 설정(`~/.claude.json`, `~/.codex/config.toml`)이나 방 참여(join)가 필요 없어서 깨끗한 설치에서도 바로 된다.
+  - Claude: 턴마다 쓰는 `--mcp-config` 파일에 `room`을 함께 넣고, `--allowedTools mcp__room`으로 승인 없이 쓴다(`full` 모드도 설정 파일을 받는다).
+  - Codex: `-c mcp_servers.room.*` 덮어쓰기(`exec`·`app-server` 둘 다).
+  - Antigravity: ACP `session/new`·`session/resume`의 `mcpServers`. 도구 승인 요청은 묻지 않고 허용한다.
+- **묶인 토큰:** `AGENT_ROOM_TURN=<참여자>.<HMAC>`. 키는 `local/room-tool-key`에 있어서 허브가 다시 켜져도 상주 호스트의 토큰이 그대로 통한다. 위조 토큰은 거절한다.
+- **바로 실행되는 도구:** `checklist`·`check_item`·`close_work`(작업 단위), `record_architecture`, `record_decision`, `read_room`·`room_status`(읽기), `delegate`(진행 중 위임처럼 바로 시작).
+- **턴 끝에 반영되는 도구:** `ask_user`·`call_agent`·`finish`는 해당 태그(`[[ASK_USER]]`, `[[CALL]]`/`[[AFTER]]`, `[[DONE]]`/`[[CONTINUE]]`/`[[WAIT]]`/`[[AGENT_ROOM_NO_REPLY]]`)로 답 끝에 붙는다. 그래서 기존 답 처리 코드가 그대로 유일한 기준이다.
+- `[[SPAWN]]`과 `[[WORK]]`는 도구로 옮기지 않았다(SPAWN은 사용자 지시로 유지).
+
+| 파일 | 함수 | 역할 |
+|---|---|---|
+| `hub.cjs` | `turnMcpServers` | 턴에 붙일 MCP 서버 목록(승인 + room) |
+| `hub.cjs` | `roomToolToken` | 참여자에 묶인 토큰 |
+| `hub.cjs` | `runRoomTool` | `/tool` `room_tool` 처리. 도구별 검증·실행 |
+| `hub.cjs` | `foldRoomToolTags` | 턴 흐름 도구를 답 끝의 태그로 붙임 |
+| `bridge.cjs` | `invokeRoom` | stdio MCP 서버(도구 목록·호출 전달) |
+| `managed-codex.cjs` | `codexRoomMcpArgs` | Codex `-c` 덮어쓰기 |
+| `managed-codex.cjs` | `isRoomToolTitle` | Antigravity 승인 요청에서 room 도구 알아보기 |
+
+- 검증: `room-mcp-test.cjs`(가짜 CLI가 실제 `bridge.cjs room`을 띄워 도구를 호출) · 실제 Claude CLI에서 도구 11개 확인 · Codex `mcp list`에서 `room` 활성 확인.
+
 ## 3.1 턴 디스패치 및 끼어들기 (`hub.cjs`)
 - 호출·전달 태그(`CALL`, `NEXT`, `FORWARD`, `AFTER`, `TO`)는 줄 첫머리에서 대소문자와 콜론 주변 공백을 허용하고 같은 줄 뒤의 설명도 보존한다. 코드 펜스와 인용문 안의 예시는 실행하지 않는다. 태그 뒤 설명을 같은 줄에 써서 호출이 누락되는 일을 줄이기 위한 처리다.
 - API 대화 전용 에이전트의 공통 실행부(`api-agent.cjs`)는 에이전트별 대화 기록 저장소와 제공자 요청 함수를 전달받는다. 모델이 텍스트를 정상 반환할 때만 요청과 응답을 같이 저장한다. 제공자 연결·키 입력·허브 등록 전에는 방에서 선택할 수 없다.
