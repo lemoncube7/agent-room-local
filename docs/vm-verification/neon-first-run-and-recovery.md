@@ -11,12 +11,12 @@
 
 | ID | 시나리오 | 우선순위 | 기준 스냅샷 | 상태 |
 |---|---|---|---|---|
-| **FR-1** | ZIP 미리보기 창 안에서 `Agent Room.exe` 바로 실행 | P0 (최우선) | `S0` | 미검증 |
-| **FR-2** | 인터넷 다운로드(MOTW) + SmartScreen 첫 실행 | P0 (최우선) | `S0` | 미검증 |
-| **FR-3** | Node.js 24 미설치 / 24 미만 안내 팝업 및 설치 직후 재실행 | P0 (최우선) | `S0` | 미검증 |
-| **FR-4** | OneDrive 동기화 폴더 · 쓰기 불가(`Program Files`) 경로 경고 | P1 (높음) | `S0` | 미검증 |
-| **FR-5** | 한글·공백 포함 경로 정상 기동 (`local/rooms.db` 생성) | P1 (높음) | `S0` | 미검증 |
-| **FR-6** | 허브(`node.exe`) 강제 종료 후 WebView2 상단 `⟳` 재기동 버튼 | P1 (높음) | `S1` (첫 답변 완료 사본) | 미검증 |
+| **FR-1** | ZIP 미리보기 창 안에서 `Agent Room.exe` 바로 실행 | P0 (최우선) | `S0` | 통과 |
+| **FR-2** | 인터넷 다운로드(MOTW) + SmartScreen 첫 실행 | P0 (최우선) | `S0` | 부분 통과 (`curl` 다운로드라 MOTW/SmartScreen은 미발생, Defender 미격리·정상 기동 확인) |
+| **FR-3** | Node.js 24 미설치 / 24 미만 안내 팝업 및 설치 직후 재실행 | P0 (최우선) | `S0` | 통과 |
+| **FR-4** | OneDrive 동기화 폴더 · 쓰기 불가(`Program Files`) 경로 경고 | P1 (높음) | `S0` | 통과 |
+| **FR-5** | 한글·공백 포함 경로 정상 기동 (`local/rooms.db` 생성) | P1 (높음) | `S0` | 통과 |
+| **FR-6** | 허브(`node.exe`) 강제 종료 후 WebView2 상단 `⟳` 재기동 버튼 | P1 (높음) | `S1` (첫 답변 완료 사본) | 통과 (`S0+Node` 앱 창에서 확인) |
 
 ---
 
@@ -78,9 +78,9 @@
 
 | ID | 실행 일시 | VM OS 빌드 | 결과 (통과/실패/미검증) | 화면 단계 · 실패 메시지 · 관련 로그 (`update.log`, `hub-errors.log` 등) |
 |---|---|---|---|---|
-| FR-1 | - | - | 미검증 | - |
-| FR-2 | - | - | 미검증 | - |
-| FR-3 | - | - | 미검증 | - |
-| FR-4 | - | - | 미검증 | - |
-| FR-5 | - | - | 미검증 | - |
-| FR-6 | - | - | 미검증 | - |
+| FR-1 | 2026-12-09 | 10.0.26300.0 | 통과 | `v1.0.93` 공식 ZIP SHA-256(`b4784c3d...adddb5c8`) 검증 후 `%TEMP%\Temp1_Agent-Room-v1.0.93-Windows.zip\Agent-Room\Agent Room.exe` 단독 실행 시 `Agent Room - 압축 해제 필요` 팝업(`start.ps1 파일을 찾을 수 없습니다...`) 즉시 표시 확인 (`E:\VMs\shots\s17.png`) |
+| FR-2 | 2026-12-09 | 10.0.26300.0 | 부분 통과 | `C:\Agent-Room` 압축 해제 후 `Agent Room.exe` 정상 기동 및 Defender 미격리 확인 (`E:\VMs\shots\s24.png`). (`curl.exe` 다운로드라 MOTW SmartScreen 경고는 미발생) |
+| FR-3 | 2026-12-09 | 10.0.26300.0 | 통과 | Node 미설치 상태에서 `Node.js 없음 (24+ 필요)` 및 `Agent Room - Node.js 24+ 필요` 팝업 → Edge `nodejs.org/ko` 열림 확인 (`s24~s27.png`). `node-v24.24.0-x64.msi` 설치 직후 재부팅/`explorer.exe` 재시작 없이 즉시 재실행 시 `Node.js v24 ✓` 감지 및 WebView2 앱 창(`채팅방을 선택하세요`) 정상 기동 확인 (`s37~s39.png`) |
+| FR-4 | 2026-12-09 | 10.0.26300.0 | 통과 | `C:\Users\tester\OneDrive\Agent-Room`에서 `⚠ OneDrive 동기화 폴더에서 실행 중입니다...` 경고 확인 (`s42.png`), `icacls` 쓰기 차단 폴더(`C:\ROTest\Agent-Room\app`)에서 `⚠ 현재 폴더에 쓰기 권한이 없습니다...` 경고 확인 (`s43.png`) |
+| FR-5 | 2026-12-09 | 10.0.26300.0 | 통과 | `C:\테스트 폴더\에이전트 룸\Agent-Room`에서 앱 창 정상 기동(`s46.png`) 및 `app\local\rooms.db`, `app\local\hub.json` 생성 `True` 확인 (`s47.png`) |
+| FR-6 | 2026-12-09 | 10.0.26300.0 | 통과 | `S0+Node`에서 `v1.0.93` WebView2 창을 연 뒤 `node.exe`를 강제 종료(`앱 서버에 다시 연결하는 중이에요...`, `s52.png`)하고 `#side-foot`의 `⟳`(`#hub-restart-btn`) 클릭 → 확인 창(`Agent Room 허브를 지금 재기동할까요?`, `s55.png`) 승인 시 새 콘솔 창 없이 허브가 재기동·재연결되고 안내 배너가 사라짐을 확인 (`s56~s57.png`) |

@@ -605,10 +605,12 @@ function createStreamHost(provider,file,prefix,args,project,session,persistent=f
           },
           poll(){
             if(turn.closing||active!==turn)return;
-            try{turn.pull(inboxFile);}catch(error){if(error.code==='ENOENT'){turn.closing=true;if(persistent)finishTurn(turn);else child.stdin.end();return;}}
-            const stale=turn.done>0&&Date.now()-turn.lastEvent>90000;
+            if(turn.done===0){
+              try{turn.pull(inboxFile);}catch(error){if(error.code==='ENOENT'){turn.closing=true;if(persistent)finishTurn(turn);else child.stdin.end();return;}}
+            }
+            const stale=turn.done>0&&Date.now()-turn.lastEvent>(turn.parts.length?5000:90000);
             if(turn.done<turn.sent&&!stale)return;
-            if(inboxFile){
+            if(inboxFile&&turn.done===0){
               try{fs.renameSync(inboxFile,closingFile);}catch(error){if(error.code==='ENOENT'){turn.closing=true;if(persistent)finishTurn(turn);else child.stdin.end();}return;}
               try{turn.pull(closingFile);}catch{}
               if(turn.done<turn.sent&&!stale){try{fs.renameSync(closingFile,inboxFile);}catch{turn.closing=true;if(persistent)finishTurn(turn);else child.stdin.end();}return;}

@@ -35,11 +35,11 @@ async function test(){
  alerts.forEach(alert=>{alert.closed=false});notificationContext.document.hidden=true;
  await vm.runInContext("syncRemoteNotifications('r1',[{id:'active'}])",notificationContext);
  assert.deepEqual(alerts.map(alert=>alert.closed),[false,false,false,true,false]);
- const approvalStart=html.indexOf(' appBox.replaceChildren(...(lastSnap?.approvals||[])');
+ const approvalStart=html.indexOf(' const visibleApprovals=(lastSnap?.approvals||[])');
  const approvalEnd=html.indexOf('\n}',approvalStart);
  assert(approvalStart>=0&&approvalEnd>approvalStart);
  const approvalBox=new Element(),approvalSent=[];
- const approvalContext=vm.createContext({appBox:approvalBox,lastSnap:{approvals:[{id:'a1',room:'r1',name:'A',tool:'Bash',input:'cmd',rule:'Bash:node'},{id:'a2',room:'r1',name:'B',tool:'Edit',input:'file'}]},selected:'r1',lastRooms:[{id:'r1',name:'Room'}],optimisticHidden:new Set(),controlRequests:new Map(),document:{createElement:t=>new Element(t)},el:(t,v)=>Object.assign(new Element(t),{textContent:v||''}),sendControl:(payload,key)=>approvalSent.push({payload,key})});
+ const approvalContext=vm.createContext({appBox:approvalBox,lastApprovalsKey:'',lastSnap:{approvals:[{id:'a1',room:'r1',name:'A',tool:'Bash',input:'cmd',rule:'Bash:node'},{id:'a2',room:'r1',name:'B',tool:'Edit',input:'file'}]},selected:'r1',lastRooms:[{id:'r1',name:'Room'}],optimisticHidden:new Set(),controlRequests:new Map(),document:{createElement:t=>new Element(t)},el:(t,v)=>Object.assign(new Element(t),{textContent:v||''}),sendControl:(payload,key)=>approvalSent.push({payload,key})});
  vm.runInContext(html.slice(approvalStart,approvalEnd),approvalContext);
  const [withRule,withoutRule]=approvalBox.children;
  assert.equal(withRule.children.at(-1).children.length,3);assert.equal(withoutRule.children.at(-1).children.length,2);
