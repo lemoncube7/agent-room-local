@@ -1545,8 +1545,8 @@ const sseClients=new Set();
 const wsClients=new Set();
 const quotaNotices=[];
 let sseTimer=null;
-function addQuotaNotice(room,provider,names,message){
-  quotaNotices.push({id:randomUUID(),room,provider,names,message,at:Date.now()});
+function addQuotaNotice(room,provider,names,message,rooms=[room]){
+  quotaNotices.push({id:randomUUID(),room,rooms,provider,names,message,at:Date.now()});
   while(quotaNotices.length>30)quotaNotices.shift();
   notifyStateChange();
 }
@@ -4610,7 +4610,7 @@ function state(roomId=null,options={}){
   const recentPublic=messages.filter(m=>!m.recipient&&!m.retracted&&(m.remote_source||m.request?.startsWith('remote:'))).slice(-40);
   const deliveryHistory=recentPublic.length?all('SELECT h.seq,m.name,h.state,h.at FROM delivery_history h JOIN members m ON m.id=h.member WHERE h.seq IN ('+recentPublic.map(()=>'?').join(',')+') ORDER BY h.id DESC LIMIT 320',...recentPublic.map(m=>m.seq)).reverse():[];
   const updateProgress=readUpdateStatus(updateLog,version,updatePending,updateTarget);
-  return {questions:all("SELECT q.id,q.room,q.question,q.options,q.kind,q.created,m.name FROM agent_questions q JOIN members m ON m.id=q.member AND m.room=q.room JOIN rooms r ON r.id=q.room WHERE q.answered IS NULL AND m.state='approved' ORDER BY q.created,q.rowid"),dbIssue:startupDbIssue,deliveryHistory,version,uiStamp:readUiStamp(),openMode:readLauncherMode(),project:readActiveProject(),recentProjects:readRecentProjects(),approvals:[...approvals.values()].filter(item=>item.state==='pending').map(({id,room,name,tool,input,rule,created})=>({id,room,name,tool,input,rule,created})),approvalRules:all('SELECT member,rule FROM approval_rules'),approvalLogs:includeLogs?(scoped?all('SELECT * FROM approval_logs WHERE room=? ORDER BY created DESC LIMIT 100',scoped):all('SELECT * FROM approval_logs ORDER BY created DESC LIMIT 100')):[],limits:readLimits(),serviceStatus:readServiceStatus(),quotaNotices:quotaNotices.filter(n=>(!scoped||n.room===scoped)&&Date.now()-n.at<3600000),ranking:all('SELECT room,enabled,mode,main_member,judge_provider,judge_model,judge_effort,judge_prompt FROM room_ranking'),replyPlans,remoteConfigured:remoteConfigured(),directSeenAt,appSettings:readAppSettings(),cliSetup:cliSetupState(),gitBash:gitBashState(),restartRecovery:restartRecovery.at?{at:restartRecovery.at,items:restartRecovery.items.map(({seq,member})=>{const d=one('SELECT state FROM deliveries WHERE seq=? AND member=?',seq,member)?.state||'';return {seq,name:one('SELECT name FROM members WHERE id=?',member)?.name||'에이전트',status:d==='answered'?'done':['failed','start_failed','retracted'].includes(d)?'failed':['queued','working','submitting','accepted','uncertain'].includes(d)?'running':'done'};})}:null,remoteShareAll:Boolean(one('SELECT share_all FROM remote_options LIMIT 1')?.share_all),remoteRooms:selectedRemoteRooms(),remoteSync:remoteSyncState(),mesh:getMeshStatus(),taskCopies:handoff.copies(scoped),tasks:handoff.list(scoped),jobs:jobsForState(scoped),updateStatus:updateProgress.detail||null,updateProgress,rooms:all('SELECT rooms.*,m.latest_incoming_seq FROM rooms LEFT JOIN (SELECT room,MAX(seq) AS last_seq,MAX(CASE WHEN author<>\'human:\'||room AND author NOT LIKE \'system:%\' AND retracted=0 AND request NOT LIKE \'receipt:%\' AND request NOT LIKE \'interim:%\' AND request NOT LIKE \'progress:%\' AND request NOT LIKE \'coord:%\' AND request NOT LIKE \'coord-summary:%\' THEN seq END) AS latest_incoming_seq FROM messages GROUP BY room) m ON m.room=rooms.id ORDER BY COALESCE(m.last_seq,0) DESC, rooms.rowid DESC').map(room=>({...room,default_workspace:isDefaultRoomWorkspace(room)})),
+  return {questions:all("SELECT q.id,q.room,q.question,q.options,q.kind,q.created,m.name FROM agent_questions q JOIN members m ON m.id=q.member AND m.room=q.room JOIN rooms r ON r.id=q.room WHERE q.answered IS NULL AND m.state='approved' ORDER BY q.created,q.rowid"),dbIssue:startupDbIssue,deliveryHistory,version,uiStamp:readUiStamp(),openMode:readLauncherMode(),project:readActiveProject(),recentProjects:readRecentProjects(),approvals:[...approvals.values()].filter(item=>item.state==='pending').map(({id,room,name,tool,input,rule,created})=>({id,room,name,tool,input,rule,created})),approvalRules:all('SELECT member,rule FROM approval_rules'),approvalLogs:includeLogs?(scoped?all('SELECT * FROM approval_logs WHERE room=? ORDER BY created DESC LIMIT 100',scoped):all('SELECT * FROM approval_logs ORDER BY created DESC LIMIT 100')):[],limits:readLimits(),serviceStatus:readServiceStatus(),quotaNotices:quotaNotices.filter(n=>(!scoped||(n.rooms||[n.room]).includes(scoped))&&Date.now()-n.at<3600000),ranking:all('SELECT room,enabled,mode,main_member,judge_provider,judge_model,judge_effort,judge_prompt FROM room_ranking'),replyPlans,remoteConfigured:remoteConfigured(),directSeenAt,appSettings:readAppSettings(),cliSetup:cliSetupState(),gitBash:gitBashState(),restartRecovery:restartRecovery.at?{at:restartRecovery.at,items:restartRecovery.items.map(({seq,member})=>{const d=one('SELECT state FROM deliveries WHERE seq=? AND member=?',seq,member)?.state||'';return {seq,name:one('SELECT name FROM members WHERE id=?',member)?.name||'에이전트',status:d==='answered'?'done':['failed','start_failed','retracted'].includes(d)?'failed':['queued','working','submitting','accepted','uncertain'].includes(d)?'running':'done'};})}:null,remoteShareAll:Boolean(one('SELECT share_all FROM remote_options LIMIT 1')?.share_all),remoteRooms:selectedRemoteRooms(),remoteSync:remoteSyncState(),mesh:getMeshStatus(),taskCopies:handoff.copies(scoped),tasks:handoff.list(scoped),jobs:jobsForState(scoped),updateStatus:updateProgress.detail||null,updateProgress,rooms:all('SELECT rooms.*,m.latest_incoming_seq FROM rooms LEFT JOIN (SELECT room,MAX(seq) AS last_seq,MAX(CASE WHEN author<>\'human:\'||room AND author NOT LIKE \'system:%\' AND retracted=0 AND request NOT LIKE \'receipt:%\' AND request NOT LIKE \'interim:%\' AND request NOT LIKE \'progress:%\' AND request NOT LIKE \'coord:%\' AND request NOT LIKE \'coord-summary:%\' THEN seq END) AS latest_incoming_seq FROM messages GROUP BY room) m ON m.room=rooms.id ORDER BY COALESCE(m.last_seq,0) DESC, rooms.rowid DESC').map(room=>({...room,default_workspace:isDefaultRoomWorkspace(room)})),
     sharedRooms:sharedRoomState(),
     members,
     messages,
@@ -5796,23 +5796,35 @@ function onHubListening(){
   setInterval(refreshStatus,5*60*1000).unref();
   // When an agent whose quota hit 0% becomes usable again, post one notice per room. Room messages reach the
   // local app (notifications) and the remote Site through the relay; no agent is woken by it.
-  const exhaustedMembers=new Set();
+  // @arch 03#사용량-한도-복구-알림
+  // One notice per provider (not per room: an agent kind sits in several rooms, and each room used to get its own
+  // alert), only after the limit was really out for 10 minutes, and at most once an hour per provider. A 5-hour
+  // window sitting at the edge flips between "out" and "back" on every refresh, which used to alert each time (seq 6489).
+  const exhaustedMembers=new Map(); // member → exhausted since
+  const quotaNoticeAt=new Map();     // provider → last recovery notice
   setInterval(()=>{
     try{
       const recovered=new Map();
       for(const m of all("SELECT m.id,m.room,m.name,m.paused,c.provider FROM members m JOIN cli_sessions c ON c.member=m.id WHERE m.state='approved'")){
-        if(quotaExhausted(m.id)){exhaustedMembers.add(m.id);markQuotaPaused(m.id,m.room);continue;}
-        if(exhaustedMembers.delete(m.id)){
-          const key=m.room+'\n'+m.provider;
-          if(!recovered.has(key))recovered.set(key,{room:m.room,provider:m.provider,names:[]});
-          recovered.get(key).names.push(m.name);
+        if(quotaExhausted(m.id)){if(!exhaustedMembers.has(m.id))exhaustedMembers.set(m.id,Date.now());markQuotaPaused(m.id,m.room);continue;}
+        const since=exhaustedMembers.get(m.id);
+        if(since!==undefined){
+          exhaustedMembers.delete(m.id);
+          if(!m.paused){
+            if(!recovered.has(m.provider))recovered.set(m.provider,{provider:m.provider,rooms:new Set(),names:new Set(),longest:0});
+            const entry=recovered.get(m.provider);
+            entry.rooms.add(m.room);entry.names.add(m.name);entry.longest=Math.max(entry.longest,Date.now()-since);
+          }
         }
         // One briefing turn replaces the old card-only recovery and the item-by-item queue replay.
         if(quotaPaused.has(m.id)&&(cliCooldown.get(m.id)||0)<=Date.now()&&resumeAfterQuota(m.id))setImmediate(dispatchQueuedTurns);
       }
       for(const id of quotaPaused.keys())if(!one("SELECT 1 FROM members WHERE id=? AND state='approved'",id))quotaPaused.delete(id);
-      for(const {room,provider,names} of recovered.values()){
-        addQuotaNotice(room,provider,names,(providerNames[provider]||provider)+' 사용량 한도가 돌아왔어요. '+names.join(', ')+' 다시 응답할 수 있어요.');
+      for(const {provider,rooms,names,longest} of recovered.values()){
+        if(longest<10*60*1000||Date.now()-(quotaNoticeAt.get(provider)||0)<60*60*1000)continue;
+        quotaNoticeAt.set(provider,Date.now());
+        const list=[...names];
+        addQuotaNotice([...rooms][0],provider,list,(providerNames[provider]||provider)+' 사용량 한도가 돌아왔어요. '+list.slice(0,4).join(', ')+(list.length>4?' 외 '+(list.length-4)+'명':'')+' 다시 응답할 수 있어요.',[...rooms]);
       }
     }catch(error){console.error('quota recovery check failed: '+error.message);}
   },60*1000).unref();

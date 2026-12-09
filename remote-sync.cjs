@@ -99,7 +99,7 @@ async function main(){
         desktops:state.mesh?.enabled&&allowed.has(state.mesh.room)?{room:state.mesh.room,host:state.mesh.hostNodeId,tasks:(state.tasks||[]).filter(t=>t.room===state.mesh.room&&t.status!=='done').slice(0,40).map(({id,title,next,owner_node,status,revision})=>({id,title,next,owner_node,status,revision})),nodes:state.mesh.nodes.map(({node_id,label,last_seen,report})=>({node_id,label,last_seen,report}))}:null,
         limits:state.limits||{},
         serviceStatus:state.serviceStatus||{},
-        quotaNotices:(state.quotaNotices||[]).filter(n=>allowed.has(n.room)),
+        quotaNotices:(state.quotaNotices||[]).filter(n=>(n.rooms||[n.room]).some(room=>allowed.has(room))),
         ranking:(state.ranking||[]).filter(r=>allowed.has(r.room)).map(({room,enabled,mode,main_member})=>({room,enabled,mode,main_member})),
         workModes:state.rooms.filter(room=>allowed.has(room.id)).map(({id,work_mode})=>({room:id,workMode:work_mode==='chat'?'chat':'dev'})),
         // Direct (LAN/tunnel) links so the signed-in phone page can switch to the PC path without manual pasting.

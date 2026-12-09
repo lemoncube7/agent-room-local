@@ -386,3 +386,9 @@ stateDiagram-v2
   UnitCreated --> Closed: [[CLOSE: 보고]]
   Closed --> CardAndDoc: [[ARCH: 영역|제목|요약|파일|Mermaid]]
 ```
+
+
+## 사용량 한도 복구 알림
+- 한도가 0%에 도달한 에이전트가 복구될 때 방마다·폴링마다 알림이 중복 폭주하는 것을 막기 위해, 허브(`hub.cjs` `onHubListening`의 1분 주기 점검)는 **제공자(provider)당 1건**으로 모든 방의 복구 에이전트를 합쳐 `addQuotaNotice`를 호출합니다.
+- 경계값 흔들림(5시간 한도 0%↔양수 반복) 오탐을 막기 위해 **최소 10분 이상** 소진 상태가 유지된 뒤 복구된 경우에만 알리고, 같은 제공자에 대해서는 **최소 1시간 쿨다운**을 둡니다. 일시정지(`paused`)된 에이전트는 복구 알림 대상에서 제외합니다.
+- `remote-sync.cjs`와 `/state`의 `scoped` 필터는 `n.rooms || [n.room]` 배열로 방 포함 여부를 판정합니다.
