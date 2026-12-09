@@ -1,7 +1,7 @@
 # 원격 접속, 직결 터널, Cloudflare 자동 설정, Web Push
 
 - 협업 작업의 완료는 중계 스냅샷의 `jobs[].summarySeq`로 감지한다. Site는 방과 작업 ID를 D1에 기록해 같은 완료 알림의 중복 발송을 막고, 여러 PC의 스냅샷에서 작업 목록을 합친다. 발송 전에 기록하므로 푸시 서비스 호출이 실패하면 해당 완료 알림은 자동 재시도하지 않는다.
-- **원격 작업 카드 (`remote-site/page.html` `renderRemoteJobs`):** PC와 같은 신용카드 비율 카드 격자다. 협업 작업(`snapshot.jobs`)과, 스냅샷에 `tasks`가 있으면 일반 작업 카드를 함께 보여 준다(현재 중계 스냅샷은 `tasks`를 보내지 않아 협업 작업만 보이며, `tasks`는 허브가 추가하면 자동으로 나타난다). 카드를 누르면 상세 시트(좁은 화면은 아래 시트, 900px 이상은 오른쪽 패널)가 열린다. 작업 중 칩을 누르면 `members[].progress.activity`로 같은 시트에 작업 기록 타임라인을 보여 준다. PC의 파일 경로는 원격에서 열 수 없어 안내 문구만 보인다. ESC와 바깥 클릭으로 시트와 `<dialog>`가 닫히며(입력 중인 글이 있는 창은 ESC만), 규칙은 PC와 같다. Site 버전은 `release.json`의 `siteVersion` 1.0.33이다.
+- **원격 작업 카드 (`remote-site/page.html` `renderRemoteJobs`):** PC와 같은 신용카드 비율 카드 격자다. 협업 작업(`snapshot.jobs`)과, 스냅샷에 `tasks`가 있으면 일반 작업 카드를 함께 보여 준다(현재 중계 스냅샷은 `tasks`를 보내지 않아 협업 작업만 보이며, `tasks`는 허브가 추가하면 자동으로 나타난다). 카드를 누르면 상세 시트(좁은 화면은 아래 시트, 900px 이상은 오른쪽 패널)가 열린다. 작업 중 칩을 누르면 항상 같은 시트에 그 에이전트의 실시간 출력(`progress.preview`)과 작업 기록 타임라인(`progress.activity`)을 보여 준다(에이전트 패널을 열지 않는다). PC의 파일 경로는 원격에서 열 수 없어 안내 문구만 보인다. ESC와 바깥 클릭으로 시트와 `<dialog>`가 닫히며(입력 중인 글이 있는 창은 ESC만), 규칙은 PC와 같다. Site 버전은 `release.json`의 `siteVersion` 1.0.34이다.
 
 - **푸시 미리보기:** 답변·승인·질문 알림에 방과 항목 ID를 넣는다. 서비스 워커는 받은 미리보기를 별도 캐시에 보관하고 열린 화면에 전달한다. 화면은 먼저 Site 기록과 현재 승인·질문 상태를 조회해 실제 항목으로 교체한다. 미리보기는 채팅 조회 커서에 포함하지 않고 실제 승인·질문 조작도 서버 상태에서만 연다.
 
@@ -156,3 +156,16 @@ sequenceDiagram
 - **원격 에이전트 권한 변경:** `edit_agent`/`new_agent` 제어 경로에 `permission`(`read`/`dev`/`dev_net`/`full`) 추가.
 - **푸시 알림 자동 닫기 & 바로 처리:** `push.mjs`에서 `tag` 일관화 및 `actions`(`approve_once`/`deny`/`reply`) 추가, `pwa.mjs`에서 `agent-room-close-notifications` 자동 닫기 및 `notificationclick` 직접 제어/회신 처리.
 - **모바일 키보드 스크롤 방지:** `interactive-widget=resizes-content` + `visualViewport` `--vvh` 동기화.
+
+## 원격 직결 터널 점검
+
+빠른 터널(`cloudflared` quick tunnel)은 **프로세스는 살아 있는데 Cloudflare 연결만 끊기는** 경우가 있다. 이때 `startDirectTunnel`의 exit 처리는 불리지 않으므로 죽은 주소가 그대로 Site에 실려, 휴대폰은 인터넷이 멀쩡해도 며칠씩 "Site 경유"로 떨어진다(실측: 12-07 07:46 → 12-09 11:25 사이 PC에 직결 요청 0건, 업데이트 재시작으로 새 주소를 받자마자 회복).
+
+| 파일 | 함수 | 역할 |
+|---|---|---|
+| `hub.cjs` | `checkDirectTunnel` | 2분마다 자기 공개 주소(`/api/room/direct?tunnel-check=1`)를 바깥에서 호출. 허브가 직접 답한 상태코드(401·403·200 등)는 정상, Cloudflare 오류(502~504, 521~524, 530)나 시간초과는 실패 |
+| `hub.cjs` | `startDirectTunnel` | 새 주소를 받으면 실패 횟수를 0으로 돌리고 `remote-connection.log`에 `터널 주소 발급`을 남김 |
+
+- 3회 연속 실패(약 6분)면 `tunnelProc`를 끄고, 기존 exit 처리가 즉시 새 터널을 띄워 새 주소를 Site에 다시 올린다.
+- 모든 점검 결과는 `local/remote-connection.log`에 `터널 점검 실패 n/3`, `터널 점검 회복`, `터널 재시작`으로 남는다.
+- 휴대폰 쪽 GET 직결 탐색 시간초과는 4초(3G 왕복 지연 550ms에서도 TLS+요청이 들어가도록).

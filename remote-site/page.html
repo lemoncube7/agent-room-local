@@ -772,7 +772,9 @@ function rjobFillSheet(model){
   agentHead.append(rjobNode('span','rjob-badge st-running','작업 기록'),close);
   box.append(agentHead,rjobNode('h3','rjob-sheet-title',model.title));
   if(model.status)box.append(rjobNode('p','rjob-text',model.status));
-  box.append(model.activity.length?rjobTimeline(model.activity):rjobNode('p','rjob-text','아직 기록이 없어요. 허브가 작업 기록을 보내면 여기에 시간순으로 표시돼요.'));
+  if(model.preview)box.append(rjobSection('실시간 출력',rjobNode('p','rjob-text',model.preview.slice(-4000)),true));
+  if(model.activity.length)box.append(rjobSection('작업 기록',rjobTimeline(model.activity),true));
+  else if(!model.preview)box.append(rjobNode('p','rjob-text','아직 보여 줄 출력이 없어요. 에이전트가 출력을 내면 여기에 표시돼요.'));
   return;
  }
  box.dataset.status=model.state;
@@ -845,7 +847,7 @@ function agentActivityModel(memberId){
  const member=(lastSnap?.members||[]).find(m=>m.id===memberId);if(!member)return null;
  const progress=member.progress||{};
  return {source:'agent',key:'agent:'+memberId,title:member.name+' · 작업 기록',status:[progress.task,progress.step].filter((v,i,a)=>v&&a.indexOf(v)===i).join(' · '),
-  activity:Array.isArray(progress.activity)?progress.activity:[]};
+  preview:typeof progress.preview==='string'?progress.preview:'',activity:Array.isArray(progress.activity)?progress.activity:[]};
 }
 function openAgentActivity(memberId){
  const model=agentActivityModel(memberId);if(!model)return;
@@ -965,7 +967,7 @@ function renderPanel(){
    const dot=document.createElement('i');
    const txt=el('span',b.name+' · '+(b.progress?.task||b.progress?.step||'작업 중…')+(sec>=2?' ('+sec+'초)':''));
    chip.append(dot,txt);
-   chip.onclick=()=>{if(Array.isArray(b.progress?.activity)&&b.progress.activity.length){openAgentActivity(b.id);return;}if(mobileView())openMobilePane('agents');else showAgentPanel(true);};
+   chip.onclick=()=>openAgentActivity(b.id);
    return chip;
   }));
  }
@@ -1668,7 +1670,7 @@ try{directLink=parseDirectLink(localStorage.getItem(directSettingsKey)||'');}cat
 let autoLinks=[],autoIdx=0;
 function adoptAutoLinks(list){
  const next=[];for(const item of Array.isArray(list)?list:[]){try{next.push(parseDirectLink(item.url));}catch{}}
- if(next.map(String).join()!==autoLinks.map(String).join()){autoLinks=next;autoIdx=0;resetDirectRetry();}
+ if(next.map(String).join()!==autoLinks.map(String).join()){autoLinks=next;autoIdx=0;resetDirectRetry();if(typeof showDirectSettings==='function')showDirectSettings();}
 }
 const allDirectCandidates=()=>{
  const seen=new Set(),out=[];
@@ -1715,7 +1717,7 @@ function resetDirectRetry(){
 }
 async function tryDirectLink(link,qs,options,signal){
  const directUrl=new URL('/api/room/direct'+qs,link.origin);
- const probe=AbortSignal.timeout(options.method==='POST'?5000:2200);
+ const probe=AbortSignal.timeout(options.method==='POST'?5000:4000);
  try{
   const response=await fetch(directUrl,{
    ...options,headers:{...options.headers,Authorization:'Bearer '+link.searchParams.get('key')},
@@ -1795,7 +1797,7 @@ const directFeedback=document.querySelector('#direct-feedback');
 const removeDirect=document.querySelector('#direct-remove');
 function showDirectSettings(){
  directInput.value='';
- directFeedback.textContent=directLink?'등록된 PC · '+directLink.host:'등록된 PC가 없습니다.';
+ directFeedback.textContent=directLink?'등록된 PC · '+directLink.host:autoLinks.length?'자동 연결된 PC · '+autoLinks[0].host+(autoLinks.length>1?' 외 '+(autoLinks.length-1)+'개':''):'등록된 PC가 없습니다.';
  removeDirect.disabled=!directLink;
 }
 directForm.onsubmit=event=>{
