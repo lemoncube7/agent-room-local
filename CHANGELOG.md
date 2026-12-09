@@ -1,6 +1,8 @@
 # Changelog
 
 ## v1.0.99
+- **작업 중 지시가 바로 전달 (Antigravity):** 네온·수소가 일하는 중에 보낸 지시가 답이 다 끝난 뒤에야 전달되던 문제를 고쳤습니다. 새 지시가 오면 하던 단계를 잠시 멈추고 같은 대화에서 지시를 반영해 이어서 합니다(승인 대기 중에는 멈추지 않음).
+- **같은 지시에 두 번 답하던 문제:** 작업 중 받은 지시를 턴이 끝난 뒤 다시 대기열에 넣어, 에이전트가 같은 메시지에 한 번 더 답하던 문제를 고쳤습니다(Claude·Codex·Antigravity 공통).
 - **업데이트 중단 복구 BOM 버그 수정 (`update.ps1`, `hub.cjs`):** Windows PowerShell 5.1이 `update-in-progress.json`에 UTF-8 BOM(`\uFEFF`)을 붙여 허브 `recoverInterruptedUpdate()`가 조용히 복구를 건너뛰던 실제 VM 검증 버그를 수정했습니다. 이제 `update.ps1`은 BOM 없이 기록하고 `hub.cjs`도 BOM을 제거한 뒤 파싱하며, `flow-regression-test.cjs`에서 BOM 포함 복구를 회귀 검증합니다.
 - **Antigravity CLI 설치 연동 (`hub.cjs`):** `openCliInstall('agy')`가 Desktop 다운로드 페이지 대신 공식 Antigravity CLI 설치 스크립트(`irm https://antigravity.google/cli/install.ps1 | iex`)를 실행해 `%LOCALAPPDATA%\agy\bin\agy.exe`가 설치·자동 감지되도록 고쳤습니다(실패 시 다운로드 페이지 폴백).
 - **미로그인 Codex 오류 진단 개선 (`managed-codex.cjs`):** `~/.codex/auth.json`과 `OPENAI_API_KEY`가 없는 미로그인 상태에서 Codex CLI가 실패할 때 `network` 대신 `auth_expired`(`codex login` 안내)로 정확히 분류합니다.

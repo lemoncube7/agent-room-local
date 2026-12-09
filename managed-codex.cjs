@@ -633,6 +633,7 @@ function createStreamHost(provider,file,prefix,args,project,session,persistent=f
     }
   };
 }
+const ACP_STEER_LIMIT=5;
 function createAcpHost(file,prefix,project,session,model,effort,options={},onExit=null){
   const child=spawn(file,[...prefix,'acp','--stdio'],{cwd:project,windowsHide:HIDE_CONSOLE,env:cliEnv()});
   let nextId=1, buf='', stderr='', alive=true, turnsCompleted=0, sessionId=session||null, active=null;
@@ -759,9 +760,29 @@ function createAcpHost(file,prefix,project,session,model,effort,options={},onExi
       };
       active=turn;
       if(liveFile)try{fs.writeFileSync(liveFile,'1');}catch{}
-      let watchdog;
+      // @arch 03#작업-중-지시
+      // Messages the hub pushes while this turn runs (deliverLive → inbox, one JSON string per line). ACP has no way to
+      // add text to a running prompt, so the turn is paused with session/cancel and resumed in the same session with a
+      // new prompt carrying the messages (seq 6402: Antigravity used to see them only after its whole answer finished).
+      // Messages that arrive just as the answer ends are handed over the same way, so none are left for a second turn.
+      const inboxFile=turnOpts.inboxFile||null;
+      let inboxOffset=0;
+      const readLive=()=>{
+        if(!inboxFile)return [];
+        let data;try{data=fs.readFileSync(inboxFile);}catch{return [];}
+        if(data.length<=inboxOffset)return [];
+        const fresh=data.subarray(inboxOffset), end=fresh.lastIndexOf(10);
+        if(end<0)return [];
+        inboxOffset+=end+1;
+        const out=[];
+        for(const line of fresh.subarray(0,end).toString('utf8').split('\n')){
+          if(!line.trim())continue;
+          try{const value=JSON.parse(line);const text=typeof value==='string'?value:String(value?.text||'');if(text)out.push(text);}catch{}
+        }
+        return out;
+      };
+      let watchdog, steerPoll, steerCount=0;
       try{
-        const promptPromise=rpc('session/prompt',{sessionId,prompt:[{type:'text',text:prompt}]});
         const timeoutPromise=new Promise((_,reject)=>{
           watchdog=setInterval(()=>{
             if(turn.awaitingApproval>0){turn.lastActivity=Date.now();return;}
@@ -774,7 +795,29 @@ function createAcpHost(file,prefix,project,session,model,effort,options={},onExi
           },15000);
           watchdog.unref?.();
         });
-        const res=await Promise.race([promptPromise,timeoutPromise]);
+        let promptText=prompt, res;
+        for(;;){
+          let steered=null;
+          const promptPromise=rpc('session/prompt',{sessionId,prompt:[{type:'text',text:promptText}]})
+            .catch(error=>{if(steered)return {stopReason:'cancelled'};throw error;});
+          steerPoll=setInterval(()=>{
+            if(steered||turn.awaitingApproval>0||steerCount>=ACP_STEER_LIMIT)return;
+            const live=readLive();
+            if(!live.length)return;
+            steered=live;
+            turn.writeProgress('새 지시 반영 중…');
+            send({method:'session/cancel',params:{sessionId}});
+          },1000);
+          steerPoll.unref?.();
+          try{res=await Promise.race([promptPromise,timeoutPromise]);}finally{clearInterval(steerPoll);}
+          if(!steered&&steerCount<ACP_STEER_LIMIT){const late=readLive();if(late.length)steered=late;}
+          if(!steered)break;
+          steerCount++;
+          if(turn.pendingInterim)turn.flushInterim();
+          if(turn.text)turn.needsGap=true;
+          turn.lastActivity=Date.now();
+          promptText=steered.join('\n\n')+'\n\n[Agent Room] The message(s) above arrived while you were working, so your previous step was paused to show them to you now. Take them into account and continue the same task from where you stopped; do not start over. Your final reply should cover the original request and these messages together.';
+        }
         turnsCompleted++;
         const reply=(turn.emittedInterim?turn.pendingInterim.trim():turn.text.trim())||'[[AGENT_ROOM_NO_REPLY]]';
         if(/^\s*⚠?\s*(?:third-party quota reached|quota reached)/i.test(reply))throw diagnoseCliFailure('agy',null,reply);
@@ -784,6 +827,7 @@ function createAcpHost(file,prefix,project,session,model,effort,options={},onExi
       }finally{
         clearTimeout(turn.interimTimer);
         clearInterval(watchdog);
+        clearInterval(steerPoll);
         active=null;
         if(liveFile)fs.rmSync(liveFile,{force:true});
         if(turnOpts.inboxFile)fs.rmSync(turnOpts.inboxFile,{force:true});
@@ -1251,4 +1295,4 @@ function discoverModels(project,provider){
   });
 }
 
-module.exports={_setJudgeHostFactory:fn=>{judgeHostFactory=fn;},_setAgyJudgeCleaner:fn=>{agyJudgeCleaner=fn;},_setAgyJudgeCleanupReporter:fn=>{agyJudgeCleanupReporter=fn;},_judgeTuning:o=>{if(o.gapMs!==undefined)JUDGE_MAX_GAP_MS=o.gapMs;if(o.claudeReuse!==undefined)JUDGE_CLAUDE_REUSE=o.claudeReuse;},runCodex,runWarmTurn,prewarmJudge,runWarmJudge,invalidateWarm,invalidateWarmJudge,closeAllWarm,refreshCodexLimits,refreshAgyLimits,discoverModels,diagnoseCliFailure,cliCommand};
+module.exports={_createAcpHost:(...a)=>createAcpHost(...a),_setJudgeHostFactory:fn=>{judgeHostFactory=fn;},_setAgyJudgeCleaner:fn=>{agyJudgeCleaner=fn;},_setAgyJudgeCleanupReporter:fn=>{agyJudgeCleanupReporter=fn;},_judgeTuning:o=>{if(o.gapMs!==undefined)JUDGE_MAX_GAP_MS=o.gapMs;if(o.claudeReuse!==undefined)JUDGE_CLAUDE_REUSE=o.claudeReuse;},runCodex,runWarmTurn,prewarmJudge,runWarmJudge,invalidateWarm,invalidateWarmJudge,closeAllWarm,refreshCodexLimits,refreshAgyLimits,discoverModels,diagnoseCliFailure,cliCommand};

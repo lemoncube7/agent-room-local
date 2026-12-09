@@ -3089,7 +3089,13 @@ async function cliTurn(participant, prompt, inputSeq){
     cliBusy.delete(participant);
     const pendingLive=liveAcceptedTurns.get(participant);
     liveAcceptedTurns.delete(participant);
-    if(pendingLive?.size&&!draining){
+    // @arch 03#작업-중-지시
+    // A finished turn has already read every live message marked 'accepted': Claude pulls the stream inbox before it
+    // closes, Antigravity pauses and resumes with them (ACP), and Codex marks a steer 'accepted' only after turn/steer
+    // succeeds. Re-queuing them made the agent answer the same message again in a second turn. Only an interrupted
+    // turn puts them back in the queue.
+    const liveConsumed=completedManagedTurn;
+    if(pendingLive?.size&&!draining&&!liveConsumed){
       for(const liveSeq of pendingLive){
         if(liveSeq!==inputSeq)run("UPDATE deliveries SET state='queued' WHERE seq=? AND member=? AND state='accepted'",liveSeq,participant);
       }
