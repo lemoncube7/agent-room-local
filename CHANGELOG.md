@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.0.99
+- **업데이트 중단 복구 BOM 버그 수정 (`update.ps1`, `hub.cjs`):** Windows PowerShell 5.1이 `update-in-progress.json`에 UTF-8 BOM(`\uFEFF`)을 붙여 허브 `recoverInterruptedUpdate()`가 조용히 복구를 건너뛰던 실제 VM 검증 버그를 수정했습니다. 이제 `update.ps1`은 BOM 없이 기록하고 `hub.cjs`도 BOM을 제거한 뒤 파싱하며, `flow-regression-test.cjs`에서 BOM 포함 복구를 회귀 검증합니다.
+- **Antigravity CLI 설치 연동 (`hub.cjs`):** `openCliInstall('agy')`가 Desktop 다운로드 페이지 대신 공식 Antigravity CLI 설치 스크립트(`irm https://antigravity.google/cli/install.ps1 | iex`)를 실행해 `%LOCALAPPDATA%\agy\bin\agy.exe`가 설치·자동 감지되도록 고쳤습니다(실패 시 다운로드 페이지 폴백).
+- **미로그인 Codex 오류 진단 개선 (`managed-codex.cjs`):** `~/.codex/auth.json`과 `OPENAI_API_KEY`가 없는 미로그인 상태에서 Codex CLI가 실패할 때 `network` 대신 `auth_expired`(`codex login` 안내)로 정확히 분류합니다.
+- **VM 검증 결과 기록 (`docs/vm-verification/*.md`):** `AR-Win11` 실기 검증 결과(`S0`·`S0+Node`·`S1`, 첫 실행, 앱 내 자동 업데이트, `setup-check.cjs`, 전역 설정 보존 등)를 반영했습니다.
+
 ## v1.0.98
 - **에이전트가 원격 Site도 업데이트:** 지금까지는 PC 앱만 에이전트가 올리고 원격 Site는 사용자가 업데이트 창에서 눌러야 했습니다. 이제 에이전트가 설치된 PC 앱 버전으로 Site를 바로 배포합니다(기존 Worker·D1·비밀값 유지).
 - **Antigravity 응답 대기 15분:** Antigravity(네온·수소) 무응답 제한을 5분에서 15분으로 늘리고, 사용자 승인을 기다리는 동안은 시간이 흐르지 않게 했습니다. (네온)

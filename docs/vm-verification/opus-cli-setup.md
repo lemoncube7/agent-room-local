@@ -20,7 +20,7 @@
 | C4 | Claude 설치 · winget 실패 → npm | S0+Node에서 winget 원본을 막고(예: `winget source disable winget` 또는 네트워크 정책) 설치 | 창에 "npm으로 설치합니다."가 나오고 `npm install -g @anthropic-ai/claude-code`로 설치된다. 이후 C2처럼 저절로 감지된다 | 같은 곳 | 미검증 |
 | C5 | Claude 설치 · winget 없음 | winget(App Installer)이 없는 VM이나 사용자 | Git 안내 문구(다운로드 주소)가 나오고 npm으로 Claude Code가 설치된다. Git Bash는 ✕로 남고 "Git 설치" 버튼이 다운로드 페이지를 연다 | 같은 곳, `install_cli` provider `git` | 미검증 |
 | C6 | Git Bash 누락 진단 | Claude만 설치되고 Git이 없는 상태에서 첫 메시지 보내기 | 실행이 실패하면 오류가 `git_bash_missing` 전용 안내로 보인다. 자가 진단의 "Git 설치" 버튼을 누르면 설치 창이 열리고, 설치 뒤 ✓로 바뀐다 | `managed-codex.cjs` `diagnoseCliFailure`(수소), `index.html` 진단 버튼 | 미검증 |
-| C7 | 창이 실제로 열리는지 (v1.0.75 detached 수정) | 각각 한 번씩 누른다: Codex·Claude "로그인 열기", "설치 열기", Antigravity "설치 열기"(다운로드 페이지), 메시지의 로컬 파일 링크 | 네 가지 모두 **실제로 창이나 페이지가 뜬다**. 눌렀는데 아무 일도 없으면 실패다. 이 PC(Windows 11 26320)와 **다른 일반 빌드**에서 보는 것이 핵심이다 | `openPowerShellCommand`, `openCliInstall`, `open_file` | 미검증 |
+| C7 | 창이 실제로 열리는지 (v1.0.75 detached 수정) | 각각 한 번씩 누른다: Codex·Claude "로그인 열기", "설치 열기", Antigravity "설치 열기"(다운로드 페이지), 메시지의 로컬 파일 링크 | 네 가지 모두 **실제로 창이나 페이지가 뜬다**. 눌렀는데 아무 일도 없으면 실패다. 이 PC(Windows 11 26320)와 **다른 일반 빌드**에서 보는 것이 핵심이다 | `openPowerShellCommand`, `openCliInstall`, `open_file` | 부분 통과 (Codex 로그인·Antigravity 설치·로컬 파일 열기 통과, Claude 미설치로 미검증) |
 | C8 | 로그인 후 첫 답변 | C2·C3 뒤 로그인하고 새 방에 에이전트를 하나 추가해 "파일은 수정하지 말고 한 줄로 인사해 주세요."를 보낸다 | 3분 안에 **실제 답변**이 방에 보인다. 최초 실행의 약관·폴더 신뢰 창 때문에 멈추면 그 단계를 기록한다 | 전 구간 | 부분 통과 (Antigravity 완료, Codex·Claude 미검증) |
 | C9 | 길잡이가 직접 고치는지 | Claude만 설치되고 Git이 없는 상태에서 길잡이에게 "왜 안 돼?"를 묻는다 | 길잡이가 개발 모드에서 진단을 실행해 Git Bash 누락을 짚고, 설치를 제안하거나 승인 카드로 실행한다. Agent Room 프로그램 파일은 고치지 않는다 | 길잡이 지침(`assistantRoomMemo`) | 미검증 |
 
@@ -45,3 +45,8 @@
   - `node .\setup-check.cjs test-message --provider agy` 1차·2차 실행(`s101~s105.png`):
     - 1차(`s102~s103.png`): `기능 테스트` 방(`759ee674-7805-4574-c949e9494db7f`)과 `Antigravity 테스트` 에이전트(`b9e56917-404f-410b-b2e5-ec59705bab61`) 생성 후 실제 답 `"안녕하세요, Antigravity 테스트입니다! 반갑습니다."` 수신 (`ok:true`, `EXIT:0`).
     - 2차(15초 이상 경과 후, `s104~s105.png`): 같은 방·같은 에이전트를 재사용해 `"안녕하세요, Antigravity 테스트입니다! 무엇을 도와드릴까요?"` 수신 (`ok:true`, `EXIT:0`).
+  - **스냅샷 `S1` 저장:** `S1` 오프라인 스냅샷 저장 완료 (`UUID: b7f08662-6630-4585-a1b8-eca146661111`, `v1.0.94 + Node v24.24.0 + agy 1.5.27 + Codex npm`, Antigravity 첫 답변 완료 상태).
+- **C7 (창·링크 열림, Win11 `10.0.26300.0`) 검증 기록:**
+  - `/control` `open_file`(`Start Agent Room.cmd`, `README.md`) 호출 시 메모장(Notepad) 2창 정상 열림 (`status:200`, `newNotepad=2`).
+  - `/control` `login_provider`(`codex`) + `install_cli`(`agy`) 호출 시 모두 `status:200, started:true`이며 Edge에 `https://auth.openai.com/log-in`과 `Download Google Antigravity` 페이지가 실제로 열림 (`newEdge=2`, `s123.png`). Claude 미설치 상태라 Claude 항목은 미검증.
+- **미로그인 Codex 참고 관찰:** `test-message --provider codex` 실행 시 `EXIT:1`로 실패했으나 `cliError`가 `auth_expired`가 아닌 `code:"network"`(`Codex · CLI가 서비스에 연결하지 못했어요. 인터넷 연결을 확인한 뒤 다시 시도하세요.`)로 분류됨.

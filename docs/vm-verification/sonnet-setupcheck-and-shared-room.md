@@ -25,11 +25,11 @@ VM의 설치 폴더에서 실행한다. 각 명령의 출력 마지막 줄(JSON)
 
 | ID | 절차 | 통과 기준 | 상태 |
 |---|---|---|---|
-| A-1 | 앱을 끈 상태에서 `node setup-check.cjs doctor` | 종료 코드 1, 허브를 먼저 켜라는 안내. 안내대로 켜면 다음 시도에서 접속된다 | 미검증 |
-| A-2 | 앱을 켜고 `doctor`. CLI 0개 → 1개 설치·로그인 순서로 반복. Claude는 Git이 없는 상태도 포함 | 문제마다 "다음에 할 일"이 실제로 해결되는 안내다. 모두 해결하면 종료 코드 0. 화면의 설치 상태와 어긋나지 않는다 | 미검증 |
-| A-3 | `test-message --provider <CLI>`를 설치한 CLI마다 실행. 15초 이상 지난 뒤 한 번 더 | `기능 테스트` 방에 실제 답이 보이고 종료 코드 0. 두 번째는 같은 방·에이전트를 쓴다. 로그인 전에는 3분 안에 원인을 알 수 있게 실패한다 | 미검증 |
-| A-4 | 설치를 맡은 AI의 터미널에서 `adopt-self --provider <CLI>` | 출력된 세션이 **그 AI 자신의 세션**이다(CLI에서 확인). `사용 길잡이` 방에 에이전트가 하나 생긴다. 환경 변수(`CODEX_THREAD_ID`, `CLAUDE_CODE_SESSION_ID`)로 골랐는지 폴더로 골랐는지 기록한다 | 미검증 |
-| A-5 | 같은 폴더에서 세션 두 개를 2분 안에 만들고, 환경 변수 없는 창에서 `adopt-self` | 거부하고 후보를 보여 준다. `--session`을 주면 성공한다. 다시 실행해도 에이전트가 중복되지 않는다 | 미검증 |
+| A-1 | 앱을 끈 상태에서 `node setup-check.cjs doctor` | 종료 코드 1, 허브를 먼저 켜라는 안내. 안내대로 켜면 다음 시도에서 접속된다 | 통과 (`s117.png`, `s100.png`) |
+| A-2 | 앱을 켜고 `doctor`. CLI 0개 → 1개 설치·로그인 순서로 반복. Claude는 Git이 없는 상태도 포함 | 문제마다 "다음에 할 일"이 실제로 해결되는 안내다. 모두 해결하면 종료 코드 0. 화면의 설치 상태와 어긋나지 않는다 | 부분 통과 (Codex·Antigravity 확인 시 `EXIT:0`; CLI 0개·Claude Git 분기 미검증) |
+| A-3 | `test-message --provider <CLI>`를 설치한 CLI마다 실행. 15초 이상 지난 뒤 한 번 더 | `기능 테스트` 방에 실제 답이 보이고 종료 코드 0. 두 번째는 같은 방·에이전트를 쓴다. 로그인 전에는 3분 안에 원인을 알 수 있게 실패한다 | 부분 통과 (`agy` 2회 통과 `EXIT:0`; 미로그인 `codex` `EXIT:1` `network` 실패 확인; 로그인 Codex·Claude 미검증) |
+| A-4 | 설치를 맡은 AI의 터미널에서 `adopt-self --provider <CLI>` | 출력된 세션이 **그 AI 자신의 세션**이다(CLI에서 확인). `사용 길잡이` 방에 에이전트가 하나 생긴다. 환경 변수(`CODEX_THREAD_ID`, `CLAUDE_CODE_SESSION_ID`)로 골랐는지 폴더로 골랐는지 기록한다 | 미검증 (환경 변수 없는 PowerShell에서 `--provider agy`만 시험해 후보 거부 확인) |
+| A-5 | 같은 폴더에서 세션 두 개를 2분 안에 만들고, 환경 변수 없는 창에서 `adopt-self` | 거부하고 후보를 보여 준다. `--session`을 주면 성공한다. 다시 실행해도 에이전트가 중복되지 않는다 | 부분 통과 (`agy` 후보 목록 거부 후 `--session` 지정 1회 합류·2회 `reused:true` 확인; 2분 내 2세션 경합은 미검증) |
 | A-6 | 설치 AI의 창을 **열어 둔 채** 방에서 그 에이전트에게 말을 건다. 이어서 원래 창에도 말을 건다 | 두 쪽의 답과 세션 파일이 깨지지 않으면 통과. 한쪽이 오류·멈춤·갈라진 대화가 되면 실패로 적고 증상을 남긴다 | 미검증 |
 
 ## B. 함께 쓰는 방 (호스트 PC ↔ VM)
@@ -65,3 +65,9 @@ VM 스냅샷 / 네트워크 모드:
 증거(캡처 파일명, 관련 로그 몇 줄 — local/remote-connection.log 등, 비밀값은 가림):
 후속(원인 추정은 추정이라고 표시):
 ```
+
+### AR-Win11 부분 실행 기록 (2026-12-09 · 수소 4)
+- **환경:** `AR-Win11` (Win11 Home `10.0.26300.0`, `C:\OldAR\Agent-Room\app`, `v1.0.94`, `S1` 전후)
+- **A-1 (`s117.png`):** 허브 미실행 상태에서 `node .\setup-check.cjs doctor` → `ECONNREFUSED`, `EXIT:1`, `"ok":false`, 안내 문구 출력 후 앱 기동 시 `EXIT:0`(`s100.png`).
+- **A-3 (`s102~s105.png`):** `test-message --provider agy` 1차·2차(>15초 간격) 모두 `기능 테스트` 방 및 동일 에이전트(`b9e56917-404f-410b-b2e5-ec59705bab61`)로 실제 답변 수신, `EXIT:0`. 미로그인 `codex`는 `EXIT:1` 실패했으나 `cliError.code`가 `auth_expired` 대신 `network`로 기록됨.
+- **A-5:** 환경 변수 없는 PowerShell에서 `adopt-self --provider agy` 호출 시 `ambiguous_session`(`EXIT:1`)으로 거부 후 후보(`a91d0b19-7a07-4f2c-a79d-d8c3a5533804`) 제시. `--session` 지정 1차 `reused:false`(`EXIT:0`), 2차 `reused:true`(`EXIT:0`) 확인.

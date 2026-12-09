@@ -1,7 +1,7 @@
 # VM 검증 계획 · (4) 앱 내 자동 업데이트 (`v1.0.77` / `v1.0.78` → `v1.0.79`)
 
 - **담당:** 수소 4 (`agy/gemini-4-hydrogen-medium`)
-- **상태:** 시나리오 A 통과 (시나리오 B·C 미검증)
+- **상태:** 시나리오 A · C-1(교체 전 실패) 통과 / **시나리오 C-2(중단 복구) 실패** (시나리오 B 미검증)
 - **코드 기준:** `updater.cjs`, `update.ps1`, `index.html` (기존 코드 수정 없음)
 
 ---
@@ -57,8 +57,9 @@
 | A-2. 30초 시작 실패 미발생 및 예약 작업 기동 | 통과 | v1.0.90 → v1.0.94 | 업데이터 정상 시작 및 완료 배너 전환 | 없음 | `E:\VMs\shots\s73~s74.png` |
 | A-3. SHA-256 해시 검증 및 `v1.0.94` 파일 교체 | 통과 | v1.0.90 → v1.0.94 | SHA-256 검증 통과 후 파일 교체 | 없음 | `VERSION=1.0.94`, `update-in-progress.json=False`, `s77.png`, `s79.png` |
 | A-4. 허브 재기동 및 완료 시각 배너 표시 | 통과 | v1.0.90 → v1.0.94 | `업데이트 완료 · v1.0.94 (12. 9. 19:48:18)` / `새 버전으로 앱에 다시 연결됐어요.` (`s74.png`) | 없음 | `/state.version=1.0.94`, `update.log` 마지막 줄 `Agent Room v1.0.94 실행 중입니다.` (`s77.png`) |
-| B-1. 해시 불일치 시 중단 및 기존 설치 유지 | 미검증 | - | - | - | - |
-| C-1. 업데이트 실패 시 오류 안내 및 복구 | 미검증 | - | - | - | - |
+| B-1. 해시 불일치 시 중단 및 기존 설치 유지 | 미검증 | - | - | - | TLS 릴리스 가로채기 환경 없음 (`update.ps1:98`만 코드상 존재) |
+| C-1. 교체 전 업데이트 실패 시 기존 설치 유지 | 통과 | v1.0.94 → v0.0.0(실패) | `업데이트 실패 (Update failed): 원격 서버에서 (404) 찾을 수 없음 오류를 반환했습니다.` | 종료 코드 `1`, 기존 `VERSION=1.0.94` 무손상 유지 | `AR-Win11` `C:\UpdateTest\app` 격리 사본 실행 (21:20 KST) |
+| C-2. 교체 중 중단(`update-in-progress.json`) 허브 재기동 복구 | 실패 | v1.0.94 → v1.0.97(중단) | PowerShell 5.1 `Set-Content -Encoding utf8`이 **UTF-8 BOM**을 기록해 `hub.cjs:5456` `JSON.parse()`가 실패(`catch{return false;}`), `VERSION`이 `9.9.9-broken`으로 남고 마커도 삭제되지 않음 | `UPD_C2_WITH_BOM`: `ver=9.9.9-broken`, `markerExists=True`, `err=NONE` / 대조군(`UPD_C2_NO_BOM`): `ver=1.0.94`, `markerExists=False`, `interrupted-update: restored 1 file(s)` | `update.ps1:145` / `hub.cjs:5456` 별도 수정 카드 필요 (참고: `flow-regression-test.cjs`는 Node가 BOM 없이 써서 놓침) |
 
 ### 상세 실행 메모 (실행 시 채움)
 - **VM 환경 / 빌드:** `AR-Win11` (Windows 11 Home `10.0.26300.0`, `C:\OldAR\Agent-Room`)

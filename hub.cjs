@@ -3175,7 +3175,7 @@ function openCliInstall(provider){
   if(!['codex','claude','agy','git'].includes(provider))throw Error('지원하지 않는 CLI 종류예요.');
   const ps=path.join(process.env.SystemRoot||'C:/Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
   if(provider==='agy'){
-    spawn(ps,['-NoProfile','-Command',"Start-Process 'https://antigravity.google/download'"],{stdio:'ignore',windowsHide:true}).unref();
+    spawn('cmd.exe',['/c','start','""',ps,'-NoExit','-EncodedCommand',Buffer.from("Write-Host 'Antigravity CLI(agy)를 설치합니다...'; try { irm https://antigravity.google/cli/install.ps1 | iex } catch { Write-Host 'CLI 설치에 실패했어요. 다운로드 페이지를 엽니다.'; Start-Process 'https://antigravity.google/download' }",'utf16le').toString('base64')],{cwd:__dirname,stdio:'ignore',windowsHide:true}).unref();
     return true;
   }
   const bundledNpm=path.join(path.dirname(process.execPath),'npm.cmd');
@@ -5455,7 +5455,7 @@ server.on('upgrade',(req,socket)=>{
 function recoverInterruptedUpdate(){
   const marker=path.join(local,'update-in-progress.json');
   let info;
-  try{info=JSON.parse(fs.readFileSync(marker,'utf8'));}catch{return false;}
+  try{info=JSON.parse(fs.readFileSync(marker,'utf8').replace(/^\uFEFF/,''));}catch{return false;}
   if(info.updaterPid&&info.updaterPid!==process.pid&&processAlive(info.updaterPid))return false;
   const backup=String(info.backup||'');
   const tempRoot=path.resolve(os.tmpdir())+path.sep+'agent-room-update-';

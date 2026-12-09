@@ -32,8 +32,8 @@
 
 | 항목 | 상태 | 기록 |
 |---|---|---|
-| 전역 설정과 신뢰 목록 | 미검증 | 파일 존재 여부, 해시 비교 결과, 신뢰 목록 변경 유무와 시점 |
-| `dev`·`dev_net`·원격 권한 | 미검증 | 요청 출처, 선택한 프로필, 시험 파일 생성 여부, 인증 요청 성공 여부 |
+| 전역 설정과 신뢰 목록 | 부분 통과 (`S1` 기준 임의 생성·변경 없음; Codex·Claude 로그인 후 해시 비교는 미검증) | `AR-Win11`(`v1.0.94`, `S1`, 2026-12-09): `Antigravity` 첫 답변(`S1`)·`doctor`·`test-message --provider codex`·`adopt-self` 실행 전후 `%USERPROFILE%\.codex\config.toml` 및 `%USERPROFILE%\.claude.json` 모두 `exists=False`로 임의 생성·수정 없음 확인 (`s117.png`, `PRE_CFG`/`POST_CFG`) |
+| `dev`·`dev_net`·원격 권한 | 미검증 (Codex 로그인 필요) | `AR-Win11`에 Codex 인증이 없어 실제 Codex 파일 쓰기 비교는 미검증(`/control set_room_permission` `dev_net`→`dev` `200 ok:true` 전환만 확인) |
 | 재부팅 후 기존 Worker 업데이트 | 미검증 | 앱/Site 전후 버전, Worker 주소·D1 동일 여부, 시험 메시지 보존과 로그인 결과 |
 | 액세스 토큰 만료 후 갱신 | 미검증 | 수행 시각, 갱신이 필요했던 근거, 재승인 여부와 결과 |
 

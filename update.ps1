@@ -142,7 +142,7 @@ try {
     # Crash marker: if the PC loses power mid-install, the hub restores from this backup on its next start.
     $markerFile = Join-Path $PSScriptRoot 'local/update-in-progress.json'
     [void][IO.Directory]::CreateDirectory((Split-Path -Parent $markerFile))
-    ([ordered]@{ backup = $backup; files = @($files); updaterPid = $PID; from = $oldVersion; to = $Tag } | ConvertTo-Json -Compress) | Set-Content -LiteralPath $markerFile -Encoding utf8
+    [IO.File]::WriteAllText($markerFile, ([ordered]@{ backup = $backup; files = @($files); updaterPid = $PID; from = $oldVersion; to = $Tag } | ConvertTo-Json -Compress), [Text.UTF8Encoding]::new($false))
     foreach ($file in $files) {
         $applied.Add($file)
         $dest = Join-Path $PSScriptRoot $file

@@ -112,7 +112,7 @@ function diagnoseCliFailure(provider,error,diagnostic){
   // re-verified in the app; posting that bare text as a reply hid the cause (seq 6158).
   if(/verification required|verify (?:your|it'?s) (?:account|you)/i.test(diagnostic))
     return failure('auth_expired','계정 확인(Verification Required)이 필요해 응답하지 못했어요.',provider==='agy'?'Antigravity 앱이나 터미널의 agy를 열어 Google 계정 확인을 마친 뒤 다시 보내세요.':'CLI를 직접 열어 계정 확인을 마친 뒤 다시 보내세요.');
-  if(/oauth.{0,35}(?:expired|refresh)|failed to authenticate|not logged in|please log in|authentication failed|not authenticated|login required/i.test(diagnostic))
+  if(/oauth.{0,35}(?:expired|refresh)|failed to authenticate|not logged in|please log in|authentication failed|not authenticated|login required|unauthorized|(?:http|status)\s*401\b|missing.{0,25}(?:api.?key|token|auth|credentials)/i.test(diagnostic))
     return failure('auth_expired','로그인이 만료됐거나 인증에 실패했어요.',provider==='claude'?'터미널에서 claude auth login을 실행한 뒤 다시 보내세요.':provider==='codex'?'터미널에서 codex login을 실행한 뒤 다시 보내세요.':'Antigravity를 열어 로그인한 뒤 다시 보내세요.');
   if(/rate limit|resource_exhausted|usage limit|quota exceeded|third-party quota reached|quota reached|hit your.{0,20}limit|5-hour limit|(?:http|status)\s*429/i.test(diagnostic)){
     const error=failure('usage_limit','요청 또는 사용량 한도에 걸렸어요.','한도 초기화 후 다시 시도하거나 사용 가능한 모델을 선택하세요.');
@@ -127,6 +127,8 @@ function diagnoseCliFailure(provider,error,diagnostic){
   if(['EACCES','EPERM'].includes(error?.code))return failure('access_denied','Windows가 CLI 실행을 차단했어요.','실행 파일과 프로젝트 폴더의 접근 권한을 확인하세요.');
   if(error?.killed||/timed out|timeout/i.test(diagnostic))
     return failure('timeout','제한 시간 안에 응답이 오지 않았어요'+(detail?' ('+detail+')':'')+'.','CLI에서 네트워크와 장시간 작업 여부를 확인한 뒤 다시 시도하세요.');
+  if(provider==='codex'&&!process.env.OPENAI_API_KEY&&!fs.existsSync(path.join(os.homedir(),'.codex','auth.json')))
+    return failure('auth_expired','로그인이 되어 있지 않거나 인증이 만료됐어요.','터미널에서 codex login을 실행한 뒤 다시 보내세요.');
   if(/econn|enotfound|tls handshake|network connection|unable to connect/i.test(diagnostic))
     return failure('network','CLI가 서비스에 연결하지 못했어요.','인터넷 연결을 확인한 뒤 다시 시도하세요.');
   if(/already has an active writer/i.test(diagnostic))

@@ -72,7 +72,8 @@ async function until(fn,ms=20000,label='condition'){
   throw Error('Timed out waiting for '+label);
 }
 function writeMarker(root,{backup,files,updaterPid}){
-  fs.writeFileSync(path.join(root,'local/update-in-progress.json'),JSON.stringify({backup,files,updaterPid,from:'1.0.0',to:'9.9.9'}));
+  // Write with UTF-8 BOM to match Windows PowerShell 5.1 Set-Content -Encoding utf8 output.
+  fs.writeFileSync(path.join(root,'local/update-in-progress.json'),'\uFEFF'+JSON.stringify({backup,files,updaterPid,from:'1.0.0',to:'9.9.9'}));
 }
 const markerPath=root=>path.join(root,'local/update-in-progress.json');
 async function waitHubJson(root){
