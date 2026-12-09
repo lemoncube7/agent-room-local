@@ -290,6 +290,23 @@ function subagentParentCallRules(){
   assert.match(src,/const reportsToParent=Boolean\(row\.parent\)&&!notCallParent&&!questionResult\.asked;/,'default wake-up unless opted out or awaiting user input');
   const gates=(src.match(/reportsToParent/g)||[]).length;
   assert.ok(gates>=4,'parent wake-ups must all depend on reportsToParent (found '+gates+' references)');
+  // Standalone [[AGENT_ROOM_NO_REPLY]] lines mixed with real content must be stripped (while code fences stay intact),
+  // and mirror deduplication must still recognize the reply when tags/NO_REPLY differ (seq 6444/6445).
+  const splitStart=src.indexOf('function splitAgentTagLines');
+  const splitEnd=src.indexOf('\nfunction ',splitStart+10);
+  const mirrorStart=src.indexOf('const stripNoReplyLines=');
+  const mirrorEnd=src.indexOf('\nfunction rememberManagedReply',mirrorStart);
+  assert.ok(splitStart>=0&&mirrorStart>=0&&mirrorEnd>mirrorStart,'stripNoReplyLines/matchesMirroredText missing');
+  const {stripNoReplyLines:stripNoReply,matchesMirroredText:matchMirror}=new Function(
+    src.slice(splitStart,splitEnd)+'\n'+src.slice(start,end)+'\n'+src.slice(mirrorStart,mirrorEnd)+'\nreturn {stripNoReplyLines,matchesMirroredText};'
+  )();
+  assert.equal(stripNoReply('[[AGENT_ROOM_NO_REPLY]]\n[[AGENT_ROOM_NO_REPLY]]\n\n실제 답변입니다.'),'실제 답변입니다.');
+  assert.equal(stripNoReply('[[AGENT_ROOM_NO_REPLY]]\n  [[AGENT_ROOM_NO_REPLY]]  '),'');
+  assert.equal(stripNoReply('```\n[[AGENT_ROOM_NO_REPLY]]\n```'),'```\n[[AGENT_ROOM_NO_REPLY]]\n```');
+  const rec='[[AGENT_ROOM_NO_REPLY]]\n[[AGENT_ROOM_NO_REPLY]]\n\nAR-Win11 창을 바탕화면에 띄우고 로그인 화면을 열어 두었습니다.';
+  const mir='AR-Win11 창을 바탕화면에 띄우고 로그인 화면을 열어 두었습니다.\n\n[[ASK_USER: {"question":"완료하셨나요?","options":["완료"]}]]\n[[NOT_CALL_PARENT]]';
+  assert.equal(matchMirror(mir,rec),true,'mirror must deduplicate even when recorded had NO_REPLY prefix and stripped tags');
+  assert.equal(matchMirror('완전히 다른 새로운 보고입니다. 충분히 긴 문장입니다.',rec),false);
 }
 
 function remoteShareDefaults(){

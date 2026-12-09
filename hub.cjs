@@ -1698,9 +1698,16 @@ function routeAgentReply(room,author,seq,recipient,called,root,wake){
 }
 const sessionMirrorState=new Map();
 const managedReplies=new Map();
+const stripNoReplyLines=text=>splitAgentTagLines(text,line=>/^ {0,3}\[\[AGENT_ROOM_NO_REPLY\]\][ \t]*$/.test(line)).trim();
 function matchesMirroredText(mirrored,recorded){
   if(!mirrored||!recorded)return false;
   if(mirrored===recorded)return true;
+  const clean=t=>stripNoReplyLines(stripParentTags(splitAgentTagLines(String(t||''),line=>/^\s*\[\[(?:WORK|ASK_USER|QUESTION|WITHDRAW_QUESTION|DONE|CONTINUE|WAIT|CALL|NEXT|TO|HANDOFF_[A-Z]+|DELEGATE|SPAWN|AFTER|FORWARD|CHECKLIST|ITEM|CLOSE|ARCH|DECISION)(?::[^\r\n]*)?\]\]\s*$/.test(line)).trim()).text).replace(/\r\n/g,'\n').trim();
+  const a=clean(mirrored), b=clean(recorded);
+  if(!a||!b)return false;
+  if(a===b)return true;
+  if(a.length>=24&&(b.endsWith(a)||b.startsWith(a)))return true;
+  if(b.length>=24&&(a.endsWith(b)||a.startsWith(b)))return true;
   const m=String(mirrored).match(/^([\s\S]*?)\r?\n?<truncated \d+ bytes>\r?\n?([\s\S]*)$/);
   if(!m)return false;
   const [,prefix,suffix]=m;
@@ -2080,7 +2087,7 @@ function mirrorSessionReplies(){
       const recipient=toMatch&&roomPeers.some(p=>p.id===toMatch[1])?toMatch[1]:null;
       if(toMatch&&!recipient){storeMessage(room,memberId,'지정한 수신자를 찾지 못해 답변 전달을 보류했어요.');continue;}
       if(recipient)body=toMatch[2].trim();
-      body=splitAgentTagLines(body,line=>/^\s*\[\[(?:HANDOFF_(?:ACCEPT|DECLINE|COMPLETE|OFFER)|DELEGATE|SPAWN|AFTER|FORWARD)(?::[^\r\n]*)?\]\]\s*$/.test(line)).trim();
+      body=stripNoReplyLines(stripParentTags(splitAgentTagLines(body,line=>/^\s*\[\[(?:HANDOFF_(?:ACCEPT|DECLINE|COMPLETE|OFFER)|DELEGATE|SPAWN|AFTER|FORWARD|ASK_USER|QUESTION|WITHDRAW_QUESTION)(?::[^\r\n]*)?\]\]\s*$/.test(line)).trim()).text);
       ({body}=parseEndTag(body));
       if(!body||body==='[[AGENT_ROOM_NO_REPLY]]')continue;
       const recentCutoff=new Date(Date.now()-30000).toISOString();
@@ -2200,7 +2207,7 @@ function storeInterim(jobId,author,room,sender,text,index,root=null,delegationId
     run("INSERT OR IGNORE INTO members(id,room,name,state) VALUES(?,?,?,'human')",notice,room,'중간 보고 알림');
     storeMessage(room,notice,'⚠ '+(sender||'에이전트')+'의 중간 보고에 있는 '+collected.ignored.map(kind=>'[['+kind+']]').join('·')+'는 실행되지 않습니다. 최종 답변에 다시 써 주세요. ([[CALL]]·[[SPAWN]]만 턴 끝에 실행됩니다)',root);
   }
-  text=acceptDelegationLines(parseEndTag(placeAgentTags(asked.text,interimTags)).body,room,author,delegationId,root);
+  text=stripNoReplyLines(acceptDelegationLines(parseEndTag(placeAgentTags(asked.text,interimTags)).body,room,author,delegationId,root));
   // CALL만 있는 중간 보고도 호출은 전달해야 하므로 본문이 비면 짧은 표시를 넣는다.
   if(!text&&collected.calls.length)text='→ '+collected.calls.map(id=>one('SELECT name FROM members WHERE id=?',id)?.name||id).join(', ')+' 호출';
   if(!text&&!collected.spawns.length)return;
@@ -2926,9 +2933,9 @@ async function cliTurn(participant, prompt, inputSeq){
     }
     // Subagent replies wake the parent unless the reply says [[NOT_CALL_PARENT]].
     const reportsToParent=Boolean(row.parent)&&!notCallParent&&!questionResult.asked;
-    const body=parsed.body;
+    const body=stripNoReplyLines(parsed.body);
     const flowCommand=parseFlowCommand(body);
-    const silent=!body||body==='[[AGENT_ROOM_NO_REPLY]]';
+    const silent=!body;
     run('UPDATE cli_sessions SET thread=?, last_cli_error=?, turns=turns+?, input_tokens=input_tokens+?, output_tokens=output_tokens+?, cost_usd=cost_usd+?, last_usage=?, policy_version=? WHERE member=?',
       result.id,result.issue?JSON.stringify(result.issue):null,result.usage?.turns||1,result.usage?.inputTokens||0,result.usage?.outputTokens||0,result.usage?.costUsd||0,JSON.stringify(result.usage||null),nextPolicyVersion,participant);
     if(result.issue?.code==='auth_expired')openLoginTerminal(session.provider,session.project);
