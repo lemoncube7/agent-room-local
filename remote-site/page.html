@@ -836,7 +836,6 @@ function openRjobSheet(key){
  if(!rjobSheet){
   rjobSheet=rjobNode('div','');rjobSheet.id='rjob-sheet';rjobSheet.setAttribute('role','dialog');rjobSheet.setAttribute('aria-label','작업 상세');
   document.body.append(rjobSheet);
-  document.addEventListener('keydown',event=>{if(event.key==='Escape'&&rjobDetailKey)closeRjobSheet();});
  }
  rjobDetailKey=key;rjobSheet.hidden=false;rjobFillSheet(model);
 }
@@ -862,6 +861,30 @@ function refreshRjobSheet(){
  const model=rjobModels.get(rjobDetailKey);
  if(model)rjobFillSheet(model);else closeRjobSheet();
 }
+// ESC와 바깥(배경) 클릭으로 시트와 <dialog>를 닫는다. 입력 중인 글이 있는 창은 바깥 클릭으로 닫지 않는다(ESC만).
+function rjobHasTypedText(root){
+ return [...root.querySelectorAll('textarea,input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=button]):not([type=submit])')].some(field=>field.value!==field.defaultValue);
+}
+document.addEventListener('keydown',event=>{
+ if(event.key==='Escape'&&rjobDetailKey&&!document.querySelector('dialog[open]')){event.preventDefault();closeRjobSheet();}
+});
+document.addEventListener('click',event=>{
+ const target=event.target;
+ if(!target||!target.closest)return;
+ const dialogs=document.querySelectorAll('dialog[open]');
+ if(dialogs.length){
+  const dialog=dialogs[dialogs.length-1];
+  if(target===dialog&&!dialog.dataset.keep){
+   const box=dialog.getBoundingClientRect();
+   const outside=event.clientX<box.left||event.clientX>box.right||event.clientY<box.top||event.clientY>box.bottom;
+   if(outside&&!rjobHasTypedText(dialog))dialog.close();
+  }
+  return;
+ }
+ if(!rjobDetailKey||!rjobSheet||rjobSheet.hidden)return;
+ if(rjobSheet.contains(target)||target.closest('.rjob-card,.rwork-chip')||!document.body.contains(target))return;
+ closeRjobSheet();
+});
 function renderRemoteJobs(){
  const jobPanel=document.querySelector('#remote-jobs');
  if(!jobPanel)return;

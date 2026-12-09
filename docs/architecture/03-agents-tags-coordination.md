@@ -78,6 +78,7 @@ flowchart LR
 | `hub.cjs` `jobTaskState` | 작업 하나의 실제 상태(진행·막힘·완료) 판정 | handoff_task → 상태·이유 | buildJob |
 | `hub.cjs` `reassignJobTask` | 막힌 작업을 다른 에이전트에게 한 번 넘김 | 작업 → 재배정 메시지 | checkCollabJobs |
 | `hub.cjs` `finishJob` | 완료 요약을 올리고 종료 보고([[CLOSE]])를 요청 | job → 요약 메시지 | checkCollabJobs |
+| `hub.cjs` `sweepStaleTasks` | 담당이 빠졌거나 일시정지된 채 24시간 넘게 멈춘 작업 카드를 자동으로 닫고 이력에 이유를 남김 | handoff_tasks → done + handoff_history | 1분 타이머 |
 
 ## 맥락 자르기
 

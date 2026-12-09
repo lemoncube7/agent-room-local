@@ -4026,6 +4026,27 @@ function finishJob(job){
   setImmediate(dispatchQueuedTurns);
 }
 // @arch 03#협업-작업-흐름
+// @arch 03#협업-작업-흐름
+// Task cards whose owner is gone (disconnected/removed) or paused with no change for a day stayed "open" forever and
+// cluttered the board (tasks #1, #23, #66, #72, #95; seq 6215). Close them with a history note so the record remains.
+const STALE_PAUSED_MS=24*3600*1000;
+function sweepStaleTasks(){
+  if(draining)return;
+  const rows=all("SELECT t.id,t.updated,t.owner,m.state AS mstate,m.paused FROM handoff_tasks t LEFT JOIN members m ON m.id=t.owner WHERE t.status IN ('open','offered','verifying') AND t.owner IS NOT NULL");
+  const now=Date.now(), at=new Date().toISOString();
+  let changed=false;
+  for(const r of rows){
+    const gone=!r.mstate||['disconnected','revoked','removed'].includes(r.mstate);
+    const pausedStale=Number(r.paused)&&now-Date.parse(r.updated||0)>STALE_PAUSED_MS;
+    if(!gone&&!pausedStale)continue;
+    const note=gone?'담당 에이전트가 방에서 빠져 자동 정리':'담당 에이전트가 일시정지된 채 24시간 넘게 변화가 없어 자동 정리';
+    run("UPDATE handoff_tasks SET status='done',revision=revision+1,updated=? WHERE id=? AND status IN ('open','offered','verifying')",at,r.id);
+    run('INSERT INTO handoff_history(task,action,actor,note,created) VALUES(?,?,?,?,?)',r.id,'auto_close_stale','system:hub',note,at);
+    changed=true;
+  }
+  if(changed)notifyStateChange();
+}
+// @arch 03#협업-작업-흐름
 function checkCollabJobs(){
   if(draining)return;
   let changed=false;
@@ -5488,6 +5509,8 @@ function onHubListening(){
   }
   setInterval(()=>{if(!draining){drainOutbox();dispatchRankings();dispatchEventWaits();dispatchQueuedTurns();dispatchDesktop();mirrorSessionReplies();}},1000).unref();
   setInterval(()=>{try{checkCollabJobs();}catch(error){console.error('collab job check failed',error);}},5000).unref();
+  setInterval(()=>{try{sweepStaleTasks();}catch(error){console.error('stale task sweep failed',error);}},60000).unref();
+  setTimeout(()=>{try{sweepStaleTasks();}catch{}},3000).unref();
   let sharedTicks=0;
   setInterval(()=>{
     const pollLegacy=++sharedTicks%5===0;
