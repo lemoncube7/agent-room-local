@@ -2343,7 +2343,8 @@ function storeInterim(jobId,author,room,sender,text,index,root=null,delegationId
   if(!text&&!collected.spawns.length)return;
   let seq=null;
   if(text){
-    const inserted=run('INSERT OR IGNORE INTO messages(room,author,request,body,created,recipient) VALUES(?,?,?,?,?,?)',room,author,'interim:'+jobId+':'+index,text,new Date().toISOString(),privateTo);
+    const requestKey=String(jobId).startsWith('interim:')&&String(jobId).endsWith(':')?jobId+index:'interim:'+jobId+':'+index;
+    const inserted=run('INSERT OR IGNORE INTO messages(room,author,request,body,created,recipient) VALUES(?,?,?,?,?,?)',room,author,requestKey,text,new Date().toISOString(),privateTo);
     if(!inserted.changes)return;
     seq=Number(inserted.lastInsertRowid);
     if(!privateTo)for(const {id} of all("SELECT id FROM members WHERE room=? AND state='approved' AND id<>?",room,author)){
@@ -2764,10 +2765,11 @@ async function cliTurn(participant, prompt, inputSeq){
   const approvalTurn=priorJob?.approvalTurn??agentHost?.meta?.approvalTurn??randomBytes(24).toString('hex');
   let approvalConfig=priorJob?.approvalConfig??path.join(local,randomUUID()+'.approval.json');
   const delegationId=jobId||randomUUID();
+  const interimPrefix=priorJob?.interimPrefix||(priorJob&&jobId?'interim:'+jobId+':':'interim:'+(jobId||participant)+':'+randomUUID().slice(0,8)+':');
   let sentContext=[], received=[], peers=[], interimIdx=0, completedManagedTurn=false;
   const invokeCli=(project,text,thread,provider,model,effort,options)=>useWarm
-    ?runWarmTurn(participant,project,text,thread,provider,model,effort,{...options,onInterim:msg=>storeInterim(jobId||participant,participant,row.room,row.name,msg,interimIdx++,input?.relay_root??inputSeq??null,delegationId,dmTo)})
-    :jobId?runDetached(jobId,{participant,inputSeq,approvalTurn,approvalConfig,viaHost:useHost,project,prompt:text,session:thread,provider,model,effort,options},(interim,index)=>storeInterim(jobId,participant,row.room,row.name,interim,index,input?.relay_root??inputSeq??null,undefined,dmTo),
+    ?runWarmTurn(participant,project,text,thread,provider,model,effort,{...options,onInterim:msg=>storeInterim(interimPrefix,participant,row.room,row.name,msg,interimIdx++,input?.relay_root??inputSeq??null,delegationId,dmTo)})
+    :jobId?runDetached(jobId,{participant,inputSeq,approvalTurn,approvalConfig,interimPrefix,viaHost:useHost,project,prompt:text,session:thread,provider,model,effort,options},(interim,index)=>storeInterim(interimPrefix,participant,row.room,row.name,interim,index,input?.relay_root??inputSeq??null,delegationId,dmTo),
       useHost?files=>{
         // 상주 호스트 큐에 작업 파일 경로를 넣는다. 호스트 pid를 미리 적어 두어 시작 직후에도 "실행 중단"으로 오판하지 않는다.
         fs.writeFileSync(files.pid,String(agentHost.pid));
@@ -3142,7 +3144,7 @@ async function cliTurn(participant, prompt, inputSeq){
         }
       }catch(error){db.exec('ROLLBACK');throw error;}
     }
-    const interimDelivered=silent&&jobId&&one('SELECT 1 FROM messages WHERE room=? AND author=? AND retracted=0 AND request GLOB ? LIMIT 1',row.room,participant,'interim:'+jobId+':*');
+    const interimDelivered=silent&&jobId&&one('SELECT 1 FROM messages WHERE room=? AND author=? AND retracted=0 AND request GLOB ? LIMIT 1',row.room,participant,interimPrefix+'*');
     if(inputSeq)run('UPDATE deliveries SET state=? WHERE seq=? AND member=?',result.issue?'failed':silent&&!interimDelivered&&!questionResult.asked?'no_reply':'answered',inputSeq,participant);
     const reporter=input?.author?one("SELECT id FROM members WHERE id=? AND parent=? AND sub_kind='task' AND state IN ('approved','starting')",input.author,participant):null;
     if(reporter&&!result.issue&&!called.has(reporter.id)&&endTag!=='WAIT'){

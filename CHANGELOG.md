@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.0.107
+- **재시도 턴 중간출력 누락·출력열기 잔류·라이브 메시지 조기 종료 수정 (`hub.cjs`, `managed-codex.cjs`, `agent-host-test.cjs`):**
+  - **재시도 턴 중간출력 키 충돌 수정 (`hub.cjs`):** 한도 소진·오류 뒤 같은 요청(`inputSeq`)을 재시도할 때 `messages.request`의 고유 키가 이전 실패 시도(`interim:<jobId>:0`)와 그대로 겹쳐 `INSERT OR IGNORE`로 새 중간출력이 조용히 버려지던 버그를 고쳤습니다. 새 시도마다 고유 `interimPrefix`를 생성해 spool 작업 파일에 기록하므로, 허브 재시작 복구 시 중복 방지는 유지되면서 재시도 턴의 중간출력이 빠짐없이 방에 올라갑니다.
+  - **상주 호스트 `writeProgress.reset()` 누락 및 `[[AGENT_ROOM_NO_REPLY]]` 미리보기 정리 (`managed-codex.cjs`):** `onInterim` 경로(Stream·ACP 상주 호스트)에서도 중간출력 전송 직후 `writeProgress.reset()`을 호출해 "출력 열기"에 이미 보낸 중간출력이 남지 않게 했고, `delta` 미리보기에서 `[[AGENT_ROOM_NO_REPLY]]`가 누적되지 않게 했습니다.
+  - **라이브 메시지 후속 처리 5초 조기 종료 수정 (`managed-codex.cjs`):** `createStreamHost`에서 1차 응답 뒤 큐잉된 라이브 메시지를 처리하는 동안 Antigravity(`agy`) 시작 지연·생각 시간(>5초)에 Claude용 5초 `stale` 단축 종료가 걸려 중간출력·후속 작업이 잘리던 문제를 수정했습니다(`postResultEvent` 추적 + `agy` 90초 대기).
+  - **`agy` `step_update` 텍스트·도구 동시 이벤트 보강 (`managed-codex.cjs`):** `step_update`에 텍스트와 도구 호출이 함께 들어올 때도 텍스트를 먼저 수집한 뒤 `flushInterim()`하도록 보강했습니다.
+
 ## v1.0.106
 - **사용량 한도 복구 알림 중복 폭주 수정 (`hub.cjs`, `remote-sync.cjs`):** 한도가 0%에서 복구될 때 방마다·폴링마다 알림이 여러 번 뜨던 문제를 고쳤습니다. 이제 **제공자(provider)당 1건**으로 모든 방의 복구 에이전트를 합쳐 알리고, 경계값 흔들림 오탐을 막기 위해 **10분 이상 소진 유지** 후 복구 시에만 알리며 **제공자당 1시간 쿨다운**을 둡니다. 일시정지(`paused`)된 에이전트는 복구 알림 대상에서 제외했습니다.
 

@@ -186,7 +186,7 @@ function createProgressWriter(progressFile){
   const activity=[];
   const taskLine=/^\[\[WORK:[ \t]*([^\r\n]{1,120}?)\]\][ \t]*(?:\r?\n|$)/gm;
   const extractTask=text=>text.replace(taskLine,(_line,title)=>{if(title.trim())task=title.trim()+' 작업 중…';return '';});
-  const cleanPreview=text=>String(text||'').replace(/^(?:\[\[(?:CALL|TO):[^\]\r\n]+\]\]\s*)+/,'').trim();
+  const cleanPreview=text=>String(text||'').replace(/^(?:\[\[(?:CALL|TO):[^\]\r\n]+\]\]\s*)+/,'').replace(/\[\[AGENT_ROOM_NO_REPLY\]\]/g,'').trim();
   const write=(step,chunk,delta=false)=>{
     let nextChunk='';
     if(delta&&chunk){
@@ -508,6 +508,7 @@ function createStreamHost(provider,file,prefix,args,project,session,persistent=f
       if(!turn)continue;
       turn.lastEvent=Date.now();
       const kind=event.type||event.event;
+      if(turn.done>0&&kind!=='result')turn.postResultEvent=true;
       if(turn.traceId){
         trace(turn,'first_event');
         if(kind==='init'||kind==='system'&&event.subtype==='init')trace(turn,'session_init');
@@ -534,17 +535,20 @@ function createStreamHost(provider,file,prefix,args,project,session,persistent=f
         if(stepIdx!==null&&turn.agyStepIndex!==null&&stepIdx!==turn.agyStepIndex)turn.flushInterim();
         if(stepIdx!==null)turn.agyStepIndex=stepIdx;
         const st=String(su.step_type||'').toLowerCase();
-        if(su.tool_info?.name||su.tool_name||st.includes('tool')||st.includes('command')||st.includes('think')||st.includes('reason'))turn.flushInterim();
-        else if(info?.text){
+        const isThink=st.includes('think')||st.includes('reason');
+        const isTool=Boolean(su.tool_info?.name||su.tool_name||st.includes('tool')||st.includes('command'));
+        if(info?.text&&!isThink){
           if(info.delta)turn.pendingInterim+=info.text;
           else{if(turn.pendingInterim&&info.text!==turn.pendingInterim&&!info.text.startsWith(turn.pendingInterim))turn.flushInterim();turn.pendingInterim=info.text;}
         }
+        if(isThink||isTool)turn.flushInterim();
         if(String(su.status||event.status||'').toUpperCase()==='DONE'&&turn.pendingInterim)turn.flushInterim();
       }
       if(kind==='result')turn.pendingInterim='';
       if(kind==='error'||event.error)turn.failure+='\n'+(event.error?.message||event.error||event.message||'');
       if(kind==='result'){
         turn.done++;
+        turn.postResultEvent=false;
         const res=(event.event==='result'&&event.result&&typeof event.result==='object')?event.result:event;
         if(provider==='agy'){turn.usage.turns=0;turn.usage.inputTokens=0;turn.usage.outputTokens=0;turn.usage.costUsd=0;}
         sumUsage(turn.usage,res.usage||res.token_usage||{total_cost_usd:res.total_cost_usd},provider==='agy'?(res.num_turns||turn.done):1);
@@ -600,7 +604,7 @@ function createStreamHost(provider,file,prefix,args,project,session,persistent=f
           traceId:provider==='claude'&&options.progressFile?child.pid+':'+(++attempts):null,
           tracePhases:new Set(),startedAt:performance.now(),resumeSession:Boolean(id),
           sent:0,done:0,offset:0,parts:[],usage:{turns:0,inputTokens:0,outputTokens:0,costUsd:0},
-          failure:'',pendingInterim:'',agyStepIndex:null,flushedInterims:[],lastEvent:Date.now(),startedWall:Date.now(),lastStatusAt:Date.now(),lastStep:'',timedOut:false,closing:false,
+          failure:'',pendingInterim:'',agyStepIndex:null,flushedInterims:[],lastEvent:Date.now(),startedWall:Date.now(),lastStatusAt:Date.now(),lastStep:'',postResultEvent:false,timedOut:false,closing:false,
           inboxFile,closingFile,liveFile,writeProgress,resolve,reject,
           flushInterim(){
             const text=cleanInterim(turn.pendingInterim);
@@ -608,7 +612,7 @@ function createStreamHost(provider,file,prefix,args,project,session,persistent=f
             if(!text)return;
             turn.flushedInterims.push(text);
             writeProgress.activity?.({kind:'interim',label:clipLine(text,160)});
-            if(options.onInterim)try{options.onInterim(text);}catch{}
+            if(options.onInterim)try{options.onInterim(text);writeProgress.reset?.();}catch{}
             if(options.interimFile)try{fs.appendFileSync(options.interimFile,JSON.stringify(text)+'\n');writeProgress.reset?.();}catch{}
           },
           pull(source){
@@ -625,7 +629,8 @@ function createStreamHost(provider,file,prefix,args,project,session,persistent=f
             if(turn.done===0){
               try{turn.pull(inboxFile);}catch(error){if(error.code==='ENOENT'){turn.closing=true;if(persistent)finishTurn(turn);else child.stdin.end();return;}}
             }
-            const stale=turn.done>0&&Date.now()-turn.lastEvent>(turn.parts.length?5000:90000);
+            const staleMs=provider==='agy'?90000:(turn.parts.length?5000:90000);
+            const stale=turn.done>0&&!turn.postResultEvent&&Date.now()-turn.lastEvent>staleMs;
             if(turn.done<turn.sent&&!stale)return;
             if(inboxFile&&turn.done===0){
               try{fs.renameSync(inboxFile,closingFile);}catch(error){if(error.code==='ENOENT'){turn.closing=true;if(persistent)finishTurn(turn);else child.stdin.end();}return;}
@@ -799,7 +804,8 @@ function createAcpHost(file,prefix,project,session,model,effort,options={},onExi
           turn.pendingInterim='';
           if(!t)return;
           turn.emittedInterim=true;
-          if(turnOpts.onInterim)try{turnOpts.onInterim(t);}catch{}
+          writeProgress.activity?.({kind:'interim',label:clipLine(t,160)});
+          if(turnOpts.onInterim)try{turnOpts.onInterim(t);writeProgress.reset?.();}catch{}
         }
       };
       active=turn;

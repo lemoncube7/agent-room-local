@@ -29,7 +29,15 @@ exports.runCodex=async(project,prompt,session,provider,model,effort,options)=>{
   const marker=(String(prompt).match(/HOSTTEST-[a-z0-9-]+/)||[''])[0];
   const slow=Number((String(prompt).match(/SLOW(\\d+)/)||[0,0])[1]);
   fs.appendFileSync(${JSON.stringify(runLog)},JSON.stringify({pid:process.pid,marker,provider,at:Date.now()})+'\\n');
-  // 실제 stream 호스트처럼: interimFile이 있으면 직접 쓰고 onInterim도 부른다(둘 다 와도 한 번만 저장돼야 한다).\n  if(String(prompt).includes('INTERIM')){const t='중간-'+marker;options?.onInterim?.(t);if(options?.interimFile)fs.appendFileSync(options.interimFile,JSON.stringify(t)+'\\n');await new Promise(r=>setTimeout(r,1500));}\n  if(slow)await new Promise(r=>setTimeout(r,slow));
+  // 실제 stream 호스트처럼: interimFile이 있으면 직접 쓰고 onInterim도 부른다(둘 다 와도 한 번만 저장돼야 한다).
+  if(String(prompt).includes('RETRYINTERIM')){
+    const n=fs.readFileSync(${JSON.stringify(runLog)},'utf8').trim().split('\\n').filter(l=>l.includes(marker)).length;
+    options?.onInterim?.('재시도중간'+n+'-'+marker);
+    await new Promise(r=>setTimeout(r,400));
+    if(n===1)throw Object.assign(Error('mock fail once'),{cliCode:'cli_error'});
+  }
+  if(String(prompt).includes('INTERIM')){const t='중간-'+marker;options?.onInterim?.(t);if(options?.interimFile)fs.appendFileSync(options.interimFile,JSON.stringify(t)+'\\n');await new Promise(r=>setTimeout(r,1500));}
+  if(slow)await new Promise(r=>setTimeout(r,slow));
   return {id:session||'mock-thread',reply:'답-'+marker};
 };
 `);
@@ -134,6 +142,23 @@ async function main(){
       await sleep(1500);
       const interims=db.prepare("SELECT seq FROM messages WHERE room=? AND body=?").all(room,'중간-'+g);
       assert.equal(interims.length,1,'중간 출력이 '+interims.length+'번 저장됐다');
+    });
+
+    await scenario('실패 뒤 같은 요청(seq)을 재시도해도 중간 출력이 이전 시도와 키가 충돌해 누락되지 않는다',async()=>{
+      const r='HOSTTEST-r-'+randomUUID().slice(0,8);
+      await say(r+' RETRYINTERIM');
+      await until(()=>db.prepare("SELECT seq FROM messages WHERE room=? AND body=?").all(room,'재시도중간1-'+r).length===1,'first attempt interim');
+      const reqRow=await until(()=>{
+        const row=db.prepare("SELECT d.seq,d.state FROM deliveries d JOIN messages m ON m.seq=d.seq WHERE m.room=? AND m.body LIKE ? AND d.member=?").get(room,r+'%',agent);
+        return row&&row.state==='failed'?row:null;
+      },'first attempt failed');
+      // 같은 inputSeq를 재시도(한도 복구·재전송과 동일)
+      await control({action:'retry_agent',room,participant:agent});
+      await until(()=>replies(room,r).length===1,'retry reply',30000);
+      const first=db.prepare("SELECT seq FROM messages WHERE room=? AND body=?").all(room,'재시도중간1-'+r);
+      const second=db.prepare("SELECT seq FROM messages WHERE room=? AND body=?").all(room,'재시도중간2-'+r);
+      assert.equal(first.length,1,'1차 시도 중간 출력 누락');
+      assert.equal(second.length,1,'재시도 2차 중간 출력이 이전 시도 request 키와 충돌해 누락됐다');
     });
 
     await scenario('일시정지하면 상주 호스트를 닫는다',async()=>{
