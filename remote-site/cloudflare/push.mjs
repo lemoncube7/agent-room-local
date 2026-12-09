@@ -88,8 +88,18 @@ export async function sendReplyPush(db,ownerHash,subject,event,send=fetch,onlyEn
   const preview=Array.from(cleanPreview(event.text));
   let roomName='';
   if(event.room)try{roomName=(await db.prepare('SELECT name FROM remote_rooms WHERE id=?').bind(event.room).first())?.name||'';}catch{}
+  const kind=event.kind&&event.id?event.kind:Number.isSafeInteger(event.seq)&&event.seq>0?'message':'';
+  const item=kind&&event.id?{kind,id:String(event.id)}:kind==='message'?{kind:'message',id:String(event.seq)}:undefined;
+  const tag=event.room&&item?.id&&['approval','question'].includes(item.kind)
+    ?`agent-room-${item.kind}-${event.room}-${item.id}`
+    :'agent-room-'+(event.room||'reply');
+  const actions=item?.kind==='approval'
+    ?[{action:'approve_once',title:'이번만 허용'},{action:'deny',title:'거부'}]
+    :(event.room&&['message','question'].includes(item?.kind)
+      ?[{action:'reply',type:'text',title:'바로 회신',placeholder:'답변을 입력하세요…'}]
+      :undefined);
   // 제목은 "보낸 사람 · 방", 본문은 태그·마크다운을 걷어 낸 미리보기. 앱 이름은 Android가 머리줄에 따로 붙인다.
-  const payload=JSON.stringify({title:event.name+(roomName?' · '+roomName:''),body:preview.length>140?preview.slice(0,140).join('')+'…':preview.join(''),room:event.room||'',item:event.kind&&event.id?{kind:event.kind,id:event.id}:Number.isSafeInteger(event.seq)&&event.seq>0?{kind:'message',id:String(event.seq)}:undefined});
+  const payload=JSON.stringify({title:event.name+(roomName?' · '+roomName:''),body:preview.length>140?preview.slice(0,140).join('')+'…':preview.join(''),room:event.room||'',tag,item,...(actions?{actions}:{})});
   const topic=event.room&&(event.id||event.seq)
     ?base64url(new Uint8Array(await crypto.subtle.digest('SHA-256',encode.encode(JSON.stringify([event.room,event.kind||'message',event.id||event.seq]))))).slice(0,32)
     :'agent-room-reply';

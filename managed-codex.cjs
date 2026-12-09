@@ -108,6 +108,10 @@ function diagnoseCliFailure(provider,error,diagnostic){
     return failure('git_bash_missing','Windows에서 Claude Code를 실행하려면 Git for Windows(Git Bash)가 필요해요.','터미널에서 winget install --id Git.Git --exact를 실행해 Git을 설치한 뒤 다시 시도하세요.');
   if(/app runtime provisioning service|failed to create unified exec process|appx.*provision/i.test(diagnostic))
     return failure('windows_runtime','Windows에서 작업 명령을 실행하는 환경이 시작되지 않았어요.','기존 데스크톱 대화를 연결하거나 독립 CLI 설치를 확인하세요.');
+  // Antigravity sometimes stops every turn with just "Verification Required" until the Google account is
+  // re-verified in the app; posting that bare text as a reply hid the cause (seq 6158).
+  if(/verification required|verify (?:your|it'?s) (?:account|you)/i.test(diagnostic))
+    return failure('auth_expired','계정 확인(Verification Required)이 필요해 응답하지 못했어요.',provider==='agy'?'Antigravity 앱이나 터미널의 agy를 열어 Google 계정 확인을 마친 뒤 다시 보내세요.':'CLI를 직접 열어 계정 확인을 마친 뒤 다시 보내세요.');
   if(/oauth.{0,35}(?:expired|refresh)|failed to authenticate|not logged in|please log in|authentication failed|not authenticated|login required/i.test(diagnostic))
     return failure('auth_expired','로그인이 만료됐거나 인증에 실패했어요.',provider==='claude'?'터미널에서 claude auth login을 실행한 뒤 다시 보내세요.':provider==='codex'?'터미널에서 codex login을 실행한 뒤 다시 보내세요.':'Antigravity를 열어 로그인한 뒤 다시 보내세요.');
   if(/rate limit|resource_exhausted|usage limit|quota exceeded|third-party quota reached|quota reached|hit your.{0,20}limit|5-hour limit|(?:http|status)\s*429/i.test(diagnostic)){
@@ -928,7 +932,7 @@ async function runWarmTurn(participant,project,prompt,session,provider,model=nul
   }
   clearTimeout(entry.idleTimer);
   try{
-    const result=await entry.host.runTurn(prompt,options);
+    const result=rejectVerificationReply(provider,await entry.host.runTurn(prompt,options));
     if(entry.host.alive){
       entry.idleTimer=setTimeout(()=>invalidateWarm(participant),warmIdleMs);
       entry.idleTimer.unref?.();
@@ -951,9 +955,14 @@ async function runWarmTurn(participant,project,prompt,session,provider,model=nul
     throw error;
   }
 }
+// A turn whose whole reply is the CLI's "Verification Required" notice is an account problem, not an answer.
+function rejectVerificationReply(provider,result){
+  if(/^W*verification requiredW*$/i.test(String(result?.reply||'').trim()))throw diagnoseCliFailure(provider,null,'Verification Required');
+  return result;
+}
 // 빈 응답(agy)은 한 번 더 보낸다. 두 번째도 비면 '턴 2회' 오류로 바꾼다.
 async function runCodex(project, prompt, session, provider='codex', model=null, effort=null, options={}) {
-  try{return await runCodexOnce(project,prompt,session,provider,model,effort,options);}
+  try{return rejectVerificationReply(provider,await runCodexOnce(project,prompt,session,provider,model,effort,options));}
   catch(error){
     if(error?.cliCode!=='empty_response')throw error;
     try{return await runCodexOnce(project,prompt,session,provider,model,effort,options);}

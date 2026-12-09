@@ -403,17 +403,19 @@ export async function handleRoom(request,env){
       if(payload.control==='set_work_mode'&&!['dev','chat'].includes(payload.workMode))return json({error:'Invalid work mode'},400);
       if(payload.control==='rename_room'&&!isText(payload.name,70))return json({error:'Invalid room name'},400);
       const validParent=value=>value===undefined||value===null||value===''||isId(value);
+      const validPerm=value=>value===undefined||value===null||value===''||['read','chat','dev','dev_net','full'].includes(value);
       if(payload.control==='new_agent'){
         if(!['codex','claude','agy'].includes(payload.provider))return json({error:'Invalid agent provider'},400);
         if(!['model','name','effort','role'].every(key=>payload[key]===undefined||(typeof payload[key]==='string'&&payload[key].length<=120)))return json({error:'Invalid agent settings'},400);
-        if(!validParent(payload.parent))return json({error:'Invalid parent agent'},400);
+        if(!validParent(payload.parent)||!validPerm(payload.permission))return json({error:'Invalid agent settings'},400);
       }
       if(payload.control==='edit_agent'){
         if(!isId(payload.participant)||!isText(payload.name,120)||!['model','effort','role'].every(key=>typeof payload[key]==='string'&&payload[key].length<=120))return json({error:'Invalid agent settings'},400);
-        if(!validParent(payload.parent)||payload.parent===payload.participant)return json({error:'Invalid parent agent'},400);
+        if(!validParent(payload.parent)||payload.parent===payload.participant||!validPerm(payload.permission))return json({error:'Invalid agent settings'},400);
       }
       const parentVal='parent' in payload?(payload.parent||null):undefined;
-      storedText=JSON.stringify({__control:true,provider:payload.provider,name:payload.name,model:payload.model,effort:payload.effort,role:payload.role,...(parentVal!==undefined?{parent:parentVal}:{}),control:payload.control,id:payload.id_target,answer:payload.answer,allow:payload.allow,...(payload.always===true?{always:true}:{}),participant:payload.participant,paused:payload.paused,enabled:payload.enabled,mode:payload.mode,mainMember:payload.mainMember,workMode:payload.workMode});
+      const permVal=payload.permission?payload.permission:undefined;
+      storedText=JSON.stringify({__control:true,provider:payload.provider,name:payload.name,model:payload.model,effort:payload.effort,role:payload.role,...(parentVal!==undefined?{parent:parentVal}:{}),...(permVal!==undefined?{permission:permVal}:{}),control:payload.control,id:payload.id_target,answer:payload.answer,allow:payload.allow,...(payload.always===true?{always:true}:{}),participant:payload.participant,paused:payload.paused,enabled:payload.enabled,mode:payload.mode,mainMember:payload.mainMember,workMode:payload.workMode});
     }
   }else{
     const rawAttachments=Array.isArray(payload.attachments)?payload.attachments:[];

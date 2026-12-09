@@ -1,4 +1,4 @@
-<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0f1117"><link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials"><link rel="apple-touch-icon" href="/icons/192.png"><title>Agent Room · 원격</title>
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"><meta name="theme-color" content="#0f1117"><link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials"><link rel="apple-touch-icon" href="/icons/192.png"><title>Agent Room · 원격</title>
 <style>
 :root{color-scheme:dark;--bg:#0f1117;--panel:#161922;--raised:#1e222d;--hover:#282d3a;--line:#2a2f3b;--text:#e8eaf0;--muted:#9aa1b0;--accent:#7c9cff;--own-bg:#1f2a4a;--own-line:#2f3f6e;--own-name:#b6c8ff;--brand-codex:#4fd1a5;--brand-claude:#f0a27a;--brand-agy:#5ea0ff;--sb-thumb:rgba(154,161,176,.28);--sb-thumb-hover:rgba(154,161,176,.52);background:var(--bg);color:var(--text);font-family:"Pretendard","Malgun Gothic","Segoe UI",sans-serif;font-size:14px;line-height:1.55}
 :root[data-theme="midnight"]{color-scheme:dark;--bg:#07090e;--panel:#0e1118;--raised:#161a24;--hover:#202634;--line:#222836;--text:#eef1f8;--muted:#8f97a8;--accent:#7c9cff;--own-bg:#16203b;--own-line:#273863;--own-name:#b6c8ff;--brand-codex:#4fd1a5;--brand-claude:#f0a27a;--brand-agy:#5ea0ff;--sb-thumb:rgba(143,151,168,.24);--sb-thumb-hover:rgba(143,151,168,.48)}
@@ -6,7 +6,8 @@
 :root[data-theme="light"] #compose button{color:#fff}
 *{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:var(--sb-thumb) transparent}
 ::-webkit-scrollbar{width:7px;height:7px}::-webkit-scrollbar-track{background:transparent}::-webkit-scrollbar-thumb{background:var(--sb-thumb);border-radius:999px;border:2px solid transparent;background-clip:padding-box}::-webkit-scrollbar-thumb:hover{background:var(--sb-thumb-hover)}
-body{margin:0;display:grid;grid-template-columns:clamp(190px,21vw,250px) minmax(0,1fr);grid-template-rows:minmax(0,1fr);height:100vh;height:100dvh;overflow:hidden;background:var(--bg);color:var(--text)}
+html{height:100%;overflow:hidden}
+body{margin:0;display:grid;grid-template-columns:clamp(190px,21vw,250px) minmax(0,1fr);grid-template-rows:minmax(0,1fr);height:100dvh;height:var(--vvh,100dvh);overflow:hidden;background:var(--bg);color:var(--text)}
 aside{display:flex;flex-direction:column;gap:10px;background:var(--panel);border-right:1px solid var(--line);padding:16px 12px;overflow:auto}
 .brand{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px}
 h1{font-size:15.5px;margin:0;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
@@ -92,6 +93,34 @@ article.typing small{display:block;margin-top:4px;color:#ffcf90;font-size:11px}
 #approvals pre{max-height:110px;overflow:auto;margin:6px 0;padding:8px;background:#14192a;border-radius:6px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
 #approvals footer{display:flex;gap:6px;justify-content:flex-end}
 #remote-questions{flex:none;max-height:32dvh;overflow:auto;margin:4px 12px;padding:6px 10px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+#remote-jobs{display:grid;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}
+#remote-jobs h3{margin:0;font-size:12px;color:var(--muted);font-weight:600}
+.rjob-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}
+.rjob-card{display:flex;flex-direction:column;gap:8px;padding:11px 12px;background:var(--panel);border:1px solid var(--line);border-radius:12px;min-width:0}
+.rjob-head{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.rjob-badge{font-size:11px;padding:2px 7px;border-radius:999px;border:1px solid var(--line);background:var(--raised);color:var(--muted);font-weight:600}
+.rjob-badge.kind-meeting{border-color:var(--accent);color:var(--accent)}
+.rjob-badge.kind-group{border-color:var(--ok);color:var(--ok)}
+.rjob-badge.st-running{color:var(--accent);border-color:var(--accent)}
+.rjob-badge.st-done{color:var(--ok);border-color:var(--ok)}
+.rjob-badge.st-blocked{color:var(--warn);border-color:var(--warn)}
+.rjob-title{margin:0;font-size:13.5px;font-weight:600;line-height:1.35;overflow-wrap:anywhere}
+.rjob-assignees{display:flex;flex-wrap:wrap;gap:5px}
+.rjob-chip{font-size:11px;padding:2px 7px;border-radius:8px;background:var(--raised);border:1px solid var(--line);color:var(--text)}
+.rjob-prog{display:grid;gap:4px}
+.rjob-prog-meta{display:flex;justify-content:space-between;font-size:11px;color:var(--muted)}
+.rjob-bar{height:5px;border-radius:999px;background:var(--raised);overflow:hidden}
+.rjob-bar i{display:block;height:100%;background:var(--ok)}
+.rjob-warns{display:flex;flex-wrap:wrap;gap:5px}
+.rjob-warn{font-size:11px;padding:2px 7px;border-radius:8px;background:rgba(245,196,81,.14);border:1px solid var(--warn);color:var(--warn)}
+.rjob-det{border-top:1px solid var(--line);padding-top:6px;font-size:12px}
+.rjob-det summary{cursor:pointer;color:var(--muted);font-weight:600}
+.rjob-det pre{margin:6px 0 0;padding:7px 8px;background:var(--bg);border:1px solid var(--line);border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:11.5px;max-height:160px;overflow:auto}
+.rjob-check{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:4px}
+.rjob-check li{font-size:12px;line-height:1.35;overflow-wrap:anywhere}
+.rjob-check li.missing{color:var(--err)}
+.rjob-arch{display:grid;gap:6px;margin-top:6px}
+.rjob-arch-item{padding:6px 8px;border-radius:8px;background:var(--raised);border:1px solid var(--line);display:grid;gap:3px}
 #remote-questions summary{cursor:pointer}
 .remote-question{display:grid;gap:6px;padding:8px 0;border-top:1px solid var(--line)}
 .remote-question header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0;border:0;background:none}
@@ -263,7 +292,7 @@ body:not(.agents-hidden){grid-template-columns:clamp(170px,18vw,230px) minmax(0,
  </div>
  <dialog id="remote-settings-dialog"><div class="rhelp-head"><h2>방 설정</h2><button id="remote-settings-close" type="button" aria-label="닫기">✕</button></div><h3 class="rset-h">PC 설정</h3><p class="rset-note">이 방의 설정이에요. PC로 전달되며 PC가 켜져 있어야 적용됩니다.</p><div class="rset-body"><form id="remote-room-name-form"><label>방 이름<input name="name" required maxlength="70"></label><button type="submit">이름 저장</button></form><label id="mode-sel-wrap">응답 방식 (구조 모드)<select id="mode-sel" aria-label="구조 모드"><option value="broadcast">자유 · 동시 응답</option><option value="ranking">자동 · 순위 판정</option><option value="hierarchy">계층형 · 메인→하위</option></select></label><label id="main-sel-wrap" hidden>메인 에이전트<select id="main-sel" aria-label="메인 에이전트"></select></label><label id="work-wrap" hidden>작업 방식<select id="work-sel" aria-label="작업 방식"><option value="chat">대화 · 파일을 고치지 않음</option><option value="dev">개발 · 파일 수정 허용</option></select></label></div></dialog>
  <dialog id="remote-device-settings-dialog" aria-labelledby="remote-device-settings-title"><div class="rhelp-head"><h2 id="remote-device-settings-title">기기 설정</h2><button id="remote-device-settings-close" type="button" aria-label="닫기">✕</button></div><p class="rset-note">설정은 이 브라우저에만 저장돼요.</p><div class="rset-body" id="device-settings"><label>테마<select id="dev-theme"><option value="dark">다크</option><option value="midnight">블랙</option><option value="light">라이트</option></select></label><label>글자 크기<select id="dev-font"><option value="small">작게</option><option value="normal">보통</option><option value="large">크게</option></select></label><label class="rset-check"><input type="checkbox" id="dev-enter"> 엔터 키로 보내기 (줄바꿈은 Shift+엔터)</label><label class="rset-check"><input type="checkbox" id="dev-vibrate"> 알림이 올 때 진동</label><button id="dev-notify" type="button">알림: 꺼짐</button><button id="dev-notify-test" type="button">시험 알림 보내기</button></div><form id="direct-form"><h3>PC 직접 연결</h3><p>같은 네트워크에서는 PC에 직접 연결하고, 외부에서는 Site를 경유합니다.</p><label for="direct-url">PC에서 발급한 LAN 링크</label><input id="direct-url" type="password" autocomplete="off" spellcheck="false" required placeholder="접속 키가 포함된 링크 붙여넣기"><div class="actions"><button type="submit">링크 저장</button><button type="button" id="direct-remove">연결 해제</button></div><p id="direct-feedback" role="status"></p></form><details id="net-log-box"><summary>연결 기록 (인터넷이 바뀔 때 · 직결 성공/실패)</summary><p class="rset-note">이 휴대폰에만 최근 100건을 저장해요. 직결이 자주 끊기면 복사해서 개발자에게 보여 주세요. 접속 키는 기록하지 않습니다.</p><pre id="net-log" style="max-height:30vh;overflow:auto;font-size:11px;white-space:pre-wrap;margin:6px 0"></pre><div class="actions"><button type="button" id="net-log-copy">복사</button><button type="button" id="net-log-clear">지우기</button></div></details></dialog>
- <dialog id="remote-agent-dialog"><form id="remote-agent-form"><div class="rhelp-head"><h2 id="remote-agent-title">에이전트 설정</h2><button id="remote-agent-close" type="button" aria-label="닫기">✕</button></div><label id="remote-agent-provider-wrap">CLI 종류<select name="provider"><option value="codex">Codex</option><option value="claude">Claude Code</option><option value="agy">Antigravity</option></select></label><label>이름<input name="name" maxlength="120" required></label><label>모델<input name="model" maxlength="120" placeholder="비우면 제공자 기본 모델"></label><label>추론 강도<select name="effort"><option value="">기본</option><option value="low">낮음</option><option value="medium">보통</option><option value="high">높음</option><option value="xhigh">매우 높음</option><option value="max">최대</option></select></label><label>역할<input name="role" maxlength="120"></label><label>상위 에이전트 (부모·서브에이전트)<select name="parent"><option value="">없음 (독립 에이전트)</option></select></label><button type="submit">저장</button></form></dialog>
+ <dialog id="remote-agent-dialog"><form id="remote-agent-form"><div class="rhelp-head"><h2 id="remote-agent-title">에이전트 설정</h2><button id="remote-agent-close" type="button" aria-label="닫기">✕</button></div><label id="remote-agent-provider-wrap">CLI 종류<select name="provider"><option value="codex">Codex</option><option value="claude">Claude Code</option><option value="agy">Antigravity</option></select></label><label>이름<input name="name" maxlength="120" required></label><label>모델<input name="model" maxlength="120" placeholder="비우면 제공자 기본 모델"></label><label>추론 강도<select name="effort"><option value="">기본</option><option value="low">낮음</option><option value="medium">보통</option><option value="high">높음</option><option value="xhigh">매우 높음</option><option value="max">최대</option></select></label><label>역할<input name="role" maxlength="120"></label><label>권한<select name="permission"><option value="read">1단계 · 읽기 전용</option><option value="dev">2단계 · 개발 (프로젝트 내)</option><option value="dev_net">2단계+ · 개발+네트워크</option><option value="full">3단계 · 전체 허용</option></select></label><label>상위 에이전트 (부모·서브에이전트)<select name="parent"><option value="">없음 (독립 에이전트)</option></select></label><button type="submit">저장</button></form></dialog>
  <dialog id="remote-help-dialog"><div class="rhelp-head"><h2>원격 1분 사용법</h2><button id="remote-help-close" type="button" aria-label="닫기">✕</button></div><div class="rhelp-list"><div class="rhelp-item"><strong>1. 좌우 슬라이드 제스처</strong>채팅 화면에서 <b>오른쪽으로 밀면 방 목록</b>, <b>왼쪽으로 밀면 에이전트 패널</b>이 열립니다. 상단 <b>에이전트</b> 버튼으로도 열 수 있어요.</div><div class="rhelp-item"><strong>2. PC와 자동 동기화 · 오프라인 대기</strong>PC가 켜져 있으면 바로 전달되고, 꺼져 있어도 이전 대화는 캐시로 바로 보이며 보낸 메시지는 PC가 켜질 때 처리됩니다.</div><div class="rhelp-item"><strong>3. 빠른 명령어 (/)</strong>입력창에 <b>/방목록</b>, <b>/에이전트</b>, <b>/테마</b>, <b>/새로고침</b>, <b>/도움말</b>을 입력해 바로 실행할 수 있습니다.</div><div class="rhelp-item"><strong>4. 앱처럼 쓰기</strong>브라우저 메뉴에서 <b>홈 화면에 추가</b>를 누르면 모바일 앱처럼 전체 화면으로 쓸 수 있습니다.</div></div></dialog>
  <nav id="mobile-nav" aria-label="화면 전환">
   <button id="mobile-chat" type="button" aria-pressed="true">채팅</button>
@@ -303,7 +332,7 @@ let ringLimitStyle=false;try{ringLimitStyle=localStorage.getItem('agentRoomRemot
 function applyLimitStyle(){limitStyleBtn.setAttribute('aria-pressed',String(ringLimitStyle));limitStyleBtn.style.color=ringLimitStyle?'var(--accent)':'';limitStyleBtn.style.borderColor=ringLimitStyle?'var(--accent)':'';limitStyleBtn.title=ringLimitStyle?'막대 게이지로 보기':'원형 게이지로 보기';limitStyleBtn.setAttribute('aria-label',limitStyleBtn.title);try{localStorage.setItem('agentRoomRemoteLimitsStyle',ringLimitStyle?'ring':'bar');}catch{}}
 limitStyleBtn.onclick=()=>{ringLimitStyle=!ringLimitStyle;applyLimitStyle();if(lastSnap)render();};applyLimitStyle();
 const modeSel=document.querySelector('#mode-sel'),mainSel=document.querySelector('#main-sel'),agentToggle=document.querySelector('#fab-agents'),titleEl=document.querySelector('#title');
-let cursor='',pending,selected='',request=0,lastSnap=null,lastSnapAt=0,lastApprovalsKey='',lastRooms=[],showAct=!matchMedia('(max-width:850px)').matches;
+let cursor='',pending,selected='',request=0,lastSnap=null,lastSnapAt=0,lastApprovalsKey='',lastJobsKey='',lastRooms=[],showAct=!matchMedia('(max-width:850px)').matches;
 const pushPreviewCache='agent-room-push-previews-v1';
 const pushPreviews=new Map();
 let pushRoom=new URLSearchParams(location.search).get('pushRoom')||'';
@@ -623,18 +652,95 @@ function renderPanel(){
   if(jobPanel){
    const jobs=(Array.isArray(lastSnap?.jobs)?lastSnap.jobs:[]).filter(job=>job.room===selected);
    jobPanel.hidden=!jobs.length;
-   const labels={running:'진행 중',blocked:'확인 필요',done:'완료',open:'대기',working:'진행 중',reassigned:'재배정'};
-   const cards=jobs.map(job=>{
-    const card=document.createElement('details');
-    card.append(el('summary',(job.title||'협업 작업')+' · '+(labels[job.status]||job.status||'상태 확인 중')));
-    for(const task of Array.isArray(job.tasks)?job.tasks:[]){
-     const member=(lastSnap?.members||[]).find(m=>m.id===task.owner);
-     const next=(lastSnap?.members||[]).find(m=>m.id===task.reassignedTo);
-     card.append(el('p','#'+task.id+' · '+(member?.name||task.owner||'미지정')+' · '+(labels[task.status]||task.status||'대기')+(task.reassignedTo?' → '+(next?.name||task.reassignedTo):'')+(task.reason?' · '+task.reason:'')));
+   const jobsKey=JSON.stringify(jobs);
+   if(jobsKey!==lastJobsKey){
+    lastJobsKey=jobsKey;
+    const labels={running:'진행 중',blocked:'확인 필요',done:'완료',open:'대기',working:'진행 중',reassigned:'재배정'};
+    const kindLabels={meeting:'회의',group:'묶음',task:'작업'};
+    const grid=document.createElement('div');grid.className='rjob-grid';
+    for(const job of jobs){
+     const card=document.createElement('article');card.className='rjob-card';
+     const head=document.createElement('div');head.className='rjob-head';
+     const kind=job.kind||'task';
+     const kb=el('span',kindLabels[kind]||kind);kb.className='rjob-badge kind-'+kind;
+     const st=job.status||'running';
+     const sb=el('span',labels[st]||st);sb.className='rjob-badge st-'+st;
+     head.append(kb,sb);
+     const title=el('h4',job.title||'작업 단위');title.className='rjob-title';
+     card.append(head,title);
+     const tasks=Array.isArray(job.tasks)?job.tasks:[];
+     if(tasks.length){
+      const row=document.createElement('div');row.className='rjob-assignees';
+      for(const task of tasks){
+       const member=(lastSnap?.members||[]).find(m=>m.id===task.owner);
+       const next=(lastSnap?.members||[]).find(m=>m.id===task.reassignedTo);
+       const chip=el('span',(member?.name||task.owner||'미지정')+(task.reassignedTo?' → '+(next?.name||task.reassignedTo):''));
+       chip.className='rjob-chip';
+       if(task.reason)chip.title=task.reason;
+       row.append(chip);
+      }
+      card.append(row);
+     }
+     const checklist=Array.isArray(job.checklist)?job.checklist:[];
+     if(checklist.length){
+      const doneCnt=checklist.filter(i=>i.state==='done').length;
+      const pct=Math.round((doneCnt/checklist.length)*100);
+      const prog=document.createElement('div');prog.className='rjob-prog';
+      const meta=document.createElement('div');meta.className='rjob-prog-meta';
+      meta.append(el('span','체크리스트'),el('span',doneCnt+'/'+checklist.length+' ('+pct+'%)'));
+      const bar=document.createElement('div');bar.className='rjob-bar';
+      const fill=document.createElement('i');fill.style.width=pct+'%';bar.append(fill);
+      prog.append(meta,bar);card.append(prog);
+      const det=document.createElement('details');det.className='rjob-det';
+      det.append(el('summary','항목 보기 ('+checklist.length+')'));
+      const ul=document.createElement('ul');ul.className='rjob-check';
+      for(const it of checklist){
+       const mark=it.state==='done'?'✓ ':it.state==='dropped'?'✕ ':'○ ';
+       const li=el('li',mark+it.text+(it.reason?' ('+it.reason+')':'')+(it.missing?' [누락]':''));
+       if(it.missing)li.className='missing';
+       ul.append(li);
+      }
+      det.append(ul);card.append(det);
+     }
+     const warns=Array.isArray(job.warnings)?job.warnings:[];
+     if(warns.length){
+      const wrow=document.createElement('div');wrow.className='rjob-warns';
+      for(const w of warns){const wb=el('span','⚠ '+w);wb.className='rjob-warn';wrow.append(wb);}
+      card.append(wrow);
+     }
+     if(job.originalRequest){
+      const det=document.createElement('details');det.className='rjob-det';
+      det.append(el('summary','원문 요청'),el('pre',job.originalRequest));
+      card.append(det);
+     }
+     if(job.closingReport){
+      const det=document.createElement('details');det.className='rjob-det';
+      det.append(el('summary','종료 보고'),el('pre',job.closingReport));
+      card.append(det);
+     }
+     const arch=Array.isArray(job.architecture)?job.architecture:[];
+     if(arch.length){
+      const det=document.createElement('details');det.className='rjob-det';
+      det.append(el('summary','아키텍처 변경 ('+arch.length+')'));
+      const wrap=document.createElement('div');wrap.className='rjob-arch';
+      for(const a of arch){
+       const item=document.createElement('div');item.className='rjob-arch-item';
+       item.append(el('strong',(a.area?'['+a.area+'] ':'')+(a.title||'변경 기록')));
+       if(a.summary)item.append(el('span',a.summary));
+       if(a.files)item.append(el('small','파일: '+a.files));
+       if(a.diagram){
+        const ddet=document.createElement('details');ddet.className='rjob-det';
+        ddet.append(el('summary','다이어그램 (Mermaid)'),el('pre',a.diagram));
+        item.append(ddet);
+       }
+       wrap.append(item);
+      }
+      det.append(wrap);card.append(det);
+     }
+     grid.append(card);
     }
-    return card;
-   });
-   jobPanel.replaceChildren(el('h3','협업 작업'),...cards);
+    jobPanel.replaceChildren(el('h3','작업 카드 ('+jobs.length+')'),grid);
+   }
   }
  const desktops=lastSnap?.desktops;
  const panel=document.querySelector('#desktop-status');
@@ -1555,6 +1661,8 @@ function openRemoteAgentSettings(member){
  remoteAgentForm.elements.name.placeholder='';
  for(const field of ['name','model','role','effort'])remoteAgentForm.elements[field].value=member[field]||'';
  if(remoteAgentForm.elements.effort.selectedIndex<0)remoteAgentForm.elements.effort.value='';
+ remoteAgentForm.elements.permission.value=member.permission||'dev';
+ if(remoteAgentForm.elements.permission.selectedIndex<0)remoteAgentForm.elements.permission.value='dev';
  fillRemoteParentOptions(member.id);
  remoteAgentForm.elements.parent.value=member.parent||'';
  if(remoteAgentForm.elements.parent.selectedIndex<0)remoteAgentForm.elements.parent.value='';
@@ -1569,6 +1677,7 @@ function openRemoteAddAgent(){
  remoteAgentForm.elements.name.required=false;
  remoteAgentForm.elements.name.placeholder='비우면 모델명 사용';
  for(const field of ['name','model','role','effort'])remoteAgentForm.elements[field].value='';
+ remoteAgentForm.elements.permission.value='dev';
  fillRemoteParentOptions(null);
  remoteAgentForm.elements.parent.value='';
  remoteAgentDialog.showModal();
@@ -1585,13 +1694,22 @@ remoteAgentForm.onsubmit=async event=>{
   const parentVal=fields.parent?fields.parent:null;
   if(member){
    if(member.room!==selected)return;
-   if(await sendControl({control:'edit_agent',participant:member.id,name:fields.name,model:fields.model,effort:fields.effort,role:fields.role,parent:parentVal}))remoteAgentDialog.close();
+   if(await sendControl({control:'edit_agent',participant:member.id,name:fields.name,model:fields.model,effort:fields.effort,role:fields.role,permission:fields.permission,parent:parentVal}))remoteAgentDialog.close();
   }else{
-   if(await sendControl({control:'new_agent',provider:fields.provider,model:fields.model||'',name:fields.name||'',effort:fields.effort||'',role:fields.role||'',parent:parentVal}))remoteAgentDialog.close();
+   if(await sendControl({control:'new_agent',provider:fields.provider,model:fields.model||'',name:fields.name||'',effort:fields.effort||'',role:fields.role||'',permission:fields.permission||'dev',parent:parentVal}))remoteAgentDialog.close();
   }
  }finally{button.disabled=false;}
 };
 document.querySelector('#remote-agent-close').onclick=()=>remoteAgentDialog.close();
+if(window.visualViewport){
+ const syncVvh=()=>{
+  document.documentElement.style.setProperty('--vvh',Math.round(window.visualViewport.height)+'px');
+  if(window.scrollY||window.scrollX)window.scrollTo(0,0);
+ };
+ syncVvh();
+ window.visualViewport.addEventListener('resize',syncVvh);
+ window.visualViewport.addEventListener('scroll',syncVvh);
+}
 roomNameForm.onsubmit=async event=>{
  event.preventDefault();
  if(!selected)return;

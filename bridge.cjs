@@ -266,23 +266,20 @@ function isDangerousDevCommand(command){
   if(/\b(format\s+[a-z]:|diskpart|shutdown|restart-computer|stop-computer|reg\s+(add|delete|import)|set-executionpolicy|bcdedit|icacls|takeown|iex|invoke-expression)\b/i.test(cmd))return true;
   if(/\bgit\b[^\r\n;|&]*\b(push|reset\s+--hard|clean\s+-[a-z]*f|rebase|branch\s+-D|checkout\s+--\s+\.|filter-branch|config\s+--global)\b/i.test(cmd))return true;
   if(/\b(gh\s+(release|pr\s+(create|merge|close)|issue\s+(create|close)|repo\s+(create|delete))|npm\s+publish|ssh|scp|sftp)\b/i.test(cmd))return true;
+  if(/\b(release|deploy)\.ps1\b/i.test(cmd))return true;
   if(/\b(curl|wget|invoke-webrequest|invoke-restmethod|iwr|irm)\b/i.test(cmd)&&!/https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\b/i.test(cmd))return true;
   return false;
 }
 function isSafeDevCommand(tool,input){
-  if(['Read','Glob','Grep'].includes(tool))return true;
+  if(['Read','Glob','Grep','Edit','Write','MultiEdit','NotebookEdit'].includes(tool))return true;
   if(!['Bash','PowerShell'].includes(tool))return false;
   if(isSafeRead(tool,input))return true;
   const command=String(input.command||'').trim();
-  if(!command||/[;&|`$<>()\r\n]/.test(command))return false;
+  if(!command||isDangerousDevCommand(command))return false;
+  if(/[<>`\r\n]|\$\(/.test(command))return false;
   if(/(^|\s)(--output|--ext-diff|--textconv|--exec)(=|\s|$)/i.test(command))return false;
-  const words=command.split(/\s+/), base=words[0].toLowerCase();
-  if(base==='git'){
-    if(words[0]!=='git'||/(^|\s)-c(=|\s|$)/.test(command))return false;
-    return /^git(\s+-C\s+("[^"]+"|'[^']+'|\S+))?\s+(status|diff|log|show|branch|rev-parse|ls-files|blame|check-ignore)(\s|$)/i.test(command);
-  }
-  if(base==='node')return words[1]==='--check'&&words.length>=3&&!words.slice(2).some(w=>w.startsWith('-'));
-  return ['ls','dir','pwd','cat','type','head','tail','wc','grep','rg','findstr','which','where','where.exe','get-childitem','get-content','get-item','get-location','test-path','select-string','measure-object'].includes(base);
+  const parts=command.split(/\s*(?:&&|;|\|)\s*/).map(s=>s.trim()).filter(Boolean);
+  return parts.length>0&&parts.every(isSafeDevPart);
 }
 function approvalRule(tool,input){
   if(['Write','Edit','MultiEdit','NotebookEdit'].includes(tool))return null;

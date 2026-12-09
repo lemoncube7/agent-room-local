@@ -148,3 +148,10 @@ sequenceDiagram
   Site-->>Phone: snapshot (syncedAt)
   Note over Phone: syncedAt < lastSnapAt이면<br/>lastSnap(승인 카드) 유지 · controlResults만 반영
 ```
+
+
+## v1.0.92 원격 개선 (siteVersion 1.0.31)
+- **원격 작업 카드:** `#remote-jobs`를 반응형 격자 카드(`.rjob-grid`/`.rjob-card`)로 렌더링하며 `lastJobsKey` 비교로 불필요한 접힘 방지.
+- **원격 에이전트 권한 변경:** `edit_agent`/`new_agent` 제어 경로에 `permission`(`read`/`dev`/`dev_net`/`full`) 추가.
+- **푸시 알림 자동 닫기 & 바로 처리:** `push.mjs`에서 `tag` 일관화 및 `actions`(`approve_once`/`deny`/`reply`) 추가, `pwa.mjs`에서 `agent-room-close-notifications` 자동 닫기 및 `notificationclick` 직접 제어/회신 처리.
+- **모바일 키보드 스크롤 방지:** `interactive-widget=resizes-content` + `visualViewport` `--vvh` 동기화.

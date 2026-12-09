@@ -3548,7 +3548,7 @@ function remoteAgentChange(room,control,id,args){
   if(cliBusy.has(args.participant))throw Error('Wait for the agent turn to finish before changing its parent.');
   db.exec('BEGIN IMMEDIATE');
   try{
-    const settings=control==='edit_agent'?{name:args.name,model:args.model,effort:args.effort,role:args.role}:{};
+    const settings=control==='edit_agent'?{name:args.name,model:args.model,effort:args.effort,role:args.role,permission:args.permission}:{};
     editAgent({room,participant:args.participant,parent:args.parent,...settings});
     record(args.participant);
     db.exec('COMMIT');
@@ -3614,8 +3614,8 @@ function task({action,room,participant,name,text,request,replyTo,after=0,...extr
       return {ok:true};
     }
     if(extra.control==='edit_agent'){
-      if(!participant||!['name','model','effort','role'].every(key=>extra[key]===undefined||typeof extra[key]==='string'))throw Error('Invalid agent settings.');
-      return {ok:true,...editAgent({room,participant,name,model:extra.model,effort:extra.effort,role:extra.role})};
+      if(!participant||!['name','model','effort','role','permission'].every(key=>extra[key]===undefined||typeof extra[key]==='string'))throw Error('Invalid agent settings.');
+      return {ok:true,...editAgent({room,participant,name,model:extra.model,effort:extra.effort,role:extra.role,permission:extra.permission})};
     }
     if(extra.control==='set_work_mode'){
       if(!one('SELECT id FROM rooms WHERE id=?',room))throw Error('Room not found.');

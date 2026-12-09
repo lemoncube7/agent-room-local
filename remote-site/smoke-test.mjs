@@ -416,8 +416,46 @@ console.log('Passed: two PCs on one Site keep rooms, same-seq events, snapshots 
 }
 {
  const {serviceWorker}=await import('./pwa.mjs');
- assert(serviceWorker.includes("item?.kind==='approval'||item?.kind==='question'"));
- assert(serviceWorker.includes('vibrate: [250, 100, 250, 100, 250]'));
- assert(serviceWorker.includes('requireInteraction: urgent'));
- console.log('Passed: remote PWA push vibration and requireInteraction for approval/question.');
+ const {readFileSync}=await import('node:fs');
+ const pushSrc=readFileSync(new URL('./cloudflare/push.mjs',import.meta.url),'utf8');
+ assert(pushSrc.includes("action:'approve_once'")&&pushSrc.includes("action:'deny'")&&pushSrc.includes("type:'text'"));
+ const listeners=new Map(), shown=[], opened=[];
+ let fetchCalls=[], fetchOk=true;
+ const swSelf={
+  location:{origin:'https://site.example'},
+  addEventListener(type,fn){listeners.set(type,fn);},
+  clients:{matchAll:async()=>[],openWindow:async url=>{opened.push(url);return null;}},
+  registration:{
+   showNotification:async(title,opts)=>{const n={title,tag:opts.tag,data:opts.data,opts,closed:false,close(){this.closed=true;}};shown.push(n);return n;},
+   getNotifications:async()=>shown.filter(n=>!n.closed)
+  }
+ };
+ const swCtx={self:swSelf,caches:{open:async()=>({put:async()=>{},keys:async()=>[],delete:async()=>{}})},Response,URL,Promise,Array,Set,JSON,Date,Math,crypto,fetch:async(u,o)=>{fetchCalls.push({u,body:JSON.parse(o.body)});return {ok:fetchOk};}};
+ vm.runInNewContext(serviceWorker,swCtx);
+ const wait=fn=>async ev=>{const p=[];ev.waitUntil=x=>p.push(x);fn(ev);await Promise.all(p);};
+ await wait(listeners.get('push'))({data:{json:()=>({title:'허용 요청',body:'Bash',room:'r1',tag:'agent-room-approval-r1-a1',item:{kind:'approval',id:'a1'},actions:[{action:'approve_once',title:'이번만 허용'},{action:'deny',title:'거부'}]})}});
+ assert.equal(shown[0].tag,'agent-room-approval-r1-a1');
+ assert.deepEqual([...shown[0].opts.vibrate],[250,100,250,100,250]);
+ assert.equal(shown[0].opts.requireInteraction,true);
+ assert.equal(shown[0].opts.actions.length,2);
+ await wait(listeners.get('notificationclick'))({action:'approve_once',notification:shown[0]});
+ assert.equal(shown[0].closed,true);
+ assert.equal(fetchCalls[0].u,'/api/room/browser');
+ assert.equal(fetchCalls[0].body.control,'approval_decide');
+ assert.equal(fetchCalls[0].body.id_target,'a1');
+ assert.equal(fetchCalls[0].body.allow,true);
+ assert.equal(opened.length,0);
+ await wait(listeners.get('push'))({data:{json:()=>({title:'질문',body:'선택?',room:'r1',tag:'agent-room-question-r1-q1',item:{kind:'question',id:'q1'},actions:[{action:'reply',type:'text',title:'바로 회신'}]})}});
+ await wait(listeners.get('notificationclick'))({action:'reply',reply:'네 진행하세요',notification:shown[1]});
+ assert.equal(fetchCalls[1].body.control,'answer_question');
+ assert.equal(fetchCalls[1].body.id_target,'q1');
+ assert.equal(fetchCalls[1].body.answer,'네 진행하세요');
+ await wait(listeners.get('push'))({data:{json:()=>({title:'답변',body:'완료',room:'r1',tag:'agent-room-r1',item:{kind:'message',id:'10'}})}});
+ await wait(listeners.get('message'))({data:{type:'agent-room-close-notifications',room:'r1',kind:'message',id:'10'}});
+ assert.equal(shown[2].closed,true);
+ fetchOk=false;
+ await wait(listeners.get('push'))({data:{json:()=>({title:'답변2',body:'실패시열기',room:'r1',tag:'agent-room-r1',item:{kind:'message',id:'11'}})}});
+ await wait(listeners.get('notificationclick'))({action:'reply',reply:'테스트',notification:shown[3]});
+ assert.equal(opened[0],'/?pushRoom=r1');
+ console.log('Passed: remote PWA push vibration, auto-close, and inline action handling.');
 }
