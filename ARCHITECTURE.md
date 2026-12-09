@@ -15,3 +15,4 @@
 | 5 | [원격 접속, 직결 터널, Cloudflare 자동 설정, Web Push](docs/architecture/05-remote-push.md) |
 | 6 | [UI · 모바일 · 업데이트](docs/architecture/06-ui-update.md) |
 | 7 | [변경 후 검증 체크리스트](docs/architecture/07-verification-release.md) |
+| 8 | [결정 기록: 방향성 · 하지 않기로 한 것 · 보류](docs/architecture/08-decisions.md) |

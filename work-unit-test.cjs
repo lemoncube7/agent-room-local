@@ -29,6 +29,8 @@ exports.runCodex=async(project,prompt,session)=>{
   const p=String(prompt);
   if(p.includes('UNIT-STEP1'))return {id:session||'t',reply:'[[CHECKLIST: 잘림 수정 ;; 카드 UI ;; 평가 세트]]\\n[[ITEM: 1 done]]\\n[[ITEM: 2 dropped]]\\n[[ARCH: 06 | 단위 카드 | 카드에 체크리스트 표시 | index.html | flowchart LR\\\\n  A[요청] --> B[카드]]]\\n1단계 답-UNIT'};
   if(p.includes('UNIT-STEP2'))return {id:session||'t',reply:'[[ITEM: 2 dropped: 시간 부족]]\\n[[CLOSE: 1 완료 / 3 못 함 / 2 축소]]\\n2단계 답-UNIT'+(p.includes('Original user request')?' PINNED':'')};
+  if(p.includes('DECIDE-STEP1'))return {id:session||'t',reply:'[[DECISION: 안함 | 이름 호출 바로 전달 | 예외가 많다 | 판정이 느려지면]]\\n[[DECISION: 방향 | 사용자 수고 최소 | 빨리보다 덜 귀찮게]]\\n결정 답-1'};
+  if(p.includes('DECIDE-STEP2'))return {id:session||'t',reply:'결정 답-2'+(p.includes('decided NOT to do: 이름 호출 바로 전달')?' SEEN':'')};
   return {id:session||'t',reply:'기타'};
 };
 `);
@@ -87,7 +89,17 @@ async function main(){
     db.prepare("INSERT INTO handoff_tasks(room,title,summary,next,status,owner,revision,job_seq,updated) VALUES(?,?,'요약','다음','open',?,1,?,?)").run(room,'단일 위임 테스트',agent,qSeq,new Date().toISOString());
     const qCard=await until(async()=>(await state()).jobs.find(j=>j.id===qSeq),'question-answer single-delegation card',8000);
     assert.ok(qCard&&qCard.tasks.some(t=>t.owner==='클로드'),'질문 답변 단일 위임 카드가 공개 노출되지 않았다');
-    console.log('Passed: work unit tags, hub-side missing/dropped judgement, architecture note (+Mermaid) to doc and card, question-answer & single-delegation visibility.');
+    // 결정 기록: [[DECISION]] 태그가 08-decisions.md 해당 절에 붙고, 다음 턴 프롬프트에 "하지 않기로 한 것" 제목이 실린다.
+    await control({action:'user_message',room,text:'DECIDE-STEP1 그건 안 하기로 해'});
+    const d1=await until(()=>reply('결정 답-1'),'decision reply');
+    assert.ok(!/\[\[DECISION/.test(d1.body),'결정 태그가 답에 남았다: '+d1.body);
+    assert.match(d1.body,/🧭 결정 기록 \(안함\): 이름 호출 바로 전달 → docs\/architecture\/08-decisions\.md/);
+    const decisions=fs.readFileSync(path.join(root,'docs/architecture/08-decisions.md'),'utf8');
+    assert.match(decisions,/## 하지 않기로 한 것\n\n- \*\*이름 호출 바로 전달\*\* — 예외가 많다 · 다시 볼 조건: 판정이 느려지면 \(\d{4}-\d\d-\d\d · 요청 #\d+\)/);
+    assert.match(decisions,/## 방향성\n\n- \*\*사용자 수고 최소\*\* — 빨리보다 덜 귀찮게/);
+    await control({action:'user_message',room,text:'DECIDE-STEP2 다음 일'});
+    await until(()=>reply('결정 답-2 SEEN'),'decisions block in the next prompt');
+    console.log('Passed: work unit tags, hub-side missing/dropped judgement, architecture note (+Mermaid) to doc and card, question-answer & single-delegation visibility, decision records to 08-decisions.md and the prompt.');
   }finally{
     try{db.close();}catch{}
     if(hub.exitCode===null){const c=once(hub,'exit');hub.kill();await c;}
