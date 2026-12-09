@@ -12,6 +12,7 @@
 |---|---|---|
 | `hub.cjs` | `applyUnitTags` | 답변의 `[[DECISION: …]]` 줄을 떼어 내고 기록. 작업 단위가 없는 대화에서도 기록함 |
 | `hub.cjs` | `recordDecision` | 에이전트 프로젝트의 `docs/architecture/08-decisions.md`에서 해당 절을 찾아 끝에 항목 추가(파일·절이 없으면 만듦) |
+| `hub.cjs` | `archRootFor` | 방 프로젝트가 저장소를 담은 상위 폴더일 때(예: `E:\agentroomfolder` → `agent-room-release`) `docs/architecture`가 있는 하위 저장소 하나를 문서 위치로 씀. `[[ARCH]]` 기록·문서 틀 만들기도 같은 위치를 씀 |
 | `hub.cjs` | `decisionsBlock` | 파일이 바뀌었을 때만 다시 읽어 "하지 않기로 한 것 / 보류" 제목 목록을 프롬프트에 넣음 |
 
 ## 방향성

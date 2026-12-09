@@ -620,7 +620,7 @@ const ARCH_SKELETON_MARK='<!-- agent-room:architecture-skeleton -->';
 function ensureArchitectureDocs(project){
   try{
     if(!project||!fs.existsSync(project)||!fs.statSync(project).isDirectory())return false;
-    const file=path.join(project,'ARCHITECTURE.md');
+    const file=path.join(archRootFor(project),'ARCHITECTURE.md');
     if(fs.existsSync(file))return true;
     fs.writeFileSync(file,[ARCH_SKELETON_MARK,'# 아키텍처 문서 (목차)','',
       '이 프로젝트의 구조·동작·설계 의도를 영역별로 정리한 문서의 목차입니다. Agent Room이 자동으로 만든 틀이며, 에이전트가 코드를 읽고 채웁니다(채운 뒤 첫 줄 표시를 지웁니다).','',
@@ -4217,7 +4217,18 @@ function closeUnit(seq,report){
   run('UPDATE work_units SET closing=?,closed_at=COALESCE(closed_at,?) WHERE seq=?',String(report||'').trim().slice(0,2000)||null,new Date().toISOString(),unit.seq);
   jobCache.delete(unit.seq);
 }
+// A room's project is often the folder that holds the repo (E:\agentroomfolder → agent-room-release). Docs live in
+// the repo, so when the project itself has no docs/architecture, use the one child folder that does.
+function archRootFor(project){
+  if(fs.existsSync(path.join(project,'docs','architecture')))return project;
+  try{
+    const hits=fs.readdirSync(project,{withFileTypes:true}).filter(d=>d.isDirectory()&&!d.name.startsWith('.')&&fs.existsSync(path.join(project,d.name,'docs','architecture'))&&fs.existsSync(path.join(project,d.name,'.git')));
+    if(hits.length===1)return path.join(project,hits[0].name);
+  }catch{}
+  return project;
+}
 function archDocFor(project,area){
+  project=archRootFor(project);
   const dir=path.join(project,'docs','architecture');
   const key=String(area||'').trim().toLowerCase();
   try{
@@ -4256,7 +4267,7 @@ function recordArchNote(seq,room,member,{area,title,summary,files,diagram}){
 // decision lived only in chat. [[DECISION: 안함|방향|보류 | 제목 | 이유 | (선택) 다시 볼 조건]] appends it to the agent's
 // project docs/architecture/08-decisions.md, and decisionsBlock puts the titles into every turn prompt.
 const DECISION_SECTIONS={'안함':'하지 않기로 한 것','하지않음':'하지 않기로 한 것','no':'하지 않기로 한 것','방향':'방향성','direction':'방향성','보류':'보류','hold':'보류'};
-const decisionDocPath=project=>path.join(project,'docs','architecture','08-decisions.md');
+const decisionDocPath=project=>path.join(archRootFor(project),'docs','architecture','08-decisions.md');
 function recordDecision(project,{kind,title,reason,reopen},seq){
   const section=DECISION_SECTIONS[String(kind||'').replace(/\s+/g,'').toLowerCase()];
   if(!section||!title)return null;
