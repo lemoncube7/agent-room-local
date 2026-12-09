@@ -5195,7 +5195,11 @@ const server=http.createServer(async(req,res)=>{
         if(editAgent(args)?.scheduled)result={...state(args.room),agentEditScheduled:true};
       }
       else if(args.action==='open_cli'){
-        invalidateAgentHost(args.participant);
+        // A turn running in the resident host must not be killed just because the user opened the CLI to look
+        // (seq 6165: opening the CLI cut the agent's turn and the release it had started). Busy → retire after the turn.
+        if(cliBusy.has(args.participant)&&readHost(args.participant).alive){
+          try{fs.writeFileSync(path.join(readHost(args.participant).dir,'retire'),'open_cli');}catch{}
+        }else invalidateAgentHost(args.participant);
         if(process.platform!=='win32')throw Error('CLI 바로 열기는 Windows에서 사용할 수 있어요.');
         const agent=one("SELECT cli_sessions.provider,cli_sessions.project,cli_sessions.thread FROM cli_sessions JOIN members ON members.id=cli_sessions.member WHERE member=? AND room=? AND state='approved'",args.participant,args.room);
         if(!agent?.thread)throw Error('열 수 있는 CLI 세션이 아직 없어요.');
