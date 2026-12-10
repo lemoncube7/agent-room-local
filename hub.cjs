@@ -2915,6 +2915,13 @@ async function cliTurn(participant, prompt, inputSeq){
     const structurePolicy=roomMode==='hierarchy'&&mainMember?(mainMember.id===participant
       ?' Room structure mode: hierarchy (User -> Main Agent -> Workers -> Subagents). You are the MAIN AGENT. User messages come to you first. Handle it yourself if appropriate, or if another agent should handle it, put [[FORWARD:participant-id]] on its own first line (alone to forward the user message directly without posting a reply, or followed by brief delegation instructions).'
       :' Room structure mode: hierarchy (User -> Main Agent -> Workers -> Subagents). The Main Agent is '+JSON.stringify(mainMember.name)+'. Focus on tasks forwarded or delegated to you by the Main Agent or directly addressed to you.'):'';
+    // Interim lines of a turn that already posted its final answer are noise here: the final answer carries the result
+    // and Claude agents write many interim lines, which crowded the newest 10 (seq 6843). Mark them seen so they leave
+    // the context; interim lines of a turn still running (no later final from that author) stay, for live awareness.
+    run(`UPDATE deliveries SET state='context_seen' WHERE member=? AND state='context_only' AND EXISTS (
+      SELECT 1 FROM messages i WHERE i.seq=deliveries.seq AND i.room=? AND i.request LIKE 'interim:%' AND EXISTS (
+        SELECT 1 FROM messages f WHERE f.room=i.room AND f.author=i.author AND f.seq>i.seq AND f.retracted=0
+          AND f.request NOT LIKE 'interim:%' AND f.request NOT LIKE 'receipt:%'))`,participant,row.room);
     received=all("SELECT messages.seq,messages.created,messages.remote_source,members.name,messages.body FROM deliveries JOIN messages USING(seq) JOIN members ON members.id=messages.author WHERE deliveries.member=? AND messages.retracted=0 AND "+(inputSeq?"deliveries.state IN ('context_only','failed') AND messages.seq<>?":"deliveries.state='failed'")+" ORDER BY messages.seq DESC LIMIT 10",...(inputSeq?[participant,inputSeq]:[participant])).reverse();
     sentContext=received.map(item=>item.seq);
     // Older unseen context beyond the newest 10 is stale: report only its count and clear it after this turn,
