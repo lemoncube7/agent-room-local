@@ -264,7 +264,7 @@ if (-not $Check -and -not $Setup -and $launcherCfg.autoOpen -and (-not $lastProj
 
       <CheckBox Name="AutoOpenCheck" Content="다음부터 바로 열기 (시작 창 건너뛰기)"
                 Foreground="#D4DAE6" Margin="0,0,0,6"/>
-      <CheckBox Name="AutoStartCheck" Content="Windows 로그인 시 허브 백그라운드 자동 시작 (http://127.0.0.1:4317 바로 접속)"
+      <CheckBox Name="AutoStartCheck" Content="Windows 로그인 시 허브를 백그라운드로 자동 시작"
                 Foreground="#D4DAE6" Margin="0,0,0,14"/>
 
       <Border Background="#161922" BorderBrush="#2A2F3B" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,0,14">
@@ -305,7 +305,8 @@ if ($Check) {
 
 $startupVbs = Join-Path ([Environment]::GetFolderPath('Startup')) 'Agent-Room-Hub.vbs'
 $ui.VersionText.Text = "v$expectedVersion"
-$ui.HubBadge.Text = if (Test-RoomHub) { '● 허브 실행 중' } else { '○ 허브 대기' }
+# The launcher starts the hub only when 열기 is pressed (or automatically with 자동 열기), so say that.
+$ui.HubBadge.Text = if (Test-RoomHub) { '● 허브 실행 중 · ' + (Get-HubBase) } else { '○ 허브 꺼짐 · "Agent Room 열기"를 누르면 시작' }
 $ui.AutoOpenCheck.IsChecked = [bool]$launcherCfg.autoOpen
 $ui.AutoStartCheck.IsChecked = (Test-Path -LiteralPath $startupVbs -PathType Leaf)
 
