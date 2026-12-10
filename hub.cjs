@@ -1311,10 +1311,63 @@ function readLoggedTunnelUrl(){
     return matches?.length?matches[matches.length-1]:'';
   }catch{return '';}
 }
-function stopDirectTunnel(){
+// @arch 05#직결-터널-이어-쓰기
+// Every hub restart used to kill cloudflared and ask trycloudflare for a new quick tunnel (63 update restarts →
+// 21 new tunnels on this PC). On school or dorm Wi-Fi many people share one public IP, so trycloudflare answered
+// 429 and phones fell back to the Site for minutes after each update. The tunnel now runs detached and writes its
+// log to a file; restarts for an update leave it running and record {pid,url,port} in direct-tunnel.json, and the
+// next hub adopts it (same URL, no new request). A real quit or turning direct mode off still stops it.
+const tunnelStateFile=path.join(local,'direct-tunnel.json');
+const tunnelLogFile=path.join(local,'cloudflared-direct.log');
+let keepTunnelOnExit=false;
+function saveTunnelState(){
+  try{
+    if(tunnelProc?.pid&&activeTunnelUrl)fs.writeFileSync(tunnelStateFile,JSON.stringify({pid:tunnelProc.pid,url:activeTunnelUrl,port:tunnelProc.port,at:Date.now()}));
+    else fs.rmSync(tunnelStateFile,{force:true});
+  }catch{}
+}
+function isCloudflaredPid(pid){
+  if(!Number.isInteger(pid)||pid<=0)return false;
+  try{process.kill(pid,0);}catch(error){if(error.code!=='EPERM')return false;}
+  if(process.platform!=='win32')return true;
+  try{return /cloudflared\.exe/i.test(require('node:child_process').execFileSync('tasklist.exe',['/FI','PID eq '+pid,'/FO','CSV','/NH'],{windowsHide:true,timeout:5000,encoding:'utf8'}));}catch{return false;}
+}
+function stopDirectTunnel({keep=false}={}){
   clearTimeout(tunnelRestartTimer);tunnelRestartTimer=null;
-  if(tunnelProc){try{tunnelProc.kill();}catch{}tunnelProc=null;}
+  if(tunnelProc){
+    if(keep&&activeTunnelUrl){saveTunnelState();tunnelProc.release();}
+    else{try{tunnelProc.kill();}catch{}try{fs.rmSync(tunnelStateFile,{force:true});}catch{}}
+    tunnelProc=null;
+  }
   activeTunnelUrl='';
+}
+function onTunnelGone(handle,refused){
+  if(tunnelProc!==handle)return;
+  tunnelProc=null;activeTunnelUrl='';saveTunnelState();
+  if(draining||!directModeEnabled(readRemoteConfig()))return;
+  if(!refused)tunnelRestartDelay=Math.min(30000,tunnelRestartDelay*2||5000);
+  clearTimeout(tunnelRestartTimer);
+  tunnelRestartTimer=setTimeout(startDirectTunnel,tunnelRestartDelay);
+  tunnelRestartTimer.unref?.();
+}
+// A process left by the previous hub has no ChildProcess here, so its exit is noticed by polling the PID.
+function adoptDirectTunnel(port){
+  let saved;
+  try{saved=JSON.parse(fs.readFileSync(tunnelStateFile,'utf8'));}catch{return false;}
+  if(saved?.port!==port||!/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(String(saved?.url))||!isCloudflaredPid(saved.pid)){
+    try{fs.rmSync(tunnelStateFile,{force:true});}catch{}
+    return false;
+  }
+  const handle={pid:saved.pid,port,adopted:true,
+    kill(){clearInterval(poll);try{process.kill(saved.pid);}catch{}},
+    release(){clearInterval(poll);}};
+  const poll=setInterval(()=>{try{process.kill(saved.pid,0);}catch(error){if(error.code!=='EPERM'){clearInterval(poll);onTunnelGone(handle,false);}}},15000);
+  poll.unref?.();
+  tunnelProc=handle;activeTunnelUrl=saved.url;tunnelCheckFailures=0;
+  directDiagnostic('터널 이어 쓰기 · 재시작 전 주소 '+saved.url.slice(8));
+  notifyStateChange();
+  setTimeout(()=>{void checkDirectTunnel();},5000).unref?.();
+  return true;
 }
 function startDirectTunnel(){
   if(draining||noBackgroundWork)return;
@@ -1324,11 +1377,19 @@ function startDirectTunnel(){
   const exe=findCloudflaredExe();
   if(!exe)return;
   const port=server.address()?.port||Number(process.env.ROOM_PORT||4317);
-  const child=spawn(exe,['tunnel','--url','http://127.0.0.1:'+port,'--no-autoupdate'],{cwd:local,windowsHide:true,stdio:['ignore','ignore','pipe']});
-  tunnelProc=child;
-  let buf='',refused=false;
-  child.stderr?.on('data',chunk=>{
-    buf=(buf+chunk.toString('utf8')).slice(-4000);
+  if(adoptDirectTunnel(port))return;
+  try{fs.rmSync(tunnelLogFile,{force:true});}catch{}
+  // Detached with a log file instead of a stderr pipe, so the process outlives a restarting hub.
+  const child=spawn(exe,['tunnel','--url','http://127.0.0.1:'+port,'--no-autoupdate','--logfile',tunnelLogFile],{cwd:local,windowsHide:true,detached:true,stdio:'ignore'});
+  child.unref();
+  let refused=false,readTimer=null;
+  const handle={pid:child.pid,port,
+    kill(){clearInterval(readTimer);try{child.kill();}catch{}},
+    release(){clearInterval(readTimer);}};
+  tunnelProc=handle;
+  readTimer=setInterval(()=>{
+    let buf='';
+    try{buf=fs.readFileSync(tunnelLogFile,'utf8').slice(-20000);}catch{return;}
     // trycloudflare refuses new quick tunnels with 429 when one public IP asks too often (school and dorm
     // Wi-Fi share one IP). Retrying every 30 s keeps it refused, so wait 2 → 4 → … → 15 minutes instead.
     if(!refused&&/status 429|Too Many Requests/i.test(buf)){
@@ -1336,30 +1397,25 @@ function startDirectTunnel(){
       tunnelRestartDelay=Math.min(15*60000,Math.max(120000,tunnelRestartDelay*2));
       directDiagnostic('임시 터널 발급 제한(429) · '+Math.round(tunnelRestartDelay/60000)+'분 뒤 다시 받습니다. 그동안 원격은 사이트를 거칩니다');
     }
-    const m=buf.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/);
-    if(m&&m[0]!==activeTunnelUrl){
+    const m=buf.match(/https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com/);
+    if(m&&m[0]!==activeTunnelUrl&&tunnelProc===handle){
       activeTunnelUrl=m[0];
       tunnelRestartDelay=0;
       tunnelCheckFailures=0;
+      saveTunnelState();
       directDiagnostic('터널 주소 발급 · '+m[0].slice(8));
       notifyStateChange();
+      clearInterval(readTimer);
     }
-  });
+  },1000);
+  readTimer.unref?.();
   // 빠른 터널은 가끔 프로세스는 살아 있는데 주소를 끝내 발급받지 못한다. 그러면 휴대폰이 LAN 주소만 받아
   // 밖에서는 늘 Site 경유가 된다(2026-11-30 실제 사례). 90초 안에 주소가 안 나오면 끄고, exit 처리가 다시 띄운다.
-  const watchdog=setTimeout(()=>{if(tunnelProc===child&&!activeTunnelUrl){try{child.kill();}catch{}}},90000);
+  const watchdog=setTimeout(()=>{if(tunnelProc===handle&&!activeTunnelUrl){try{child.kill();}catch{}}},90000);
   watchdog.unref?.();
-  child.once('exit',()=>clearTimeout(watchdog));
-  child.once('error',()=>{if(tunnelProc===child)tunnelProc=null;});
-  child.once('exit',()=>{
-    if(tunnelProc!==child)return;
-    tunnelProc=null;activeTunnelUrl='';
-    if(draining||!directModeEnabled(readRemoteConfig()))return;
-    if(!refused)tunnelRestartDelay=Math.min(30000,tunnelRestartDelay*2||5000);
-    clearTimeout(tunnelRestartTimer);
-    tunnelRestartTimer=setTimeout(startDirectTunnel,tunnelRestartDelay);
-    tunnelRestartTimer.unref?.();
-  });
+  child.once('exit',()=>{clearTimeout(watchdog);clearInterval(readTimer);});
+  child.once('error',()=>{if(tunnelProc===handle)tunnelProc=null;});
+  child.once('exit',()=>onTunnelGone(handle,refused));
 }
 // @arch 05#원격-직결-터널-점검
 // A quick tunnel can lose its Cloudflare connection while the cloudflared process stays alive. The exit handler above
@@ -1418,7 +1474,7 @@ function saveRemoteConfig(cfg){
 function stopRemoteSync(){
   clearTimeout(remoteRestartTimer);
   if(remoteProc){try{remoteProc.kill();}catch{}remoteProc=null;}
-  stopDirectTunnel();
+  stopDirectTunnel({keep:keepTunnelOnExit});
 }
 const legacyRelay={pids:[],at:0,busy:false};
 function refreshLegacyRelays(){
@@ -5031,6 +5087,7 @@ function applyRemoteSyncConfig(args){
 function restartHubProcess(res){
   if(draining||desktopBusy.size||cliBusy.size||rankingRooms.size)throw Error('에이전트가 응답 중일 때는 서버를 재시작할 수 없습니다.');
   draining=true;
+  keepTunnelOnExit=true;
   stopRemoteSync();
   closeAllWarm();
   drainOutbox();
@@ -5086,7 +5143,7 @@ const server=http.createServer(async(req,res)=>{
     }
     const headers={'Access-Control-Allow-Origin':siteOrigin,'Vary':'Origin','Cache-Control':'no-store','Content-Type':'application/json; charset=utf-8'};
     const respond=(status,data)=>res.writeHead(status,headers).end(JSON.stringify(data));
-    if(req.method==='OPTIONS'){if(Date.now()-directDiagnosticAt>30000){directDiagnostic('직결 사전 확인 수신');directDiagnosticAt=Date.now();}return res.writeHead(204,{...headers,'Access-Control-Allow-Methods':'GET, POST','Access-Control-Allow-Headers':'Authorization, Content-Type','Access-Control-Allow-Private-Network':'true'}).end();}
+    if(req.method==='OPTIONS'){if(Date.now()-directDiagnosticAt>30000){directDiagnostic('직결 사전 확인 수신 · '+(req.headers['cf-connecting-ip']?'터널':'LAN '+String(req.socket.remoteAddress||'').replace(/^::ffff:/,'')));directDiagnosticAt=Date.now();}return res.writeHead(204,{...headers,'Access-Control-Allow-Methods':'GET, POST','Access-Control-Allow-Headers':'Authorization, Content-Type','Access-Control-Allow-Private-Network':'true'}).end();}
     if(!cfg.directKey||!sameSecret(req.headers.authorization,'Bearer '+cfg.directKey))return respond(401,{error:'Invalid direct link'});
     directSeenAt=Date.now(); // authenticated phone is on the direct path: the relay can go quiet
     try{
@@ -5274,6 +5331,7 @@ const server=http.createServer(async(req,res)=>{
       // Codex turns in detached bridge processes, so both keep running; recoverDetachedTurns re-attaches them after the restart.
       // Only turns still on the in-hub warm path (no request seq, or agentHosts=false) are re-queued by recoverWarmTurns.
       draining=true;
+      keepTunnelOnExit=true;
       stopRemoteSync();
       closeAllWarm();
       drainOutbox();

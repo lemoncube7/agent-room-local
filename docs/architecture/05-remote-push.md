@@ -169,6 +169,14 @@ sequenceDiagram
 
 - 3회 연속 실패(약 6분)면 `tunnelProc`를 끄고, 기존 exit 처리가 즉시 새 터널을 띄워 새 주소를 Site에 다시 올린다.
 - 모든 점검 결과는 `local/remote-connection.log`에 `터널 점검 실패 n/3`, `터널 점검 회복`, `터널 재시작`으로 남는다.
+
+## 직결 터널 이어 쓰기
+
+- **왜:** 업데이트로 허브가 재시작될 때마다 `cloudflared`도 같이 꺼지고 새 빠른 터널을 받았다(이 PC 기준 재시작 63번에 터널 발급 21번). 학교·기숙사 Wi-Fi는 여러 사람이 공인 IP 하나를 같이 써서 trycloudflare가 새 터널을 429로 거절하고, 그동안 휴대폰은 사이트를 거쳤다(2026-12-11 `CNU WiFi`에서 실제 확인).
+- **어떻게 (v1.0.116):** `startDirectTunnel`은 `cloudflared`를 분리 프로세스(`detached`, 창 없음)로 띄우고 주소는 `--logfile local/cloudflared-direct.log`에서 읽는다. 주소를 받으면 `local/direct-tunnel.json`에 `{pid,url,port}`를 적는다. `/shutdown_for_update`와 재시작(`restartHubProcess`)은 `keepTunnelOnExit`를 켜서 터널을 끄지 않는다. 새 허브는 `adoptDirectTunnel`로 PID가 살아 있는 `cloudflared.exe`이고 포트가 같으면 같은 주소를 그대로 쓰고, 15초마다 PID를 보고 꺼지면 새로 받는다. 이어 쓴 주소도 위의 2분 점검을 받는다.
+- 원격 끄기·직결 끄기·일반 종료는 전처럼 터널을 끈다. 앱이 강제로 꺼져 남은 터널은 다음 실행이 이어 쓴다.
+- 휴대폰의 `직결 사전 확인 수신` 로그에 `터널` 또는 `LAN <주소>`를 붙여, 같은 Wi-Fi에서 LAN으로 닿는지(학교 Wi-Fi 격리 여부)를 알 수 있게 했다.
+- 검사: `direct-tunnel-keep-test.cjs`(가짜 `cloudflared`로 업데이트 재시작 후 같은 주소·발급 1번).
 - 휴대폰 쪽 직결 탐색 시간초과는 GET 4초 · POST 5초(3G 왕복 지연 550ms에서도 TLS+요청이 들어가도록).
 
 ### 휴대폰: Site 먼저, 직결은 뒤에서 (siteVersion 1.0.35, seq 6363)
