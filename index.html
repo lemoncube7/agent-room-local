@@ -287,7 +287,7 @@ button.task-board-card:hover{background:var(--hover)}
 .job-person{display:inline-flex;align-items:center;gap:5px;font-size:12.5px}
 #job-detail ul{margin:0;padding:0;list-style:none;display:grid;gap:4px;font-size:13px}
 #job-detail li{display:grid;grid-template-columns:18px 1fr;gap:6px}
-#job-detail li[data-state="done"]>b{color:var(--job-ok)}#job-detail li[data-state="dropped"]>b,#job-detail li[data-state="missing"]>b{color:var(--job-warn)}
+#job-detail li[data-state="done"]>b{color:var(--job-ok)}#job-detail li[data-state="dropped"]>b,#job-detail li[data-state="missing"]>b,#job-detail li[data-state="unverified"]>b{color:var(--job-warn)}
 #job-detail li[data-state="done"]>span{color:var(--muted)}
 #job-detail small{display:block;color:var(--muted)}
 #job-detail summary{cursor:pointer;color:var(--muted);font-size:12.5px;margin-bottom:4px}
@@ -678,7 +678,7 @@ function notifyFinishedJobs(jobs){
 // 작업 카드 격자: 협업 작업(jobs)과 일반 작업 카드(handoff tasks)를 같은 크기·모양의 신용카드 비율 카드로 한곳에 보여 준다.
 // 카드 앞면은 요약만, 눌러서 여는 상세 패널에 원문 요청·체크리스트·종료 보고·아키텍처를 둔다.
 const jobKindLabels={meeting:'회의',group:'묶음',task:'작업'};
-const jobItemMarks={done:'✓',open:'○',dropped:'✕',missing:'⚠'};
+const jobItemMarks={done:'✓',open:'○',dropped:'✕',missing:'⚠',unverified:'?'};
 const taskStateLabels={open:'진행 가능',offered:'제안됨',verifying:'검증 대기',done:'완료'};
 const jobDoneWindowMs=86400000;
 let jobsDoneOpen=false,jobDetailKey='',jobDetailModels=new Map(),jobDetailBox=null;
@@ -712,6 +712,8 @@ function jobModel(job,names){
  const missing=items.filter(item=>item.state==='missing').length,dropped=items.filter(item=>item.state==='dropped').length;
  if(missing)warnings.push('누락 '+missing+'건: 이유 없이 빠졌거나 끝나지 않았어요');
  if(dropped)warnings.push('축소 '+dropped+'건: 이유가 적혀 있어요');
+ const unverified=items.filter(item=>item.state==='unverified').length;
+ if(unverified&&!warnings.some(w=>w.startsWith('미확인')))warnings.push('미확인 '+unverified+'건: 끝냈지만 확인하지 못했어요');
  if(state==='done'&&Array.isArray(job.architecture)&&!job.architecture.length)warnings.push('문서 기록 없음');
  return {key:'job:'+job.id,seq:job.id,source:'job',kind:job.kind||'group',title:job.title||'(제목 없음)',state,statusLabel:jobStatusLabels[state]||state,
   people:[...new Set(raw.filter(Boolean))],items,tasks:tasks.map(task=>({owner:jobPersonName(task.owner||'미지정',names),

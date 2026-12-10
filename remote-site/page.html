@@ -131,7 +131,7 @@ article.typing small{display:block;margin-top:4px;color:#ffcf90;font-size:11px}
 .rjob-note{margin:0;font-size:12px;color:var(--muted)}
 .rjob-check{list-style:none;margin:0;padding:0;display:grid;gap:4px}
 .rjob-check li{font-size:12.5px;line-height:1.4;overflow-wrap:anywhere}
-.rjob-check li[data-state="missing"],.rjob-check li[data-state="dropped"]{color:var(--warn)}.rjob-check li[data-state="done"]{color:var(--muted)}
+.rjob-check li[data-state="missing"],.rjob-check li[data-state="dropped"],.rjob-check li[data-state="unverified"]{color:var(--warn)}.rjob-check li[data-state="done"]{color:var(--muted)}
 .rjob-dl{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;margin:0;font-size:12.5px}.rjob-dl dt{color:var(--muted)}.rjob-dl dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .rjob-arch{display:grid;gap:6px}
 .rjob-arch-item{padding:6px 8px;border-radius:8px;background:var(--raised);border:1px solid var(--line);display:grid;gap:3px}
@@ -672,7 +672,7 @@ function renderRooms(rooms){
 const rjobKindLabels={meeting:'회의',group:'묶음',task:'작업'};
 const rjobStatusLabels={running:'진행 중',blocked:'확인 필요',done:'완료',open:'대기',working:'진행 중',reassigned:'재배정'};
 const rjobTaskLabels={open:'진행 가능',offered:'제안됨',verifying:'검증 대기',done:'완료'};
-const rjobItemMarks={done:'✓',open:'○',dropped:'✕',missing:'⚠'};
+const rjobItemMarks={done:'✓',open:'○',dropped:'✕',missing:'⚠',unverified:'?'};
 const rjobActivityIcons={read:'📖',edit:'✏️',cmd:'⌨️',search:'🔎',todo:'☑️',interim:'💬',web:'🌐',other:'•'};
 let rjobModels=new Map(),rjobDetailKey='',rjobSheet=null,rjobDoneOpen=false;
 function rjobNode(tag,className,text){const node=el(tag,text||'');if(className)node.className=className;return node;}
@@ -705,6 +705,8 @@ function rjobJobModel(job){
  const missing=items.filter(item=>item.state==='missing').length,dropped=items.filter(item=>item.state==='dropped').length;
  if(missing)warnings.push('누락 '+missing+'건: 이유 없이 빠졌거나 끝나지 않았어요');
  if(dropped)warnings.push('축소 '+dropped+'건: 이유가 적혀 있어요');
+ const unverified=items.filter(item=>item.state==='unverified').length;
+ if(unverified&&!warnings.some(w=>w.startsWith('미확인')))warnings.push('미확인 '+unverified+'건: 끝냈지만 확인하지 못했어요');
  if(state==='done'&&Array.isArray(job.architecture)&&!job.architecture.length)warnings.push('문서 기록 없음');
  return {key:'job:'+job.id,source:'job',kind:job.kind||'group',title:job.title||'(제목 없음)',state,statusLabel:rjobStatusLabels[state]||state,
   people:[...new Set(raw.filter(Boolean))],items,tasks:tasks.map(task=>({owner:rjobName(task.owner||'미지정'),

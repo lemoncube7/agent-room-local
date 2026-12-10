@@ -48,7 +48,11 @@ exports.runCodex=async(project,prompt,session,provider,model,effort,options={})=
     const out=await mcp(options,[
       ['checklist',{items:['가 기능','나 기능']}],
       ['check_item',{n:1,state:'done'}],
+      ['check_item',{n:1,state:'done',evidence:'room-mcp-test 통과'}],
       ['check_item',{n:2,state:'dropped'}],
+      ['close_work',{report:'가 완료'}],
+      ['checklist',{items:['다 추가 지시']}],
+      ['check_item',{n:3,state:'done',evidence:'실제 화면은 확인 못 함'}],
       ['record_decision',{kind:'안함',title:'다 기능',reason:'범위 밖'}],
       ['delegate',{name:'없는서브',task:'x'}],
       ['read_room',{limit:2}],
@@ -89,16 +93,22 @@ async function main(){
     const log=JSON.parse(fs.readFileSync(path.join(root,'mcp-log.json'),'utf8'));
     assert.equal(log[0],'ask_user,call_agent,delegate,finish,checklist,check_item,close_work,record_architecture,record_decision,read_room,room_status');
     assert.match(log[1],/^checklist:OK /);
-    assert.match(log[2],/^check_item:OK /);
-    assert.match(log[3],/^check_item:ERR .*reason/,'dropping without a reason must be refused');
-    assert.match(log[4],/^record_decision:OK .*08-decisions\.md/);
-    assert.match(log[5],/^delegate:ERR /);
-    assert.match(log[6],/^read_room:OK .*MCP-STEP1/);
-    assert.match(log[7],/^ask_user:OK /);
-    assert.match(log[8],/^finish:OK /);
+    assert.match(log[2],/^check_item:ERR .*evidence/,'done without evidence must be refused');
+    assert.match(log[3],/^check_item:OK .*"done"/);
+    assert.match(log[4],/^check_item:ERR .*reason/,'dropping without a reason must be refused');
+    assert.match(log[5],/^close_work:ERR .*Items still open: 2\. 나 기능/,'closing with open items must be refused');
+    assert.match(log[6],/^checklist:OK .*"items":1/,'checklist appends');
+    assert.match(log[7],/^check_item:OK .*"unverified"/,'확인 못 함 is unverified');
+    assert.match(log[8],/^record_decision:OK .*08-decisions\.md/);
+    assert.match(log[9],/^delegate:ERR /);
+    assert.match(log[10],/^read_room:OK .*MCP-STEP1/);
+    assert.match(log[11],/^ask_user:OK /);
+    assert.match(log[12],/^finish:OK /);
     assert.ok(!/\[\[/.test(reply.body),'raw tags in the posted reply: '+reply.body);
     const card=await until(async()=>(await state()).jobs.find(j=>j.room===room&&j.checklist?.length),'card');
-    assert.deepEqual(card.checklist.map(i=>i.state),['done','open']);
+    assert.deepEqual(card.checklist.map(i=>i.state),['done','open','unverified']);
+    assert.equal(card.checklist[0].evidence,'room-mcp-test 통과');
+    assert.ok(card.warnings.includes('미확인 1건'),JSON.stringify(card.warnings));
     assert.match(fs.readFileSync(path.join(root,'docs/architecture/08-decisions.md'),'utf8'),/## 하지 않기로 한 것\n\n- \*\*다 기능\*\* — 범위 밖/);
     const question=db.prepare('SELECT question FROM agent_questions WHERE room=? AND member=?').get(room,agent);
     assert.ok(question&&/배포할까요/.test(question.question),'question card was not registered');
