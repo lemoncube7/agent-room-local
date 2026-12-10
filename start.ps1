@@ -139,7 +139,11 @@ function Open-AgentRoomClient {
         if ($hubInfo.browserUrl -match '^http://127\.0\.0\.1:\d{1,5}/\?key=') { $target = $hubInfo.browserUrl }
     } catch { }
     if (Test-AppWindow) {
-        try { Start-Process -FilePath (Get-LauncherExePath) -ArgumentList '--window', $target; return } catch { }
+        try {
+            Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'webview2') -Filter '*.dll' -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue
+            $p = Start-Process -FilePath (Get-LauncherExePath) -ArgumentList '--window', $target -PassThru
+            if (-not ($p -and $p.WaitForExit(1500) -and $p.ExitCode -ne 0)) { return }
+        } catch { }
     }
     Start-Process $target
 }

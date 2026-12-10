@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.0.109
+- **인터넷 다운로드 ZIP(MOTW) 실행 시 WebView2 창 차단(`0x80131515`) 수정 (`launcher.cs`, `start.ps1`, `Agent Room.exe`):** Edge 등에서 내려받은 ZIP 압축 해제 후 사용자가 `Agent Room.exe`만 SmartScreen에서 허용해도 `webview2\*.dll`에 남은 `Zone.Identifier` 때문에 .NET Framework가 DLL 로드를 막아 창 없이 종료되던 문제를 수정했습니다. 이제 `AppWindow.Run`의 `UnblockSdk` 및 `start.ps1`의 `Unblock-File`로 번들 WebView2 DLL 차단을 해제하고, 창 초기화 예외나 빠른 종료 시 기본 브라우저로 안전하게 폴백합니다(`AR-Win11` `FR-2`·`C3` 실기 통과).
+- **초기 `작업 폴더: 미설정` 오진 해소 (`hub.cjs`, `flow-regression-test.cjs`):** 방별 기본 폴더(`workspaces/<날짜>_<방이름>`)가 자동 생성되도록 바뀐 뒤에도 `diagnoseNow()`가 전역 `local/project.txt` 유무만 검사해 첫 화면에 `✕ 작업 폴더: 미설정` 경고를 띄우던 문제를 고쳤습니다. 전역 폴더를 비워 두어도 `workspaces`에 쓸 수 있으면 정상(`방마다 자동 생성`)으로 표시합니다.
+- **환경 점검 `설치·로그인 안내` 스크롤 연결 개선 (`index.html`):** CLI가 없을 때 `설치·로그인 안내` 버튼을 누르면 `1분 사용법 가이드` 모달로 화면을 가리지 않고 같은 카드 위쪽의 `AI CLI 처음 설정`(`#first-run-cli-setup`) 구역으로 바로 스크롤하도록 바꿨습니다.
+- **아키텍처·VM 검증 문서 갱신 (`docs/architecture/06-ui-update.md`, `07-verification-release.md`, `08-decisions.md`, `docs/vm-verification/`):** `FR-2`, `C3` 실기 통과 및 일반 25H2 빌드 교차 확인 생략 결정을 반영했습니다.
+
 ## v1.0.108
 - **`npm` 설치 Claude Code(`bin/claude.exe`) 및 휴대용 Git Bash 자동 감지 수정 (`setup.ps1`, `managed-codex.cjs`, `setup-check-test.cjs`):** `Find-AgentCli`와 `cliCommand('claude')`가 구 `cli.js`뿐 아니라 `@anthropic-ai/claude-code/bin/claude.exe` 및 `PATH` 위 `claude.cmd`의 prefix 경로를 먼저 찾도록 보강하고, `managed-codex.cjs`의 `findGitBash()`에도 `PATH`의 `git.exe` 기준 휴대용 Git 탐색을 맞췄습니다(`AR-Win11` 실기 확인 완료).
 - **Antigravity(`agy`) 세션 작업 폴더·제목 매칭 및 내부 판정 세션 제외 (`hub.cjs`, `setup-check-test.cjs`):** `.gemini/antigravity-cli/conversations/<id>.db`(`executor_metadata` protobuf `file:///` URI)에서 실제 작업 폴더를, `annotations/<id>.pbtxt`에서 제목을 읽고 최신 활동 시각 기준으로 정렬하며 내부 `/plan` 판정 세션은 `adopt-self`/세션 목록에서 제외합니다.

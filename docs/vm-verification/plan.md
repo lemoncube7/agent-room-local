@@ -77,7 +77,7 @@
      - `setup.ps1`(`Find-AgentCli`)·`managed-codex.cjs`(`cliCommand`)에 `npm/node_modules/@anthropic-ai/claude-code/bin/claude.exe` 및 `claude.cmd` prefix 폴백을 추가하고 `AR-Win11` `S0+Node`에서 `npm install -g @anthropic-ai/claude-code` (`2.1.337`) → `Claude Code CLI (2.1.337)` 자동 감지 재검증 통과 (`c4_c5_diag.json`).
      - `hub.cjs`(`discoverSessions('agy')` / `readAgySessionMeta`)가 `conversations/<id>.db` protobuf `file:///` 경로·`annotations/<id>.pbtxt` 제목·최신 수정 시각을 읽고 내부 `/plan` 판정 세션을 제외하도록 수정(`setup-check-test.cjs` + 호스트 실세션 매칭 통과).
      - `hub.cjs`(`replyPolicy`·`coreRules`) 및 `bridge.cjs`(`finish` 도구 설명) `init` 지침에 중간 작업·대기 턴 `NO_REPLY` 사용 금지 규칙을 반영.
-   - **CLI 설치 잔여 (`C1`·`C2`·`C4`·`C5`·`C7` 통과):** `C3` (일반 계정 `Git.Git` UAC 승인 대기), `C6` (로그인된 Claude에서 Git Bash 누락 분기 — `doctor` `gitbash:false` 통과, 미로그인 첫 메시지는 `auth` 먼저 안내), `C9` (`사용 길잡이` Git 누락 진단, `A-4` Claude 실세션 내 `adopt-self` — Claude 5h 한도로 미검증).
+   - **CLI 설치 잔여 (`C1`·`C2`·`C3`·`C4`·`C5`·`C7` 통과):** `C6` (로그인된 Claude에서 Git Bash 누락 분기 — `doctor` `gitbash:false` 통과, 미로그인 첫 메시지는 `auth` 먼저 안내), `C9` (`사용 길잡이` Git 누락 진단, `A-4` Claude 실세션 내 `adopt-self` — Claude 5h 한도로 미검증).
    - **README 1단계 (`S0`부터 ZIP 압축 해제 포함):** [haiku-readme-tutorial.md](haiku-readme-tutorial.md) — `S1+AllCLIs+CF`(`agy`) 기준 2~7단계·A·B·C 순차 안내는 통과, `S0` 출발 1단계만 미검증.
    - **설치 점검 도구 잔여 (`A-2`·`A-5`·`A-6` `agy` 통과):** `A-4` (`CODEX_THREAD_ID`/`CLAUDE_CODE_SESSION_ID` 실세션 환경 변수 채택), `A-6` (`claude` 실세션)만 한도·계정 복구 후 추가 확인 필요.
    - **업데이트 해시 불일치 (`B-1`):** [hydrogen-in-app-update.md](hydrogen-in-app-update.md) (로컬 스테이징/TLS 프록시 구성 시 확인 가능)
@@ -93,8 +93,8 @@
 - **원격 작업 출력 시트 (`Site 1.0.34~1.0.35`):** 원격 화면에서 작업 중 칩을 누르면 에이전트 패널이 아니라 실시간 출력·작업 기록 시트가 열리는지, 바깥 탭·ESC로 닫히는지 (VM 안 브라우저로 원격 주소를 열어 확인, 실제 휴대폰 터치는 별도)
 - **`NO_REPLY` 찌꺼기·세션 미러 중복 (`v1.0.103`):** `agy` 에이전트가 대기 중 `[[AGENT_ROOM_NO_REPLY]]`를 여러 번 내는 긴 턴에서 방에 그 줄이 남지 않고 같은 답이 두 번 올라오지 않는지
 - **30분 고정 종료 제거와 상태 보고 (`v1.0.104`):** 30분 넘게 도는 `agy`·`claude` 턴이 강제 종료되지 않고 30분마다 `⏱ 장시간 작업 진행 중…` 보고가 오는지, 15분 무응답일 때만 종료되는지(시간이 길어 VM에서 반나절 단위로 따로 진행)
-- **휴대폰 쪽은 Android 에뮬레이터로 대신 확인 (소네트, SDK·AVD 설치 완료·시험은 미실행 — 절차와 항목은 [sonnet-android-emulator.md](sonnet-android-emulator.md), 설치 스크립트는 [android-emulator-setup.ps1](android-emulator-setup.ps1)):** 이 PC에 Android SDK를 `E:\Android\sdk`에 설치하고 Google Play 이미지(`android-35`, `google_apis_playstore`)의 AVD `AR-Pixel`을 만든다. Play 서비스가 있어 Chrome Web Push(FCM)가 실제 폰처럼 동작하고, `adb`로 탭·스와이프·스크린샷을 자동화할 수 있다. 확인 항목: ① 원격 주소를 Chrome으로 열어 PWA 설치와 아래 시트·카드 격자의 터치 조작 ② 푸시 허용 후 앱을 닫은 상태에서 승인·질문·답변 푸시 수신 ③ 알림의 `이번만 허용/거부` 버튼과 인라인 회신 ④ 처리된 알림 자동 닫기 ⑤ 진동 요청(에뮬레이터는 진동 로그만 확인). 에뮬레이터로 볼 수 없는 것: 실제 진동 강도, 제조사별 절전 모드에서 푸시가 늦어지는 현상(이건 실제 폰 1대로 한 번 확인).
-- **일반 Windows 빌드(25H2 등) 교차 확인:** 현재 `AR-Win11`은 빌드 `26300`이므로 `C7`(창 분리 실행)을 일반 배포 빌드에서도 한 번 교차 확인 권장
+- **휴대폰 쪽은 Android 에뮬레이터로 대신 확인 (소네트, SDK·AVD 설치 완료·시험은 미실행 — 절차와 항목은 [sonnet-android-emulator.md](sonnet-android-emulator.md), 설치 스크립트는 [android-emulator-setup.ps1](android-emulator-setup.ps1)):** 이 PC에 Android SDK를 `E:\Android\sdk`에 설치하고 Google Play 이미지(`android-35`, `google_apis_playstore`)의 AVD `AR-Pixel`을 만든다. Play 서비스가 있어 Chrome Web Push(FCM)가 실제 폰처럼 동작하고, `adb`로 탭·스와이프·스크린샷을 자동화할 수 있다. 확인 항목: ① 원격 주소를 Chrome으로 열어 PWA 설치와 아래 시트·카드 격자의 터치 조작 ② 푸시 허용 후 앱을 닫은 상태에서 승인·질문·답변 푸시 수신 ③ 알림의 `이번만 허용/거부` 버튼과 인라인 회신 ④ 처리된 알림 자동 닫기 ⑤ 진동 요청(에뮬레이터는 진동 로그만 확인). 에뮬레이터로 볼 수 없는 것: 실제 진동 강도(실제 폰 진동 수신은 사용자 확인 완료, `seq 6582`), 제조사별 절전 모드에서 푸시가 늦어지는 현상(실제 폰 확인 잔여).
+- **일반 Windows 빌드(25H2 등) 교차 확인 (안함 결정, `seq 6584`):** `AR-Win11`(빌드 `26300`)에서 `C7` 4종 실창 기동을 확인했고, 일반 빌드와 큰 차이가 없다는 사용자 결정에 따라 별도 25H2 교차 확인은 생략함.
 
 ### 기존 핵심 기능 · 환경 엣지 케이스 (신규 기능 외)
 - **포트 `4317` 충돌 시 자동 이동 및 런처·WebView2 연동 (`hub.cjs`, `launcher.cs` `HubAddress`, `start.ps1` `Get-HubBase`):** 다른 프로세스가 `4317`을 점유한 상태에서 `Agent Room.exe` 기동 시 다음 포트로 자동 이동하고 WebView2 창·런처(`● 허브 실행 중`)·`setup-check.cjs`가 `local/hub.json` 주소로 정상 접속되는지 확인

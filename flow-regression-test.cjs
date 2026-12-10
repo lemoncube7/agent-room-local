@@ -256,6 +256,10 @@ async function defaultRoomFolders(){
   const created=await tool({action:'create',name:'테스트: 방/1'});
   const room=created.createdRoom||created.rooms?.find(r=>r.name==='테스트: 방/1')?.id;
   assert.ok(room,'room id');
+  const diag=await tool({action:'diagnose'});
+  const projCheck=diag.diagnosis.items.find(i=>i.id==='project');
+  assert.equal(projCheck?.ok,true,'unset global project should pass diagnose via auto-created workspaces');
+  assert.match(projCheck?.detail||'',/방마다 자동 생성/);
   const custom=fs.mkdtempSync(path.join(os.tmpdir(),'agent-room-custom-'));cleanup.push(custom);
   await tool({action:'set_project',room,roomOnly:true,project:custom});
   let st=await (await fetch(cfg.url+'/state',{headers:{Authorization:'Bearer '+cfg.token}})).json();

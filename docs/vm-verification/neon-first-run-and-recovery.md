@@ -12,7 +12,7 @@
 | ID | 시나리오 | 우선순위 | 기준 스냅샷 | 상태 |
 |---|---|---|---|---|
 | **FR-1** | ZIP 미리보기 창 안에서 `Agent Room.exe` 바로 실행 | P0 (최우선) | `S0` | 통과 |
-| **FR-2** | 인터넷 다운로드(MOTW) + SmartScreen 첫 실행 | P0 (최우선) | `S0` | 부분 통과 (`curl` 다운로드라 MOTW/SmartScreen은 미발생, Defender 미격리·정상 기동 확인) |
+| **FR-2** | 인터넷 다운로드(MOTW) + SmartScreen 첫 실행 | P0 (최우선) | `S0` | 통과 (`v1.0.108` Edge 다운로드 SmartScreen 확인; 추출 `webview2\*.dll` MOTW `0x80131515` 차단 결함 발견→수정 후 실창 기동 확인) |
 | **FR-3** | Node.js 24 미설치 / 24 미만 안내 팝업 및 설치 직후 재실행 | P0 (최우선) | `S0` | 통과 |
 | **FR-4** | OneDrive 동기화 폴더 · 쓰기 불가(`Program Files`) 경로 경고 | P1 (높음) | `S0` | 통과 |
 | **FR-5** | 한글·공백 포함 경로 정상 기동 (`local/rooms.db` 생성) | P1 (높음) | `S0` | 통과 |
@@ -79,7 +79,7 @@
 | ID | 실행 일시 | VM OS 빌드 | 결과 (통과/실패/미검증) | 화면 단계 · 실패 메시지 · 관련 로그 (`update.log`, `hub-errors.log` 등) |
 |---|---|---|---|---|
 | FR-1 | 2026-12-09 | 10.0.26300.0 | 통과 | `v1.0.93` 공식 ZIP SHA-256(`b4784c3d...adddb5c8`) 검증 후 `%TEMP%\Temp1_Agent-Room-v1.0.93-Windows.zip\Agent-Room\Agent Room.exe` 단독 실행 시 `Agent Room - 압축 해제 필요` 팝업(`start.ps1 파일을 찾을 수 없습니다...`) 즉시 표시 확인 (`E:\VMs\shots\s17.png`) |
-| FR-2 | 2026-12-09 | 10.0.26300.0 | 부분 통과 | `C:\Agent-Room` 압축 해제 후 `Agent Room.exe` 정상 기동 및 Defender 미격리 확인 (`E:\VMs\shots\s24.png`). (`curl.exe` 다운로드라 MOTW SmartScreen 경고는 미발생) |
+| FR-2 | 2026-12-10 | 10.0.26300.0 | 통과 | `v1.0.108` Edge 실다운로드(`ZoneId=3`) 압축 해제 후 `Agent Room.exe` 실행 시 Windows SmartScreen `"Windows의 PC 보호"` 경고(`24152d40-image.png`) → `추가 정보 → 실행` 통과. 이후 `Agent Room 열기` 시 `webview2\Microsoft.Web.WebView2.WinForms.dll`의 잔여 `Zone.Identifier` 때문에 `.NET Framework` `0x80131515`(`agent-room-launcher-error.log`)로 무창 종료되는 실기 결함 발견 → `launcher.cs`(`UnblockSdk`+브라우저 폴백)·`start.ps1` 수정·재빌드 후 동일 MOTW 폴더에서 `Zone.Identifier` 해제 및 `Agent Room` WebView2 창 정상 기동 확인(`fr2_fixed.json`, `fr2_fixed_open.png`) |
 | FR-3 | 2026-12-09 | 10.0.26300.0 | 통과 | Node 미설치 상태에서 `Node.js 없음 (24+ 필요)` 및 `Agent Room - Node.js 24+ 필요` 팝업 → Edge `nodejs.org/ko` 열림 확인 (`s24~s27.png`). `node-v24.24.0-x64.msi` 설치 직후 재부팅/`explorer.exe` 재시작 없이 즉시 재실행 시 `Node.js v24 ✓` 감지 및 WebView2 앱 창(`채팅방을 선택하세요`) 정상 기동 확인 (`s37~s39.png`) |
 | FR-4 | 2026-12-09 | 10.0.26300.0 | 통과 | `C:\Users\tester\OneDrive\Agent-Room`에서 `⚠ OneDrive 동기화 폴더에서 실행 중입니다...` 경고 확인 (`s42.png`), `icacls` 쓰기 차단 폴더(`C:\ROTest\Agent-Room\app`)에서 `⚠ 현재 폴더에 쓰기 권한이 없습니다...` 경고 확인 (`s43.png`) |
 | FR-5 | 2026-12-09 | 10.0.26300.0 | 통과 | `C:\테스트 폴더\에이전트 룸\Agent-Room`에서 앱 창 정상 기동(`s46.png`) 및 `app\local\rooms.db`, `app\local\hub.json` 생성 `True` 확인 (`s47.png`) |

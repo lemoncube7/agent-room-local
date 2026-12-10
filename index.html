@@ -400,7 +400,7 @@ async function firstRunCliAction(action,provider){
 function appendFirstRunCliSetup(card){
  if(!['127.0.0.1','localhost','[::1]'].includes(location.hostname))return;
  const setup=snapshot.cliSetup;
- const section=el('section','');
+ const section=el('section','');section.id='first-run-cli-setup';
  section.append(el('h4','AI CLI 처음 설정'),el('p','사용할 CLI 하나를 설치하고 로그인하세요. 최초 실행에서 동의나 폴더 확인을 요청하면 완료한 뒤, Agent Room에서 짧은 테스트 메시지를 보내세요.'));
  const button=(label,action,provider,disabled=false)=>{
   const b=el('button',label);b.type='button';b.disabled=firstRunCliBusy||disabled;
@@ -2801,7 +2801,10 @@ function renderHistory(view,messages,roomChanged){
     line.style.color=c.ok?'var(--muted)':'#ffb9ad';
     if(!c.ok&&nextActions[c.action]&&c.actionLabel){
      const next=el('button',c.actionLabel);next.type='button';
-     next.onclick=()=>byId(nextActions[c.action]).click();
+     next.onclick=()=>{
+      if(c.action==='help'){const target=byId('first-run-cli-setup');if(target){target.scrollIntoView({behavior:'smooth',block:'start'});return;}}
+      byId(nextActions[c.action]).click();
+     };
      line.append(' ',next);
     }else if(!c.ok&&c.action==='install_cli'&&c.provider&&c.actionLabel){
      // e.g. Git Bash missing for Claude Code → hub opens the Git for Windows installer and keeps re-checking.

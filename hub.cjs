@@ -406,7 +406,10 @@ async function diagnoseNow(){
   let cliCfg={};
   try{cliCfg=JSON.parse(fs.readFileSync(cliJsonPath,'utf8'))||{};}catch{}
   const proj=readActiveProject();
-  const projOk=Boolean(proj&&fs.existsSync(proj));
+  const wsRoot=workspacesRoot();
+  const wsWritable=(()=>{try{fs.accessSync(fs.existsSync(wsRoot)?wsRoot:__dirname,fs.constants.W_OK);return true;}catch{return false;}})();
+  const projOk=proj?Boolean(fs.existsSync(proj)):wsWritable;
+  const projDetail=proj?(fs.existsSync(proj)?proj:'폴더를 찾을 수 없어요: '+proj):(wsWritable?'방마다 자동 생성 ('+wsRoot+')':'기본 작업 폴더를 만들 수 없어요 (상단 폴더 버튼에서 선택해 주세요)');
   const foundProviders=['codex','claude','agy'].filter(p=>cliCfg[p]&&fs.existsSync(cliCfg[p]));
   const versions=await readVersions(cliCfg);
   const foundClis=foundProviders.map(p=>providerNames[p]+(versions[p]?' ('+versions[p]+')':''));
@@ -422,7 +425,7 @@ async function diagnoseNow(){
   const items=[
     {id:'hub',ok:true,label:'로컬 허브',detail:'정상 실행 중 (v'+version+')'},
     {id:'db',ok:dbOk,label:'대화 DB',detail:dbDetail},
-    {id:'project',ok:projOk,label:'작업 폴더',detail:projOk?proj:'미설정 또는 폴더 없음 (상단 폴더 버튼에서 선택해 주세요)',...(projOk?{}:{action:'pick_folder',actionLabel:'폴더 선택'})},
+    {id:'project',ok:projOk,label:'작업 폴더',detail:projDetail,...(projOk?{}:{action:'pick_folder',actionLabel:'폴더 선택'})},
     {id:'cli',ok:foundClis.length>0,label:'설치된 AI CLI',detail:foundClis.length?foundClis.join(', '):'감지된 CLI 없음 (Codex · Claude Code · Antigravity 중 하나를 설치·로그인해 주세요)',...(foundClis.length?{}:{action:'help',actionLabel:'설치·로그인 안내'})},
     // Claude Code on Windows refuses to start without Git Bash; surface it before the first turn fails.
     ...(foundProviders.includes('claude')&&process.platform==='win32'?(()=>{const g=gitBashState(true);return [{id:'gitbash',ok:g.found,label:'Git Bash (Claude Code 필수)',detail:g.found?g.path:g.installing?'설치 창을 열었어요. 설치가 끝나면 자동으로 다시 확인해요.':'찾지 못했어요. Git for Windows를 설치해 주세요 (winget install --id Git.Git --exact)',...(g.found?{}:{action:'install_cli',provider:'git',actionLabel:'Git 설치'})}];})():[]),

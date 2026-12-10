@@ -42,7 +42,7 @@ static class Program {
         return "\"" + s.Replace("\"", "\\\"") + "\"";
     }
 
-    static void Log(Exception ex) {
+    internal static void LogError(Exception ex) {
         try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "agent-room-launcher-error.log"), ex.ToString()); } catch { }
     }
 
@@ -52,7 +52,7 @@ static class Program {
             if (args.Length >= 2 && args[0] == "--window") return AppWindow.Run(args[1]);
             return StartLauncher(args);
         } catch (Exception ex) {
-            Log(ex);
+            LogError(ex);
             return 1;
         }
     }
@@ -120,6 +120,18 @@ static class AppWindow {
     static string Dir { get { return Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location); } }
     static string AppDir { get { string sub = Path.Combine(Dir, "app"); return Directory.Exists(sub) ? sub : Dir; } }
 
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool DeleteFile(string lpFileName);
+
+    static void UnblockSdk(string dir) {
+        if (!Directory.Exists(dir)) return;
+        try {
+            foreach (string file in Directory.GetFiles(dir, "*.dll")) {
+                try { DeleteFile(file + ":Zone.Identifier"); } catch { }
+            }
+        } catch { }
+    }
+
     public static int Run(string url) {
         if (!url.StartsWith(BaseUrl + "/", StringComparison.Ordinal)) return 2;
         bool created;
@@ -134,6 +146,7 @@ static class AppWindow {
                 return 0;
             }
             string sdk = Path.Combine(AppDir, "webview2");
+            UnblockSdk(sdk);
             AppDomain.CurrentDomain.AssemblyResolve += (s, e) => {
                 string file = Path.Combine(sdk, new AssemblyName(e.Name).Name + ".dll");
                 return File.Exists(file) ? Assembly.LoadFrom(file) : null;
@@ -141,8 +154,14 @@ static class AppWindow {
             EnableHighDpi();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(Host.Create(url, sdk));
-            return 0;
+            try {
+                Application.Run(Host.Create(url, sdk));
+                return 0;
+            } catch (Exception ex) {
+                Program.LogError(ex);
+                try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
+                return 0;
+            }
         }
     }
 }
