@@ -1,5 +1,5 @@
 'use strict';
-function createHandoff({db,all,one,run,member,notify,startAccepted,isLocalNode=()=>false,checkEditor=()=>{},nodesForRoom=()=>[]}){
+function createHandoff({db,all,one,run,member,notify,startAccepted,isLocalNode=()=>false,checkEditor=()=>{},forcedVerifier=()=>null,nodesForRoom=()=>[]}){
   db.exec(`
     CREATE TABLE IF NOT EXISTS handoff_tasks (
       id INTEGER PRIMARY KEY, room TEXT NOT NULL, title TEXT NOT NULL, summary TEXT NOT NULL,
@@ -57,8 +57,8 @@ function createHandoff({db,all,one,run,member,notify,startAccepted,isLocalNode=(
   // Called inside the coordination transaction. The execution is the original room delivery.
   function recordCoordinated(room,seq,owner,next,files){
     const updated=now();
-    const result=run(`INSERT OR IGNORE INTO handoff_tasks(room,title,summary,next,owner,status,revision,updated,files,mesh_uid,execution_seq,execution_member,job_seq)
-      VALUES(?,?,'',?,?,'open',1,?,?,lower(hex(randomblob(16))),?,?,?)`,room,next.slice(0,120),next,owner,updated,files,seq,owner,seq);
+    const result=run(`INSERT OR IGNORE INTO handoff_tasks(room,title,summary,next,owner,status,revision,updated,files,mesh_uid,execution_seq,execution_member,job_seq,verifier)
+      VALUES(?,?,'',?,?,'open',1,?,?,lower(hex(randomblob(16))),?,?,?,?)`,room,next.slice(0,120),next,owner,updated,files,seq,owner,seq,forcedVerifier(room,owner));
     if(result.changes)run('INSERT INTO handoff_history(task,action,actor,note,created) VALUES(?,?,?,?,?)',Number(result.lastInsertRowid),'handoff_create','human:'+room,'coordination:'+seq,updated);
   }
   function history(id,room){
@@ -102,14 +102,14 @@ function createHandoff({db,all,one,run,member,notify,startAccepted,isLocalNode=(
         const doneWhen=field(input.doneWhen,1000,true);
         const title=field(input.title??next.slice(0,120),120,true);
         id=Number(run(`INSERT INTO handoff_tasks(room,title,summary,next,owner,verifier,done_when,files,status,revision,updated,parent_task,offered_to)
-          VALUES(?,?,?,?,?,?,?,?,'offered',1,?,?,?)`,room,title,field(input.summary??'',8000),next,parent.owner,parent.owner,doneWhen,files,now(),parent.id,target.id).lastInsertRowid);
+          VALUES(?,?,?,?,?,?,?,?,'offered',1,?,?,?)`,room,title,field(input.summary??'',8000),next,parent.owner,forcedVerifier(room,target.id)??parent.owner,doneWhen,files,now(),parent.id,target.id).lastInsertRowid);
         run('UPDATE handoff_tasks SET revision=revision+1,updated=? WHERE id=?',now(),parent.id);
         run('INSERT INTO handoff_history(task,action,actor,note,created) VALUES(?,?,?,?,?)',parent.id,action,actor,'#'+id,now());
         notify(room,target.id,id,title,[next,'담당 범위: '+files,'완료 기준: '+doneWhen].join('\n'),1);
       }else if(action==='handoff_create'){
         const resolveMemberId=ref=>{try{return member(ref,room).id;}catch{const byName=one("SELECT id FROM members WHERE room=? AND name=? AND state='approved'",room,String(ref||'').trim());if(!byName)throw Error('Target participant is not in this room.');return byName.id;}};
         const owner=input.target?resolveMemberId(input.target):(human?null:actor);
-        const verifier=input.verifier?resolveMemberId(input.verifier):null;
+        const verifier=forcedVerifier(room,owner)??(input.verifier?resolveMemberId(input.verifier):null);
         const doneWhen=field(input.doneWhen??'',1000);
         const files=field(input.files??'',1000);
         // Retried tool calls or repeated tags must not create the same open card twice.
@@ -123,6 +123,9 @@ function createHandoff({db,all,one,run,member,notify,startAccepted,isLocalNode=(
         if(!row)fail('Task is not in this room.');
         if(row.revision!==input.revision)fail('Task changed. Reload and try again.');
         if(row.status==='done')fail('This task is complete.');
+        // A managed room: the manager verifies, whatever the card says.
+        const forced=forcedVerifier(room,row.owner);
+        if(forced&&forced!==row.verifier){row.verifier=forced;run('UPDATE handoff_tasks SET verifier=? WHERE id=?',forced,id);}
         if(row.status==='verifying'&&!human&&row.verifier!==actor)fail('Awaiting the assigned verifier.');
         if(action==='handoff_update'&&row.status!=='open')fail('Resolve the pending handoff or verification before editing.');
         if(['handoff_accept','handoff_decline'].includes(action)){

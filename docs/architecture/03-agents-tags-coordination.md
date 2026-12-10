@@ -306,6 +306,23 @@ flowchart LR
   - 원문 요청 실림
   - 다른 요청의 태그가 이전 단위를 바꾸지 않음
 
+## 관리자가 맡겨 관리하는 방
+화면 이름 '관리자가 맡겨 관리함' (`room_ranking.mode='supervised'`, 사용자 결정 seq 7044·7051). '메인 에이전트가 이끎'은 사용자 메시지를 메인에게 먼저 보내는 데서 끝나지만, 이 방식은 질문·검증·중간 보고까지 관리자를 거친다. 규칙은 `supervise-mode.cjs`에 모으고 `hub.cjs`·`handoff.cjs`에는 훅만 둔다.
+
+| 파일 · 함수 | 하는 일 |
+|---|---|
+| `supervise-mode.cjs` `supervisor` | 관리자 정하기: `main_member`(직접 고른 에이전트), 비었거나 멈췄거나 한도가 0이면 Claude → Antigravity 순 자동 선정. Codex는 직접 골랐을 때만. 후보가 없으면 일반 '모두 답함'처럼 동작한다. |
+| `supervise-mode.cjs` `policy` | 관리자·일꾼의 턴 안내문. |
+| `supervise-mode.cjs` `interceptQuestion` | 일꾼의 `ask_user`·`[[ASK_USER]]`를 카드 대신 관리자에게 보내는 메시지로 바꾼다. 사용자가 그 일꾼에게만 보낸 대화에서 나온 질문은 비공개를 지키려고 그대로 사용자 카드가 된다. |
+| `supervise-mode.cjs` `afterReply` | 관리자의 답을 질문한 일꾼에게 전달한다(관리자가 사용자에게 되물으면 사용자의 답을 받은 다음 답을 전달). 관리자가 맡긴 일의 일꾼 보고는 관리자를 깨운다. |
+| `supervise-mode.cjs` `noteFailure` | 같은 작업에서 일꾼 턴이 2번 실패하면 관리자에게 알린다. |
+| `supervise-mode.cjs` `checkStalls` | 일꾼 턴이 20분(`AGENT_ROOM_STALL_MS`) 넘게 진행 갱신이 없으면 알린다. 알림은 작업마다 한 번. |
+
+- **라우팅:** 사용자 메시지는 관리자만 `queued`, 나머지는 `context_only`다. 회의 승인("이대로 해")도 관리자에게만 가고, 다시 켠 일꾼에게 지난 사용자 메시지를 다시 보내지 않는다. 사용자가 일꾼을 지정해 보낸 메시지는 그대로 간다.
+- **위임:** 관리자의 `delegate`는 보조 에이전트가 아니어도 방의 어느 에이전트에게나 맡길 수 있다.
+- **검증:** 이 방의 작업은 검증자가 관리자로 강제된다(`handoff.cjs` `forcedVerifier`). 일꾼의 `HANDOFF_COMPLETE`는 검증 요청이 되고 관리자가 완료해야 닫힌다.
+- **화면:** 허브가 `ranking[]`에 `supervisor`와 `folded`(일꾼 중간 보고 seq)를 실어 주고, PC·원격 화면은 그 메시지를 접어 둔다.
+
 ## 3.5 아키텍처 문서 자동 관리 (`archDocs`)
 - 앱 설정(`local/app-settings.json`의 `archDocs`, 기본 켜짐, 앱 설정 > 실행 · 연결에서 토글, `set_app_setting` 액션)으로 켜고 끈다.
 - 켜져 있으면 DEV 모드 턴마다 `ensureArchitectureDocs(project)`가 작업 폴더에 `ARCHITECTURE.md`가 없을 때 목차 틀을 만든다(첫 줄 `<!-- agent-room:architecture-skeleton -->`). 정책 문구에 "목차와 영역 문서를 읽고, 바꾸면 같은 변경에서 영역 문서를 갱신하고, 틀 표시가 남아 있으면 코드를 읽고 채운 뒤 표시를 지우라"는 지시가 들어간다.
