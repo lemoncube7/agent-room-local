@@ -3356,6 +3356,23 @@ function requeueRecentFailedTurn(participant){
   if(row&&run("UPDATE deliveries SET state='queued',priority=1 WHERE seq=? AND member=? AND state='failed'",row.seq,participant).changes){dispatchQueuedTurns();return true;}
   return false;
 }
+// A user message sent while every agent was paused only got context_only deliveries, so nobody ever answered it:
+// resuming an agent left it as background context (seq 6966). On resume, user messages from the last 24 hours that
+// no other agent took up become this agent's turns again (oldest first, at most 5). Resuming a second agent does not
+// queue them twice, because the first one's delivery is no longer context_only.
+function requeueMissedWhilePaused(participant,room){
+  const cutoff=new Date(Date.now()-86400000).toISOString();
+  const rows=all(`SELECT d.seq FROM deliveries d JOIN messages m ON m.seq=d.seq
+    WHERE d.member=? AND m.room=? AND d.state='context_only' AND m.retracted=0 AND m.author LIKE 'human:%' AND m.created>=?
+      AND (m.recipient IS NULL OR m.recipient=?)
+      AND NOT EXISTS (SELECT 1 FROM deliveries o WHERE o.seq=d.seq AND o.member<>d.member
+        AND o.state NOT IN ('context_only','context_seen','skipped','retract_notice','failed'))
+    ORDER BY d.seq DESC LIMIT 5`,participant,room,cutoff,participant).reverse();
+  let queued=0;
+  for(const {seq} of rows)queued+=run("UPDATE deliveries SET state='queued',priority=1 WHERE seq=? AND member=? AND state='context_only'",seq,participant).changes;
+  if(queued)dispatchQueuedTurns();
+  return queued;
+}
 function retryAgent(participant,room){
   const target=one("SELECT members.id,members.state,cli_sessions.last_cli_error AS error FROM members JOIN cli_sessions ON cli_sessions.member=members.id WHERE members.id=? AND room=? AND (members.state='start_failed' OR (members.state='approved' AND cli_sessions.last_cli_error IS NOT NULL))",participant,room);
   if(!target||cliBusy.has(target.id))return false;
@@ -3883,7 +3900,7 @@ function task({action,room,participant,name,text,request,replyTo,after=0,...extr
         const paused=extra.paused?1:0;
         run('UPDATE members SET paused=? WHERE id=?',paused,target.id);
         if(paused){invalidateAgentHost(target.id);run("UPDATE deliveries SET state='context_only',priority=0 WHERE member=? AND state IN ('queued','ranking') AND seq NOT IN (SELECT seq FROM messages WHERE request LIKE 'answer-question:%')",target.id);}
-        else{requeueRecentFailedTurn(target.id);resumeOpenHandoffTask(target.id,'재개');}
+        else{requeueRecentFailedTurn(target.id);requeueMissedWhilePaused(target.id,room);resumeOpenHandoffTask(target.id,'재개');}
       }else throw Error('Agent cannot be controlled.');
       return {ok:true};
     }
@@ -4713,13 +4730,13 @@ function unitBlock(room,seq){
   const unit=one('SELECT * FROM work_units WHERE seq=?',root);
   const kind=unit?.kind||unitKind(root);
   // A request one agent handles alone had no unit until the agent made a checklist, so the agent was never asked to
-  // make one (2 of the last 40 requests had a unit). In DEV rooms the guidance is shown from the first turn (seq 6669).
-  if(!unit&&kind==='task'&&one('SELECT work_mode FROM rooms WHERE id=?',room)?.work_mode==='chat')return '';
+  // make one (2 of the last 40 requests had a unit). The guidance is shown from the first turn (seq 6669), and since
+  // seq 6967 in every room: every user instruction, however small (a question, an investigation, a one-line fix), is a unit.
   if(unit?.closed_at)return '';
   const msg=one('SELECT body FROM messages WHERE seq=?',root);
   const items=unitItems(unit);
   const list=items.length?'\nChecklist (hub-tracked): '+items.map((i,n)=>(n+1)+'.['+i.state+(i.reason?': '+i.reason:'')+'] '+i.text).join(' | ')
-    :'\nNo checklist yet: if this request asks for work (edits, commands, checks, a release), call the room tool checklist with every requirement before you start (or [[CHECKLIST: 항목1 ;; 항목2 ;; ...]]), without narrowing the scope. Skip it for a plain question or chat.';
+    :'\nNo checklist yet: every user instruction is a work unit, even a small one: a question is an answer task, a look-up is an investigation task, a change is a coding task. Before you start, call the room tool checklist with every requirement (or [[CHECKLIST: 항목1 ;; 항목2 ;; ...]]) without narrowing the scope, and start the first item with its kind (조사: / 코딩: / 답변: / 검증: / 배포: …). If this message only continues an earlier open unit, say which one in the first item (예: "#6779 이어서: …"). Close it with close_work when done, even for a one-line answer.';
   const openItems=items.map((i,n)=>i.state==='open'?n+1:0).filter(Boolean);
   return '\n\n## Work unit #'+root+' ('+(kind==='meeting'?'회의':kind==='group'?'작업 묶음':'작업')+')\nOriginal user request (verbatim; do not shrink or drop parts silently):\n'+String(msg?.body||'').slice(0,4000)+list
     +(openItems.length?'\nOpen items still to do: '+openItems.join(', ')+'. Finish them or drop them with a reason before close_work.':'')+'\nUnit tools (room MCP): check_item n done with evidence (the test, the screen check, or 확인 못 함 which shows as unverified) / dropped with the reason · close_work with the report (한 것 / 안 한 것 / 줄인 것과 이유) when the whole request is finished · record_architecture for each architecture change instead of hand-writing a change log (the hub writes it to the doc and the card). Without the tools: [[ITEM: n done]] · [[ITEM: n dropped: 이유]] · [[CLOSE: ...]] · [[ARCH: 영역 | 제목 | 무엇을·왜 | 관련 파일]], each on its own line.';
@@ -5641,7 +5658,7 @@ const server=http.createServer(async(req,res)=>{
           // A paused agent no longer blocks the parallel wrap-up of requests it was waiting on.
           for(const seq of waiting)try{maybeWrapUp(args.room,seq);}catch{}
         }
-        else{requeueRecentFailedTurn(target.id);resumeOpenHandoffTask(target.id,'재개');}
+        else{requeueRecentFailedTurn(target.id);requeueMissedWhilePaused(target.id,args.room);resumeOpenHandoffTask(target.id,'재개');}
       }
       else if(args.action==='reorder_members'){
         if(!one('SELECT id FROM rooms WHERE id=?',args.room))throw Error('Room not found.');
