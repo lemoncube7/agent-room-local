@@ -54,6 +54,7 @@ exports.runCodex=async(project,prompt,session,provider,model,effort,options={})=
       ['checklist',{items:['다 추가 지시']}],
       ['check_item',{n:3,state:'done',evidence:'실제 화면은 확인 못 함'}],
       ['record_decision',{kind:'안함',title:'다 기능',reason:'범위 밖'}],
+      ['record_decision',{kind:'예정',title:'라 기능',reason:'다음에 하기로 함',reopen:'통계를 볼 때'}],
       ['delegate',{name:'없는서브',task:'x'}],
       ['read_room',{limit:2}],
       ['ask_user',{question:'배포할까요?',type:'ox'}],
@@ -100,16 +101,18 @@ async function main(){
     assert.match(log[6],/^checklist:OK .*"items":1/,'checklist appends');
     assert.match(log[7],/^check_item:OK .*"unverified"/,'확인 못 함 is unverified');
     assert.match(log[8],/^record_decision:OK .*08-decisions\.md/);
-    assert.match(log[9],/^delegate:ERR /);
-    assert.match(log[10],/^read_room:OK .*MCP-STEP1/);
-    assert.match(log[11],/^ask_user:OK /);
-    assert.match(log[12],/^finish:OK /);
+    assert.match(log[9],/^record_decision:OK .*08-decisions\.md/);
+    assert.match(log[10],/^delegate:ERR /);
+    assert.match(log[11],/^read_room:OK .*MCP-STEP1/);
+    assert.match(log[12],/^ask_user:OK /);
+    assert.match(log[13],/^finish:OK /);
     assert.ok(!/\[\[/.test(reply.body),'raw tags in the posted reply: '+reply.body);
     const card=await until(async()=>(await state()).jobs.find(j=>j.room===room&&j.checklist?.length),'card');
     assert.deepEqual(card.checklist.map(i=>i.state),['done','open','unverified']);
     assert.equal(card.checklist[0].evidence,'room-mcp-test 통과');
     assert.ok(card.warnings.includes('미확인 1건'),JSON.stringify(card.warnings));
     assert.match(fs.readFileSync(path.join(root,'docs/architecture/08-decisions.md'),'utf8'),/## 하지 않기로 한 것\n\n- \*\*다 기능\*\* — 범위 밖/);
+    assert.match(fs.readFileSync(path.join(root,'docs/architecture/08-decisions.md'),'utf8'),/## 예정\n\n- \*\*라 기능\*\* — 다음에 하기로 함/);
     const question=db.prepare('SELECT question FROM agent_questions WHERE room=? AND member=?').get(room,agent);
     assert.ok(question&&/배포할까요/.test(question.question),'question card was not registered');
     // A forged token is refused.
