@@ -1326,9 +1326,16 @@ function startDirectTunnel(){
   const port=server.address()?.port||Number(process.env.ROOM_PORT||4317);
   const child=spawn(exe,['tunnel','--url','http://127.0.0.1:'+port,'--no-autoupdate'],{cwd:local,windowsHide:true,stdio:['ignore','ignore','pipe']});
   tunnelProc=child;
-  let buf='';
+  let buf='',refused=false;
   child.stderr?.on('data',chunk=>{
     buf=(buf+chunk.toString('utf8')).slice(-4000);
+    // trycloudflare refuses new quick tunnels with 429 when one public IP asks too often (school and dorm
+    // Wi-Fi share one IP). Retrying every 30 s keeps it refused, so wait 2 → 4 → … → 15 minutes instead.
+    if(!refused&&/status 429|Too Many Requests/i.test(buf)){
+      refused=true;
+      tunnelRestartDelay=Math.min(15*60000,Math.max(120000,tunnelRestartDelay*2));
+      directDiagnostic('임시 터널 발급 제한(429) · '+Math.round(tunnelRestartDelay/60000)+'분 뒤 다시 받습니다. 그동안 원격은 사이트를 거칩니다');
+    }
     const m=buf.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/);
     if(m&&m[0]!==activeTunnelUrl){
       activeTunnelUrl=m[0];
@@ -1348,7 +1355,7 @@ function startDirectTunnel(){
     if(tunnelProc!==child)return;
     tunnelProc=null;activeTunnelUrl='';
     if(draining||!directModeEnabled(readRemoteConfig()))return;
-    tunnelRestartDelay=Math.min(30000,tunnelRestartDelay*2||5000);
+    if(!refused)tunnelRestartDelay=Math.min(30000,tunnelRestartDelay*2||5000);
     clearTimeout(tunnelRestartTimer);
     tunnelRestartTimer=setTimeout(startDirectTunnel,tunnelRestartDelay);
     tunnelRestartTimer.unref?.();

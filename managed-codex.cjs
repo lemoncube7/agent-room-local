@@ -427,10 +427,29 @@ function describeStreamProgress(event){
   if(event.type==='system')return null;
   return null;
 }
+// A Claude session that is open in the user's own Claude Code window (A-6, 2026-12-10): resuming it here at the
+// same time appends a second branch to the same file, so the room forgets what was said in the room and the window
+// never sees it. Claude Code lists open sessions in ~/.claude/sessions/<pid>.json; only then the room
+// resumes a copy (--fork-session) and keeps the new session ID, leaving the window's session untouched.
+function claudeSessionOpenElsewhere(session){
+  if(!session)return false;
+  try{
+    const dir=path.join(os.homedir(),'.claude','sessions');
+    for(const name of fs.readdirSync(dir)){
+      if(!/^\d+\.json$/.test(name))continue;
+      let info;try{info=JSON.parse(fs.readFileSync(path.join(dir,name),'utf8'));}catch{continue;}
+      // Our own --print runs (and other scripted ones) register as entrypoint sdk-cli; a terminal or IDE window does not.
+      if(info?.sessionId!==session||info.entrypoint==='sdk-cli'||!Number.isInteger(info.pid)||info.pid===process.pid)continue;
+      try{process.kill(info.pid,0);return true;}catch(error){if(error.code==='EPERM')return true;}
+    }
+  }catch{}
+  return false;
+}
+const claudeResumeArgs=session=>session?['--resume',session,...(claudeSessionOpenElsewhere(session)?['--fork-session']:[])]:[];
 function buildStreamArgs(provider,session,model,effort,options={}){
   const permission=options.permission||'dev';
   if(provider==='claude'){
-    const args=['--print','--output-format','stream-json','--input-format','stream-json','--verbose','--permission-mode',permission==='full'?'bypassPermissions':permission==='chat'?'plan':'acceptEdits',...(session?['--resume',session]:[])];
+    const args=['--print','--output-format','stream-json','--input-format','stream-json','--verbose','--permission-mode',permission==='full'?'bypassPermissions':permission==='chat'?'plan':'acceptEdits',...claudeResumeArgs(session)];
     if(options.rank){
       const i=args.indexOf('--permission-mode');
       if(i>=0)args[i+1]='plan';
@@ -1210,7 +1229,7 @@ async function runCodexOnce(project, prompt, session, provider='codex',model=nul
   }
   // Resumed dev turns must restore write access explicitly; the thread otherwise keeps a prior read-only mode.
   else if(session&&provider==='codex')codexArgs.unshift('-c','sandbox_mode='+JSON.stringify(permission==='full'||permission==='dev_net'?'danger-full-access':'workspace-write'));
-  const claudeArgs=['--print','--output-format','json','--permission-mode',(options.rank||permission==='chat')?'plan':permission==='full'?'bypassPermissions':'acceptEdits',...(session?['--resume',session]:[])];
+  const claudeArgs=['--print','--output-format','json','--permission-mode',(options.rank||permission==='chat')?'plan':permission==='full'?'bypassPermissions':'acceptEdits',...claudeResumeArgs(session)];
   if(options.rank)claudeArgs.push('--tools','','--no-session-persistence','--strict-mcp-config');
   else{
     if(permission==='chat')claudeArgs.push('--allowedTools','Read,Glob,Grep,WebSearch,WebFetch,'+ROOM_TOOLS_ALLOW);
@@ -1413,4 +1432,4 @@ function discoverModels(project,provider){
   });
 }
 
-module.exports={_createStreamHost:(...a)=>createStreamHost(...a),_createAcpHost:(...a)=>createAcpHost(...a),_setJudgeHostFactory:fn=>{judgeHostFactory=fn;},_setAgyJudgeCleaner:fn=>{agyJudgeCleaner=fn;},_setAgyJudgeCleanupReporter:fn=>{agyJudgeCleanupReporter=fn;},_judgeTuning:o=>{if(o.gapMs!==undefined)JUDGE_MAX_GAP_MS=o.gapMs;if(o.claudeReuse!==undefined)JUDGE_CLAUDE_REUSE=o.claudeReuse;},runCodex,runWarmTurn,prewarmJudge,runWarmJudge,invalidateWarm,invalidateWarmJudge,closeAllWarm,refreshCodexLimits,refreshAgyLimits,discoverModels,diagnoseCliFailure,cliCommand};
+module.exports={_buildStreamArgs:(...a)=>buildStreamArgs(...a),_createStreamHost:(...a)=>createStreamHost(...a),_createAcpHost:(...a)=>createAcpHost(...a),_setJudgeHostFactory:fn=>{judgeHostFactory=fn;},_setAgyJudgeCleaner:fn=>{agyJudgeCleaner=fn;},_setAgyJudgeCleanupReporter:fn=>{agyJudgeCleanupReporter=fn;},_judgeTuning:o=>{if(o.gapMs!==undefined)JUDGE_MAX_GAP_MS=o.gapMs;if(o.claudeReuse!==undefined)JUDGE_CLAUDE_REUSE=o.claudeReuse;},runCodex,runWarmTurn,prewarmJudge,runWarmJudge,invalidateWarm,invalidateWarmJudge,closeAllWarm,refreshCodexLimits,refreshAgyLimits,discoverModels,diagnoseCliFailure,cliCommand};

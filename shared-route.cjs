@@ -60,7 +60,9 @@ function createRoutes({db, local, uploads=path.join(local,'uploads'), tunnelExec
   const refreshJobs = new Map();
   const chosen = new Map();
   const tunnelStop = new AbortController();
-  let tunnel, startingTunnel, tunnelRetryAt=0;
+  let tunnel, startingTunnel, tunnelRetryAt=0, tunnelFailures=0;
+  // A refused quick tunnel (429 on shared school/dorm IPs) is retried after 1, 2, 4 … up to 15 minutes.
+  const tunnelBackoff=()=>Math.min(15*60000,60000*2**Math.min(4,tunnelFailures++));
   const metadata = room => {
     const record = select.get(room);
     return record ? JSON.parse(record.metadata) : null;
@@ -118,6 +120,7 @@ function createRoutes({db, local, uploads=path.join(local,'uploads'), tunnelExec
     })().then(result=>{
       if (!result) return;
       tunnel=result;
+      tunnelFailures=0;
       update();
       void result.closed.then(()=>{
         if (tunnel===result) tunnel=null;
@@ -125,7 +128,7 @@ function createRoutes({db, local, uploads=path.join(local,'uploads'), tunnelExec
         update();
       });
     }).catch(()=>{}).finally(()=>{
-      if (!tunnel) tunnelRetryAt=Date.now()+60000;
+      if (!tunnel) tunnelRetryAt=Date.now()+tunnelBackoff();
       startingTunnel=null;
     });
     return null;
