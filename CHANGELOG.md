@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.0.111
+- **화면 용어 정리:** 같은 것을 여러 이름으로 부르거나 개발 용어가 그대로 보이던 문구 약 230곳을 용어집(`docs/architecture/09-glossary.md`)에 맞춰 고쳤습니다. 예: 작업 인계 → 작업 위임, 원격 Site → 원격 사이트, 새 룸 → 새 방, 서브에이전트 → 보조 에이전트, 권한 "개발 · 격리 (dev)" → "개발 (인터넷 없이)", 구조 모드 → 답하는 방식, 원격 호스팅 → 원격 사이트만, 허용 요청 → 승인 요청. PC 화면·원격 화면·방 안내 문구가 모두 같은 말을 씁니다(siteVersion 1.0.36).
+- **용어 자동 검사:** `naming-test.cjs`가 용어집의 "쓰지 않을 말"이 화면 문구에 다시 들어오면 배포 전에 막습니다. 코드·DB 이름은 그대로이고, 이미 저장된 시스템 보낸이 이름은 허브가 켜질 때 새 이름으로 바꿉니다.
+
 ## v1.0.110
 - **15분 무응답 시 즉시 종료 대신 재개 지시 → 추가 5분 유예 후 종료 (`managed-codex.cjs`, `codex-app-server.cjs`, `live-steer-test.cjs`, `docs/architecture/03-agents-tags-coordination.md`):**
   - Claude Code / Antigravity `stream-json`(`createStreamHost`), Antigravity ACP(`createAcpHost`), Codex app-server(`runAppServer`) 모두 **15분 동안** 응답·진행 이벤트가 없으면 프로세스를 바로 죽이지 않고, 먼저 **"중간출력으로 현재 진행 상황을 알리고 작업을 계속 이어가라"**는 점검 지시(`IDLE_NUDGE_PROMPT`)를 전송합니다(`stream-json` stdin · ACP `session/cancel`+`session/prompt` · Codex `turn/steer`).

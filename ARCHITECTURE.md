@@ -16,3 +16,4 @@
 | 6 | [UI · 모바일 · 업데이트](docs/architecture/06-ui-update.md) |
 | 7 | [변경 후 검증 체크리스트](docs/architecture/07-verification-release.md) |
 | 8 | [결정 기록: 방향성 · 하지 않기로 한 것 · 보류](docs/architecture/08-decisions.md) |
+| 9 | [용어집: 화면 이름 · 코드 이름 · 쓰지 않을 말](docs/architecture/09-glossary.md) |
