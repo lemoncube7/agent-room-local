@@ -118,7 +118,16 @@ function Find-AgentCli($provider) {
     } else {
         if ($env:USERPROFILE) { Join-Path $env:USERPROFILE '.local/bin/claude.exe' }
         if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Microsoft/WinGet/Links/claude.exe' }
-        if ($env:APPDATA) { Join-Path $env:APPDATA 'npm/node_modules/@anthropic-ai/claude-code/cli.js' }
+        if ($env:APPDATA) {
+            Join-Path $env:APPDATA 'npm/node_modules/@anthropic-ai/claude-code/bin/claude.exe'
+            Join-Path $env:APPDATA 'npm/node_modules/@anthropic-ai/claude-code/cli.js'
+        }
+        $cmd = Get-Command 'claude.cmd' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($cmd) {
+            $prefix = Split-Path -Parent $cmd.Source
+            Join-Path $prefix 'node_modules/@anthropic-ai/claude-code/bin/claude.exe'
+            Join-Path $prefix 'node_modules/@anthropic-ai/claude-code/cli.js'
+        }
     }
     $candidates | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1
 }

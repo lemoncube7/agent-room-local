@@ -5,6 +5,8 @@ const {spawn} = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const {DatabaseSync} = require('node:sqlite');
+const {pathToFileURL} = require('node:url');
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(),'agent-room-setup-check-'));
 const home = path.join(root,'home');
@@ -27,6 +29,8 @@ exports.runCodex=async(project,prompt,session)=>({id:session||'mock-thread',repl
 
 const sessionId = '11111111-2222-4333-8444-555555555555';
 const otherId = '66666666-7777-4888-8999-aaaaaaaaaaaa';
+const agyId = '77777777-8888-4999-8aaa-bbbbbbbbbbbb';
+const agyJudgeId = '88888888-9999-4aaa-8bbb-cccccccccccc';
 const projectDir = path.join(root,'project');
 fs.mkdirSync(projectDir);
 const sessions = path.join(home,'.codex','sessions','2026');
@@ -37,6 +41,33 @@ function writeSession(id,ageMinutes) {
   const when = new Date(Date.now()-ageMinutes*60000);
   fs.utimesSync(file,when,when);
 }
+function writeAgySession(id,cwd,title,isJudge=false) {
+  const agyBase = path.join(home,'.gemini','antigravity-cli');
+  const logDir = path.join(agyBase,'brain',id,'.system_generated','logs');
+  fs.mkdirSync(logDir,{recursive:true});
+  const line = isJudge
+    ? JSON.stringify({type:'USER_INPUT',content:'<USER_REQUEST>\n/plan You are the response-priority judge for a multi-agent chat room.'})
+    : JSON.stringify({type:'USER_INPUT',content:'<USER_REQUEST>\nhello'});
+  fs.writeFileSync(path.join(logDir,'transcript.jsonl'),line+'\n');
+  if (cwd) {
+    const convDir = path.join(agyBase,'conversations');
+    fs.mkdirSync(convDir,{recursive:true});
+    const db = new DatabaseSync(path.join(convDir,id+'.db'));
+    db.exec('CREATE TABLE executor_metadata (idx INTEGER PRIMARY KEY, data BLOB)');
+    const uriBuf = Buffer.from(pathToFileURL(cwd).href,'utf8');
+    const hdr = uriBuf.length < 128 ? Buffer.from([0x62,uriBuf.length]) : Buffer.from([0x62,(uriBuf.length&0x7f)|0x80,uriBuf.length>>7]);
+    const blob = Buffer.concat([Buffer.from([0x08,0x01]),hdr,uriBuf,Buffer.from([0x6a,0x00])]);
+    db.prepare('INSERT INTO executor_metadata (idx,data) VALUES (0,?)').run(blob);
+    db.close();
+  }
+  if (title) {
+    const annDir = path.join(agyBase,'annotations');
+    fs.mkdirSync(annDir,{recursive:true});
+    fs.writeFileSync(path.join(annDir,id+'.pbtxt'),'title:'+JSON.stringify(title)+'\n');
+  }
+}
+writeAgySession(agyId,projectDir,'AGY 프로젝트 테스트');
+writeAgySession(agyJudgeId,projectDir,'Internal judge',true);
 
 const env = {...process.env,ROOM_PORT:'0',AGENT_ROOM_PROJECT:root,USERPROFILE:home,HOME:home,SETUP_CHECK_WAIT_MS:'40000'};
 delete env.CODEX_THREAD_ID;
@@ -106,7 +137,19 @@ async function main() {
     const again = await check(['adopt-self','--provider','codex','--session',sessionId],projectDir);
     assert.equal(again.summary.reused,true,again.output);
     assert.equal(again.summary.agent,adopted.summary.agent);
-    console.log('Passed: setup-check doctor (offline and online), test message round trip with room reuse, session adoption with ambiguity refusal.');
+
+    const agyAdopted = await check(['adopt-self','--provider','agy'],projectDir);
+    assert.equal(agyAdopted.code,0,agyAdopted.output);
+    assert.equal(agyAdopted.summary.session,agyId);
+
+    const fakeAppData = path.join(root,'appdata');
+    const fakeClaude = path.join(fakeAppData,'npm','node_modules','@anthropic-ai','claude-code','bin','claude.exe');
+    fs.mkdirSync(path.dirname(fakeClaude),{recursive:true});
+    fs.writeFileSync(fakeClaude,'');
+    const probe = spawn(process.execPath,['-e',"const m=require('./managed-codex.cjs');if(m.cliCommand('claude')[0]!==process.argv[1])process.exit(1);",fakeClaude],{cwd:__dirname,env:{...process.env,APPDATA:fakeAppData,LOCALAPPDATA:path.join(root,'empty-local'),USERPROFILE:path.join(root,'empty-home'),AGENT_ROOM_CLAUDE:''}});
+    await new Promise((resolve,reject)=>probe.on('close',code=>code===0?resolve():reject(new Error('npm claude.exe fallback failed: '+code))));
+
+    console.log('Passed: setup-check doctor, test message round trip, codex+agy session adoption, npm claude.exe detection.');
   } finally {
     hub?.kill();
     await new Promise(resolve=>setTimeout(resolve,500));

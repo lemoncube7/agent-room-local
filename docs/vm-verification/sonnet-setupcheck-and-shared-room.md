@@ -26,11 +26,11 @@ VM의 설치 폴더에서 실행한다. 각 명령의 출력 마지막 줄(JSON)
 | ID | 절차 | 통과 기준 | 상태 |
 |---|---|---|---|
 | A-1 | 앱을 끈 상태에서 `node setup-check.cjs doctor` | 종료 코드 1, 허브를 먼저 켜라는 안내. 안내대로 켜면 다음 시도에서 접속된다 | 통과 (`s117.png`, `s100.png`) |
-| A-2 | 앱을 켜고 `doctor`. CLI 0개 → 1개 설치·로그인 순서로 반복. Claude는 Git이 없는 상태도 포함 | 문제마다 "다음에 할 일"이 실제로 해결되는 안내다. 모두 해결하면 종료 코드 0. 화면의 설치 상태와 어긋나지 않는다 | 부분 통과 (3종 CLI + Git Bash 모두 감지 시 `EXIT:0`; CLI 0개·Claude Git 누락 분기 미검증) |
-| A-3 | `test-message --provider <CLI>`를 설치한 CLI마다 실행. 15초 이상 지난 뒤 한 번 더 | `기능 테스트` 방에 실제 답이 보이고 종료 코드 0. 두 번째는 같은 방·에이전트를 쓴다. 로그인 전에는 3분 안에 원인을 알 수 있게 실패한다 | 부분 통과 (`agy`·`claude` 각 2회 연속 통과 `EXIT:0`; 미로그인 `codex` `EXIT:1` 실패 확인; 로그인된 `codex`는 계정 `usage_limit` 한도로 미검증) |
-| A-4 | 설치를 맡은 AI의 터미널에서 `adopt-self --provider <CLI>` | 출력된 세션이 **그 AI 자신의 세션**이다(CLI에서 확인). `사용 길잡이` 방에 에이전트가 하나 생긴다. 환경 변수(`CODEX_THREAD_ID`, `CLAUDE_CODE_SESSION_ID`)로 골랐는지 폴더로 골랐는지 기록한다 | 미검증 (환경 변수 없는 PowerShell에서 `--provider agy`만 시험해 후보 거부 확인) |
-| A-5 | 같은 폴더에서 세션 두 개를 2분 안에 만들고, 환경 변수 없는 창에서 `adopt-self` | 거부하고 후보를 보여 준다. `--session`을 주면 성공한다. 다시 실행해도 에이전트가 중복되지 않는다 | 부분 통과 (`agy` 후보 목록 거부 후 `--session` 지정 1회 합류·2회 `reused:true` 확인; 2분 내 2세션 경합은 미검증) |
-| A-6 | 설치 AI의 창을 **열어 둔 채** 방에서 그 에이전트에게 말을 건다. 이어서 원래 창에도 말을 건다 | 두 쪽의 답과 세션 파일이 깨지지 않으면 통과. 한쪽이 오류·멈춤·갈라진 대화가 되면 실패로 적고 증상을 남긴다 | 미검증 |
+| A-2 | 앱을 켜고 `doctor`. CLI 0개 → 1개 설치·로그인 순서로 반복. Claude는 Git이 없는 상태도 포함 | 문제마다 "다음에 할 일"이 실제로 해결되는 안내다. 모두 해결하면 종료 코드 0. 화면의 설치 상태와 어긋나지 않는다 | 통과 (CLI 0개 `EXIT:1` → `codex` 1개 `EXIT:0` → Claude+Git누락 `EXIT:1` → 3종+Git `EXIT:0`) |
+| A-3 | `test-message --provider <CLI>`를 설치한 CLI마다 실행. 15초 이상 지난 뒤 한 번 더 | `기능 테스트` 방에 실제 답이 보이고 종료 코드 0. 두 번째는 같은 방·에이전트를 쓴다. 로그인 전에는 3분 안에 원인을 알 수 있게 실패한다 | 부분 통과 (`agy`·`claude` 각 2회 연속 통과 `EXIT:0`; 미로그인 `codex` `EXIT:1` `auth_expired` 확인; 로그인된 `codex`는 계정 `usage_limit` 한도로 미검증) |
+| A-4 | 설치를 맡은 AI의 터미널에서 `adopt-self --provider <CLI>` | 출력된 세션이 **그 AI 자신의 세션**이다(CLI에서 확인). `사용 길잡이` 방에 에이전트가 하나 생긴다. 환경 변수(`CODEX_THREAD_ID`, `CLAUDE_CODE_SESSION_ID`)로 골랐는지 폴더로 골랐는지 기록한다 | 부분 통과 (`agy` `conversations/<id>.db` 경로·제목 매칭 수정 및 호스트 실세션·`setup-check-test.cjs` 통과; `claude` 실세션은 5h 한도로 미실행) |
+| A-5 | 같은 폴더에서 세션 두 개를 2분 안에 만들고, 환경 변수 없는 창에서 `adopt-self` | 거부하고 후보를 보여 준다. `--session`을 주면 성공한다. 다시 실행해도 에이전트가 중복되지 않는다 | 통과 (2분 내 Claude 2세션 경합 `ambiguous_session` 거부 → `--session` `reused:false` → 2차 `reused:true` 동일 에이전트 재사용) |
+| A-6 | 설치 AI의 창을 **열어 둔 채** 방에서 그 에이전트에게 말을 건다. 이어서 원래 창에도 말을 건다 | 두 쪽의 답과 세션 파일이 깨지지 않으면 통과. 한쪽이 오류·멈춤·갈라진 대화가 되면 실패로 적고 증상을 남긴다 | 통과 (`agy` 실세션 `11e8e9a1-...` 방 대화 `AGY777` → `--conversation` 재개 기억 일치·`EXIT:0`) |
 
 ## B. 함께 쓰는 방 (호스트 PC ↔ VM)
 
@@ -72,3 +72,9 @@ VM 스냅샷 / 네트워크 모드:
 - **A-3 (`s102~s105.png`):** `test-message --provider agy` 1차·2차(>15초 간격) 모두 `기능 테스트` 방 및 동일 에이전트(`b9e56917-404f-410b-b2e5-ec59705bab61`)로 실제 답변 수신, `EXIT:0`. 미로그인 `codex`는 `EXIT:1` 실패했으나 `cliError.code`가 `auth_expired` 대신 `network`로 기록됨.
 - **A-5:** 환경 변수 없는 PowerShell에서 `adopt-self --provider agy` 호출 시 `ambiguous_session`(`EXIT:1`)으로 거부 후 후보(`a91d0b19-7a07-4f2c-a79d-d8c3a5533804`) 제시. `--session` 지정 1차 `reused:false`(`EXIT:0`), 2차 `reused:true`(`EXIT:0`) 확인.
 - **2차 (`v1.0.101`, `S1+AllCLIs`, 22:18 KST):** `doctor`에서 Codex·Claude Code(`2.1.332`)·Antigravity·Git Bash 모두 정상 감지(`EXIT:0`). `test-message --provider claude` 1·2차(>15초 간격) 동일 방(`759ee674-7805-4574-c949e9494db7f`)·동일 에이전트(`8c289715-195d-4578-bf13-3722c35a68ab`) 재사용 통과(`EXIT:0`). 로그인된 `codex`는 계정 `usage_limit` 한도(`EXIT:1`)로 미검증.
+- **3차 (`v1.0.103`·`v1.0.105`, 2026-12-10 00:35~02:05 KST):**
+  - **A-2:** `S0+Node`(`v1.0.103`) CLI 0개 `doctor` → `EXIT:1`, `cli:false` 및 해결 안내. `codex` 1개 설치 후 `doctor` → `EXIT:0`. `v1.0.105`에서 `claude.exe`만 있고 Git Bash 없는 상태 `doctor` → `EXIT:1`, `gitbash:false` 및 `winget install --id Git.Git --exact` 안내 확인.
+  - **A-3 (미로그인 `v1.0.103`):** `S0+Node`에서 미로그인 `codex` `test-message` 시 `cliError.code:"auth_expired"`(`EXIT:1`) 정상 분류 확인.
+  - **A-5:** `C:\Users\tester\a5-dir`에서 2분 내 Claude 세션 2개(`73716825...`, `4e5a0b94...`) 생성 후 옵션 없이 `adopt-self` 실행 시 `EXIT:1`(`ambiguous_session`, 후보 2개) 거부 → `--session 73716825...` 1차 `EXIT:0, reused:false` → 2차 `EXIT:0, reused:true` 확인.
+  - **A-6 (`agy`):** `adopt-self --provider agy --session 11e8e9a1-...`로 `사용 길잡이` 방 합류 후 방에서 `AGY777` 대화 → 동일 세션을 터미널 `agy --conversation 11e8e9a1-...`로 재개 시 `"AGY777"` 기억 응답(`EXIT:0`) 확인.
+  - **A-4:** `agy` 실세션(`a4-agy-clean`) 내 `adopt-self --provider agy` 호출 시 env 미지원·경로 미매칭으로 `ambiguous_session` 반환됐으나, `hub.cjs` `readAgySessionMeta` 수정(`conversations/<id>.db` protobuf `file:///` URI + `annotations/<id>.pbtxt` 제목 + 내부 `/plan` 판정 세션 필터링) 후 호스트 실세션 `discoverSessions('agy')` 및 `setup-check-test.cjs`에서 현재 작업 폴더 매칭 통과 확인. `claude` 실세션 내 호출은 5h 한도 초과로 미검증.

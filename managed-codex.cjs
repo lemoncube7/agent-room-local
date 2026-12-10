@@ -40,7 +40,7 @@ function cliCommand(provider) {
   const npm = process.env.APPDATA ? path.join(process.env.APPDATA,'npm','node_modules') : null;
   const winget = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA,'Microsoft','WinGet','Links') : null;
   const defaults = provider==='claude'
-    ? [path.join(os.homedir(),'.local','bin','claude.exe'), winget && path.join(winget,'claude.exe'), npm && path.join(npm,'@anthropic-ai','claude-code','cli.js')]
+    ? [path.join(os.homedir(),'.local','bin','claude.exe'), winget && path.join(winget,'claude.exe'), npm && path.join(npm,'@anthropic-ai','claude-code','bin','claude.exe'), npm && path.join(npm,'@anthropic-ai','claude-code','cli.js')]
     : provider==='agy'?[process.env.LOCALAPPDATA&&path.join(process.env.LOCALAPPDATA,'agy','bin','agy.exe')]:[findWindowsStoreCodex(), winget && path.join(winget,'codex.exe'), npm && path.join(npm,'@openai','codex','bin','codex.js')];
   const executable = env || [saved?.[provider],...defaults].find(candidate=>candidate&&fs.existsSync(candidate));
   if(executable && /\.(?:cjs|mjs|js)$/i.test(executable))return [process.execPath, executable];
@@ -147,6 +147,14 @@ function findGitBash(){
     for(const rel of [['Git','bin','bash.exe'],['Git','usr','bin','bash.exe']]){
       const candidate=path.join(base,...rel);
       if(fs.existsSync(candidate))return candidate;
+    }
+  }
+  for(const dir of String(process.env.PATH||'').split(';').filter(Boolean)){
+    if(fs.existsSync(path.join(dir,'git.exe'))){
+      for(const rel of [['..','bin','bash.exe'],['..','usr','bin','bash.exe']]){
+        const candidate=path.join(dir,...rel);
+        if(fs.existsSync(candidate))return candidate;
+      }
     }
   }
   return null;

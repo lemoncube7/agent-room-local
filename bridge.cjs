@@ -331,7 +331,7 @@ const roomTools=[
     inputSchema:{type:'object',properties:{name:text('Agent name as shown in the room'),mode:{type:'string',enum:['call','after']}},required:['name'],additionalProperties:false}},
   {name:'delegate',description:'Give a task to one of your resident subagents (heavy or parallel work). Verify their result before reporting completion.',
     inputSchema:{type:'object',properties:{name:text('Subagent name'),task:text('What to do'),files:text('File scope, distinct from yours (or -)'),done_when:text('Done criteria')},required:['name','task'],additionalProperties:false}},
-  {name:'finish',description:'Say how this turn ends: done (request complete), continue (you keep working in a follow-up turn), wait (blocked; give the reason), or no_reply (nothing useful to add; your reply is not posted).',
+  {name:'finish',description:'Say how this turn ends: done (request complete), continue (you keep working in a follow-up turn), wait (blocked; give the reason), or no_reply (ONLY when wrongly called or truly nothing useful to add as final output; NEVER use for interim work or wait updates).',
     inputSchema:{type:'object',properties:{status:{type:'string',enum:['done','continue','wait','no_reply']},reason:text('Why you wait')},required:['status'],additionalProperties:false}},
   {name:'checklist',description:'At the start of work on a user request, record every requirement as a checklist item without narrowing the scope. The user sees it on the work card.',
     inputSchema:{type:'object',properties:{items:{type:'array',items:{type:'string'},minItems:1}},required:['items'],additionalProperties:false}},

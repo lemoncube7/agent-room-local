@@ -72,21 +72,28 @@
    - **기존 Worker 업데이트 & OAuth 만료 갱신:** [sol-permissions-and-worker-update.md](sol-permissions-and-worker-update.md) §3(재부팅 후 구버전→신규 Site 버전 업데이트·OAuth 만료 후 갱신). *참고: [terra-remote.md](terra-remote.md) 원격 자동 설정·양방향·Site 접수 복원·`항상 허용`·버튼 부재 4항목은 `S1+AllCLIs+CF`(`v1.0.102`, `Site v1.0.35`)에서 VM 통과 완료(별도 실기 터치·닫힌 앱 푸시만 미검증).*
    - **함께 쓰는 방 (`B-1~B-5`):** [sonnet-setupcheck-and-shared-room.md](sonnet-setupcheck-and-shared-room.md) (호스트 ↔ VM NAT/터널/승계/첨부/브리지·방화벽)
    - **MOTW SmartScreen 실브라우저 다운로드(`FR-2`):** Edge로 GitHub ZIP을 직접 내려받아 SmartScreen 경고 문구·추가 정보 실행 확인
-2. **사용자 입력 없이(`S0+Node` 사본 등에서) 추가 진행 가능한 미검증 항목:**
-   - **CLI 설치·재감지 (`C1~C6`, `C9`):** [opus-cli-setup.md](opus-cli-setup.md) — `C1`(CLI 0개 길잡이), `C2`(Codex 20초 자동 재감지), `C3~C5`(Claude winget/npm/winget 없음), `C6`·`C9`(Git Bash 누락 진단·길잡이 안내), `C7` Claude 버튼
-   - **README 절차·튜토리얼 (`1~7단계`):** [haiku-readme-tutorial.md](haiku-readme-tutorial.md)
-   - **설치 점검 도구 잔여 (`A-2` 분기, `A-4`, `A-6`):** `CODEX_THREAD_ID`/`CLAUDE_CODE_SESSION_ID` 환경 변수 `adopt-self`, 세션 동시 사용(`A-6`)
+2. **CLI/환경 잔여 미검증·결함 수정 현황 (`2026-12-10` 패치 및 재검증 반영):**
+   - **해결된 결함 (`C4`·`C5`, `A-4` `agy`, `NO_REPLY` `init` 지침):**
+     - `setup.ps1`(`Find-AgentCli`)·`managed-codex.cjs`(`cliCommand`)에 `npm/node_modules/@anthropic-ai/claude-code/bin/claude.exe` 및 `claude.cmd` prefix 폴백을 추가하고 `AR-Win11` `S0+Node`에서 `npm install -g @anthropic-ai/claude-code` (`2.1.337`) → `Claude Code CLI (2.1.337)` 자동 감지 재검증 통과 (`c4_c5_diag.json`).
+     - `hub.cjs`(`discoverSessions('agy')` / `readAgySessionMeta`)가 `conversations/<id>.db` protobuf `file:///` 경로·`annotations/<id>.pbtxt` 제목·최신 수정 시각을 읽고 내부 `/plan` 판정 세션을 제외하도록 수정(`setup-check-test.cjs` + 호스트 실세션 매칭 통과).
+     - `hub.cjs`(`replyPolicy`·`coreRules`) 및 `bridge.cjs`(`finish` 도구 설명) `init` 지침에 중간 작업·대기 턴 `NO_REPLY` 사용 금지 규칙을 반영.
+   - **CLI 설치 잔여 (`C1`·`C2`·`C4`·`C5`·`C7` 통과):** `C3` (일반 계정 `Git.Git` UAC 승인 대기), `C6` (로그인된 Claude에서 Git Bash 누락 분기 — `doctor` `gitbash:false` 통과, 미로그인 첫 메시지는 `auth` 먼저 안내), `C9` (`사용 길잡이` Git 누락 진단, `A-4` Claude 실세션 내 `adopt-self` — Claude 5h 한도로 미검증).
+   - **README 1단계 (`S0`부터 ZIP 압축 해제 포함):** [haiku-readme-tutorial.md](haiku-readme-tutorial.md) — `S1+AllCLIs+CF`(`agy`) 기준 2~7단계·A·B·C 순차 안내는 통과, `S0` 출발 1단계만 미검증.
+   - **설치 점검 도구 잔여 (`A-2`·`A-5`·`A-6` `agy` 통과):** `A-4` (`CODEX_THREAD_ID`/`CLAUDE_CODE_SESSION_ID` 실세션 환경 변수 채택), `A-6` (`claude` 실세션)만 한도·계정 복구 후 추가 확인 필요.
    - **업데이트 해시 불일치 (`B-1`):** [hydrogen-in-app-update.md](hydrogen-in-app-update.md) (로컬 스테이징/TLS 프록시 구성 시 확인 가능)
 
-## 추가 검증 권장 항목 (v1.0.85~v1.0.102 신규 기능)
-- **실시간 작업 중 지시 반영 (`v1.0.100` live-steer):** VM 또는 실제 방에서 Antigravity(`agy`) 에이전트가 긴 작업을 도는 도중 새 지시를 보내 첫 답을 기다리지 않고 반영되는지, 중복 답변이 없는지 확인
-- **상주 호스트 업데이트 중 턴 유지 (`v1.0.85~v1.0.89`):** VM에서 `agy`/`claude` 에이전트가 응답을 생성하는 도중 `v1.0.101→v1.0.102` 업데이트를 눌러도 턴이 끊기지 않고 재시작 후 답변·승인 토큰이 이어지는지 확인
-- **미로그인 Codex `auth_expired` 진단 실기 확인 (`v1.0.99`):** `S0+Node`에서 로그인 없이 `codex` 실행 시 `network`가 아닌 `auth_expired` 안내가 뜨는지 확인
-- **직결 터널 자동 복구(`v1.0.96`) & 원격 Site 자동 배포(`v1.0.98`):** 빠른 터널 끊김 시 2분×3회 점검 후 자동 재기동(`remote-connection.log`), 에이전트 주도 Site 배포 실기 확인
+## 추가 검증 결과 및 권장 항목 (v1.0.85~v1.0.105)
+- **실시간 작업 중 지시 반영 (`v1.0.100` live-steer):** **통과** (`AR-Win11` `v1.0.103`, `agy`). `Start-Sleep 8` 작업 중 새 지시(`STEER_OK2`) 전송 시 중복 없이 `"STEER_OK2"` 1건만 응답 확인.
+- **미로그인 Codex `auth_expired` 진단 실기 확인 (`v1.0.99`):** **통과** (`S0+Node`→`v1.0.103`). 미로그인 `test-message --provider codex` 실행 시 `EXIT:1`, `cliError.code:"auth_expired"` 정상 분류.
+- **포트 `4317` 충돌 시 자동 이동:** **통과** (`v1.0.103`). `4317` 점유 상태에서 `hub.cjs` 기동 시 `local/hub.json`이 `http://127.0.0.1:4318`로 자동 이동하고 `setup-check.cjs doctor`가 `4318`로 정상 접속(`EXIT:0`, `ok:true`) 확인. (런처·WebView2 연동은 미검증)
+- **비영문·공백 프로젝트 경로 & 작업 중 CLI 강제 종료 복구:** **통과** (`v1.0.103`, `agy`). `C:\Users\tester\한글 공백 프로젝트`에서 `path_agy_ok.txt`(`OK_KOR_AGY`) 정상 생성·응답. 작업 중 `agy.exe` 강제 종료 시 `failed` 후 같은 방 재시도(`RECOVERED_AGY_OK`) 정상 복구.
+- **상주 호스트 업데이트 중 턴 유지 (`v1.0.102→v1.0.103`):** 부분 관찰 — `claude` 턴은 재시작 후 한도 도달 안내로 복귀 저장됨; `agy` 14초 sleep 턴은 재시작 후 `deliveries.state:"no_reply"`로 기록됨.
+- **직결 터널 자동 복구(`v1.0.96`) & 원격 Site 자동 배포(`v1.0.98`):** 빠른 터널 끊김 시 2분×3회 점검 후 자동 재기동(`remote-connection.log`), 에이전트 주도 Site 배포 실기 확인 (미검증)
 - **작업 카드·현황 창·창 닫기 화면 (`v1.0.93~v1.0.104`, 소네트):** 실제 화면 확인이 한 번도 없었다. VM의 앱 창에서 협업 작업을 하나 만들어 ① 현황 창(📊)에 신용카드 비율 카드가 협업·일반 작업 모두 같은 크기로 나오는지(라이트·다크·블랙 테마 대비 포함) ② 방 위쪽에는 카드 없이 `작업 · 진행 중 n건` 한 줄만 있는지 ③ 카드 클릭 상세 패널과 `ESC`·바깥 클릭으로 상세·현황·출력 패널·설정 등 `<dialog>`가 닫히는지, 입력 중인 글이 있으면 바깥 클릭으로 안 닫히는지 ④ 업데이트 뒤 배너가 `N분 전에 업데이트됨`으로 나오는지 확인
 - **원격 작업 출력 시트 (`Site 1.0.34~1.0.35`):** 원격 화면에서 작업 중 칩을 누르면 에이전트 패널이 아니라 실시간 출력·작업 기록 시트가 열리는지, 바깥 탭·ESC로 닫히는지 (VM 안 브라우저로 원격 주소를 열어 확인, 실제 휴대폰 터치는 별도)
 - **`NO_REPLY` 찌꺼기·세션 미러 중복 (`v1.0.103`):** `agy` 에이전트가 대기 중 `[[AGENT_ROOM_NO_REPLY]]`를 여러 번 내는 긴 턴에서 방에 그 줄이 남지 않고 같은 답이 두 번 올라오지 않는지
 - **30분 고정 종료 제거와 상태 보고 (`v1.0.104`):** 30분 넘게 도는 `agy`·`claude` 턴이 강제 종료되지 않고 30분마다 `⏱ 장시간 작업 진행 중…` 보고가 오는지, 15분 무응답일 때만 종료되는지(시간이 길어 VM에서 반나절 단위로 따로 진행)
+- **휴대폰 쪽은 Android 에뮬레이터로 대신 확인 (소네트, SDK·AVD 설치 완료·시험은 미실행 — 절차와 항목은 [sonnet-android-emulator.md](sonnet-android-emulator.md), 설치 스크립트는 [android-emulator-setup.ps1](android-emulator-setup.ps1)):** 이 PC에 Android SDK를 `E:\Android\sdk`에 설치하고 Google Play 이미지(`android-35`, `google_apis_playstore`)의 AVD `AR-Pixel`을 만든다. Play 서비스가 있어 Chrome Web Push(FCM)가 실제 폰처럼 동작하고, `adb`로 탭·스와이프·스크린샷을 자동화할 수 있다. 확인 항목: ① 원격 주소를 Chrome으로 열어 PWA 설치와 아래 시트·카드 격자의 터치 조작 ② 푸시 허용 후 앱을 닫은 상태에서 승인·질문·답변 푸시 수신 ③ 알림의 `이번만 허용/거부` 버튼과 인라인 회신 ④ 처리된 알림 자동 닫기 ⑤ 진동 요청(에뮬레이터는 진동 로그만 확인). 에뮬레이터로 볼 수 없는 것: 실제 진동 강도, 제조사별 절전 모드에서 푸시가 늦어지는 현상(이건 실제 폰 1대로 한 번 확인).
 - **일반 Windows 빌드(25H2 등) 교차 확인:** 현재 `AR-Win11`은 빌드 `26300`이므로 `C7`(창 분리 실행)을 일반 배포 빌드에서도 한 번 교차 확인 권장
 
 ### 기존 핵심 기능 · 환경 엣지 케이스 (신규 기능 외)

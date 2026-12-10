@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.0.108
+- **`npm` 설치 Claude Code(`bin/claude.exe`) 및 휴대용 Git Bash 자동 감지 수정 (`setup.ps1`, `managed-codex.cjs`, `setup-check-test.cjs`):** `Find-AgentCli`와 `cliCommand('claude')`가 구 `cli.js`뿐 아니라 `@anthropic-ai/claude-code/bin/claude.exe` 및 `PATH` 위 `claude.cmd`의 prefix 경로를 먼저 찾도록 보강하고, `managed-codex.cjs`의 `findGitBash()`에도 `PATH`의 `git.exe` 기준 휴대용 Git 탐색을 맞췄습니다(`AR-Win11` 실기 확인 완료).
+- **Antigravity(`agy`) 세션 작업 폴더·제목 매칭 및 내부 판정 세션 제외 (`hub.cjs`, `setup-check-test.cjs`):** `.gemini/antigravity-cli/conversations/<id>.db`(`executor_metadata` protobuf `file:///` URI)에서 실제 작업 폴더를, `annotations/<id>.pbtxt`에서 제목을 읽고 최신 활동 시각 기준으로 정렬하며 내부 `/plan` 판정 세션은 `adopt-self`/세션 목록에서 제외합니다.
+- **중간작업 `[[AGENT_ROOM_NO_REPLY]]` 금지 규칙 `init` 지침 반영 (`hub.cjs`, `bridge.cjs`):** `replyPolicy`(`init` 첫 턴·`policyHash` 재동기화), `coreRules`(매 턴), `room` MCP `finish` 도구 설명에 작업·대기 중 중간출력으로 `[[AGENT_ROOM_NO_REPLY]]`를 쓰지 말고 짧은 진행 보고를 남기며, 오호출·최종 무응답일 때만 사용하도록 명시했습니다.
+- **아키텍처·VM 검증 문서 현행화 (`docs/architecture/`, `docs/vm-verification/`):** `03-agents-tags-coordination.md`, `04-settings-assistant.md` 및 VM 검증 문서(`plan.md`, `opus-cli-setup.md`, `sonnet-setupcheck-and-shared-room.md`, `haiku-readme-tutorial.md`)를 최신 실기 결과에 맞게 갱신했습니다.
+
 ## v1.0.107
 - **재시도 턴 중간출력 누락·출력열기 잔류·라이브 메시지 조기 종료 수정 (`hub.cjs`, `managed-codex.cjs`, `agent-host-test.cjs`):**
   - **재시도 턴 중간출력 키 충돌 수정 (`hub.cjs`):** 한도 소진·오류 뒤 같은 요청(`inputSeq`)을 재시도할 때 `messages.request`의 고유 키가 이전 실패 시도(`interim:<jobId>:0`)와 그대로 겹쳐 `INSERT OR IGNORE`로 새 중간출력이 조용히 버려지던 버그를 고쳤습니다. 새 시도마다 고유 `interimPrefix`를 생성해 spool 작업 파일에 기록하므로, 허브 재시작 복구 시 중복 방지는 유지되면서 재시도 턴의 중간출력이 빠짐없이 방에 올라갑니다.
