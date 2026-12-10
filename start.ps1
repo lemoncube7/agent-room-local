@@ -320,6 +320,21 @@ foreach ($item in $recent) { [void]$ui.ProjectBox.Items.Add($item) }
 
 
 $nodeInfo = Resolve-NodeExe
+# Login autostart (F-3, VM test 2026-12-11): the old VBS ran node without a working folder, so at logon it started in
+# System32 and the hub never came up. The VBS now sets CurrentDirectory to the app folder; an old file is rewritten here.
+function Write-StartupVbs([string]$nodePath) {
+    $q = [char]34
+    $vbs = 'Set s = CreateObject(' + $q + 'WScript.Shell' + $q + ')' + [Environment]::NewLine +
+        's.CurrentDirectory = ' + $q + $PSScriptRoot + $q + [Environment]::NewLine +
+        's.Run ' + $q + $q + $q + $nodePath + $q + $q + ' ' + $q + $q + (Join-Path $PSScriptRoot 'hub.cjs') + $q + $q + $q + ', 0, False'
+    [IO.File]::WriteAllText($startupVbs, $vbs, [Text.Encoding]::Unicode)
+}
+if ($nodeInfo -and (Test-Path -LiteralPath $startupVbs -PathType Leaf)) {
+    try {
+        $oldVbs = [IO.File]::ReadAllText($startupVbs)
+        if ($oldVbs -notmatch 'CurrentDirectory' -or $oldVbs.Length -lt 20) { Write-StartupVbs $nodeInfo.Source }
+    } catch { }
+}
 $nodeMajorVer = if ($nodeInfo) { $nodeInfo.Major } else { 0 }
 $nodeText = if (-not $nodeInfo) { 'Node.js 없음 (24+ 필요)' } elseif ($nodeMajorVer -lt 24) { "Node.js v$nodeMajorVer (24+ 필요)" } else { "Node.js v$nodeMajorVer ✓" }
 $cliBadges = @($nodeText)
@@ -467,8 +482,7 @@ $ui.OpenBtn.Add_Click({
         }
         Save-LauncherConfig ([bool]$ui.AutoOpenCheck.IsChecked)
         if ($ui.AutoStartCheck.IsChecked) {
-            $vbs = "CreateObject(`"WScript.Shell`").Run `"`"`"$($nodeInfo.Source)`"`" `"`"$(Join-Path $PSScriptRoot 'hub.cjs')`"`"`", 0, False"
-            [IO.File]::WriteAllText($startupVbs, $vbs, [Text.Encoding]::Unicode)
+            Write-StartupVbs $nodeInfo.Source
         } elseif (Test-Path -LiteralPath $startupVbs) {
             Remove-Item -LiteralPath $startupVbs -Force -ErrorAction SilentlyContinue
         }
