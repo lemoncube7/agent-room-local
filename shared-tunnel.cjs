@@ -126,6 +126,30 @@ function isUpgrade(headers) {
     headers.connection?.toLowerCase().split(',').some(value => value.trim() === 'upgrade');
 }
 
+// Pipes one WebSocket at /shared-tls/v1 to the local shared TLS listener. Used by the shared room's own
+// quick tunnel and by the hub's remote tunnel (port 4317), so a PC whose own quick tunnel is refused
+// (trycloudflare 429 on a crowded school or dorm network) still has a tunnel address. Returns false when
+// the request is not a shared tunnel upgrade; the caller then answers it.
+function acceptTunnelUpgrade(request, socket, head, port) {
+  const key = request.headers['sec-websocket-key'];
+  if (request.method !== 'GET' || request.url !== route || !isUpgrade(request.headers) ||
+      request.headers['sec-websocket-version'] !== '13' ||
+      typeof key !== 'string' || !/^[a-zA-Z0-9+/]{22}==$/.test(key) ||
+      !Number.isInteger(port) || port < 1 || port > 65535)
+    return false;
+  socket.setTimeout(30000);
+  socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n' +
+    'Sec-WebSocket-Accept: ' + accept(key) + '\r\n\r\n');
+  const tunnel = new TunnelStream(socket, head, false);
+  const owner = net.connect({ host: '127.0.0.1', port });
+  tunnel.once('close', () => owner.destroy());
+  tunnel.on('error', () => owner.destroy());
+  owner.once('close', () => tunnel.end());
+  owner.on('error', () => tunnel.destroy());
+  tunnel.pipe(owner).pipe(tunnel);
+  return true;
+}
+
 async function openTunnelBridge(port) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('Invalid shared listener port');
   const sockets = new Set();
@@ -139,23 +163,8 @@ async function openTunnelBridge(port) {
     socket.setTimeout(30000, () => socket.destroy());
   });
   server.on('upgrade', (request, socket, head) => {
-    const key = request.headers['sec-websocket-key'];
-    if (request.method !== 'GET' || request.url !== route || !isUpgrade(request.headers) ||
-        request.headers['sec-websocket-version'] !== '13' ||
-        typeof key !== 'string' || !/^[a-zA-Z0-9+/]{22}==$/.test(key)) {
+    if (!acceptTunnelUpgrade(request, socket, head, port))
       socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
-      return;
-    }
-    socket.setTimeout(30000);
-    socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n' +
-      'Sec-WebSocket-Accept: ' + accept(key) + '\r\n\r\n');
-    const tunnel = new TunnelStream(socket, head, false);
-    const owner = net.connect({ host: '127.0.0.1', port });
-    tunnel.once('close', () => owner.destroy());
-    tunnel.on('error', () => owner.destroy());
-    owner.once('close', () => tunnel.end());
-    owner.on('error', () => tunnel.destroy());
-    tunnel.pipe(owner).pipe(tunnel);
   });
   await new Promise((resolve, reject) => {
     server.once('error', reject);
@@ -259,4 +268,4 @@ async function startSharedTunnel({ port, executable, timeout = 25000, signal } =
   return { origin, close, closed };
 }
 
-module.exports = { openTunnelBridge, connectSharedTunnel, startSharedTunnel };
+module.exports = { openTunnelBridge, acceptTunnelUpgrade, connectSharedTunnel, startSharedTunnel, tunnelRoute: route };

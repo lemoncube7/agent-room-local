@@ -9,7 +9,7 @@ const {createReplicationJournal} = require('./shared-replication.cjs');
 const {createDirect} = require('./shared-direct.cjs');
 const {createCutoverStore} = require('./shared-cutover.cjs');
 const {pinnedJson} = require('./shared-tls.cjs');
-const {startSharedTunnel,connectSharedTunnel} = require('./shared-tunnel.cjs');
+const {startSharedTunnel,connectSharedTunnel,acceptTunnelUpgrade} = require('./shared-tunnel.cjs');
 const {ensureSharedCloudflared} = require('./shared-cloudflared.cjs');
 
 const refreshMs = 15000;
@@ -37,7 +37,7 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 // mesh=true: every PC is equal. The first PC online becomes the hub through the Site lease and epoch,
 // commits need a majority of live PCs, and a single PC keeps a recovery copy on the Site.
 function createRoutes({db, local, uploads=path.join(local,'uploads'), tunnelExecutable=()=>null,
-  prepareTunnel=false, mesh:meshOn=false, pcVoting=null, notify = () => {}}) {
+  borrowedTunnel=()=>null, prepareTunnel=false, mesh:meshOn=false, pcVoting=null, notify = () => {}}) {
   db.exec(`CREATE TABLE IF NOT EXISTS shared_direct_hosts (
     room TEXT PRIMARY KEY, metadata TEXT NOT NULL
   );
@@ -96,8 +96,14 @@ function createRoutes({db, local, uploads=path.join(local,'uploads'), tunnelExec
     ...(pcVoting?{vote:(link,who,request)=>pcVoting.receiveVote(link,who,request)}:{})
   }:undefined});
 
+  let listenerPort=0;
   function tunnelCandidate(port,room) {
+    listenerPort=port;
     if (tunnel) return {kind:'tunnel',origin:tunnel.origin};
+    // The hub's remote tunnel already reaches this PC; reuse it instead of asking trycloudflare for a
+    // second one, which crowded networks (school, dorm) often refuse with 429.
+    const borrowed=borrowedTunnel();
+    if (typeof borrowed==='string'&&/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(borrowed)) return {kind:'tunnel',origin:borrowed};
     if (startingTunnel || Date.now()<tunnelRetryAt || tunnelStop.signal.aborted) return null;
     const executable=tunnelExecutable();
     if (!executable&&!prepareTunnel) { tunnelRetryAt=Date.now()+60000; return null; }
@@ -668,7 +674,9 @@ function createRoutes({db, local, uploads=path.join(local,'uploads'), tunnelExec
     tunnelStop.abort();
     return direct.close();
   };
-  return {run,revoke,leave,attachmentText,requestPcVote,requestPcReplication,
+  // For the hub's HTTP server: a /shared-tls/v1 upgrade that arrived through its remote tunnel.
+  const handleTunnelUpgrade=(request,socket,head)=>listenerPort>0&&acceptTunnelUpgrade(request,socket,head,listenerPort);
+  return {run,revoke,leave,attachmentText,handleTunnelUpgrade,_tunnelCandidateForTest:tunnelCandidate,requestPcVote,requestPcReplication,
     active:room=>isMesh(room)||Boolean(metadata(room)),close};
 }
 

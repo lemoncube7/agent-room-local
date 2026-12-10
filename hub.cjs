@@ -54,6 +54,7 @@ const sharedCreating=new Set();
 const sharedAccessDenied=new Set();
 const {createRoutes:createSharedRoutes,packFiles:packSharedFiles}=require('./shared-route.cjs');
 const sharedRoutes=createSharedRoutes({db,local,uploads,prepareTunnel:!noBackgroundWork,mesh:true,
+  borrowedTunnel:()=>activeTunnelUrl||null,
   tunnelExecutable:()=>noBackgroundWork?null:findCloudflaredExe(),notify(room){
   setImmediate(()=>{if(!draining)void syncSharedRoom(room);});
 }});
@@ -5746,8 +5747,10 @@ const server=http.createServer(async(req,res)=>{
     res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'}).end(JSON.stringify(result));
   } catch(error){res.writeHead(400,{'Content-Type':'application/json'}).end(JSON.stringify({error:error.message}));}
 });
-server.on('upgrade',(req,socket)=>{
+server.on('upgrade',(req,socket,head)=>{
   try{
+    // Shared room traffic through the remote tunnel (inner TLS + device keys authenticate it, like its own tunnel).
+    if(req.url==='/shared-tls/v1'&&sharedRoutes.handleTunnelUpgrade(req,socket,head))return;
     const port=server.address().port;
     const cfg=readRemoteConfig();
     const {localHost,reqHost,isLocalOrigin:isLocal}=classifyHttpRequest(req,cfg,port,browserKey,directModeEnabled);
