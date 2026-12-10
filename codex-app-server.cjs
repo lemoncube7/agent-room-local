@@ -6,13 +6,17 @@ const fs=require('node:fs');
 const {spawn}=require('node:child_process');
 const {createInterface}=require('node:readline');
 
+const IDLE_NUDGE_PROMPT='[Agent Room 무응답 점검] 15분 동안 응답이나 진행 이벤트가 없었습니다. 작업이 아직 진행 중이라면 현재 진행 상황을 짧은 중간출력으로 방에 알리고 작업을 계속 이어가세요. 5분 안에 응답이 없으면 이 턴이 자동 종료됩니다.';
+
 async function runAppServer(options){
-  const {file,args,project,env,session,prompt,model,effort,inbox,onItem,sandbox,approvalPolicy}=options;
+  const {file,args,project,env,session,prompt,model,effort,inbox,onItem,sandbox,approvalPolicy,idleTimeoutMs,idleGraceMs,maxTurnMs}=options;
   const child=spawn(file,[...args,'app-server','--listen','stdio://'],{
     cwd:project,env,windowsHide:HIDE_CONSOLE,stdio:['pipe','pipe','pipe']
   });
   let nextId=0,stderr='',started=false,threadId,turnId,closing=false;
   let offset=0,poll,reply='',usage;
+  const startedWall=Date.now();
+  let lastActivity=startedWall, nudgeSentAt=null;
   const pending=new Map();
   let finish,fail;
   const finished=new Promise((resolve,reject)=>{finish=resolve;fail=reject;});
@@ -54,6 +58,8 @@ async function runAppServer(options){
     if(!data||data.threadId!==threadId)return;
     const eventTurn=data.turnId??data.turn?.id;
     if(turnId&&eventTurn&&eventTurn!==turnId)return;
+    lastActivity=Date.now();
+    nudgeSentAt=null;
     if(event.method==='item/started'||event.method==='item/completed'){
       if(event.method==='item/completed'&&data.item.type==='agentMessage')reply=data.item.text;
       try{onItem(event.method,data.item);}catch(error){stop(error);}
@@ -65,7 +71,23 @@ async function runAppServer(options){
     }
   });
   const startup=setTimeout(()=>stop(Error('Codex app-server startup timed out.')),20000);
-  const timeout=setTimeout(()=>stop(Error('Codex turn timed out.')),1800000);
+  const idleLimit=Number(idleTimeoutMs)||15*60*1000;
+  const graceLimit=Number(idleGraceMs)||5*60*1000;
+  const maxTurn=Number(maxTurnMs)||2*60*60*1000;
+  const checkMs=Math.max(50,Math.min(15000,Math.floor(Math.min(idleLimit,graceLimit)/3)));
+  // @arch 03#무응답-깨우기-및-시간-제한
+  const watchdog=setInterval(()=>{
+    if(closing||!turnId)return;
+    const now=Date.now();
+    if(now-startedWall>maxTurn)return stop(Error('Codex turn exceeded '+Math.round(maxTurn/60000)+' minute limit.'));
+    if(nudgeSentAt){
+      if(now-nudgeSentAt>=graceLimit)return stop(Error('Codex turn timed out after '+Math.round(idleLimit/60000)+' minutes of inactivity + '+Math.round(graceLimit/60000)+'m wake-up grace.'));
+    }else if(now-lastActivity>=idleLimit){
+      nudgeSentAt=now;
+      call('turn/steer',{threadId,expectedTurnId:turnId,input:[{type:'text',text:IDLE_NUDGE_PROMPT}]}).catch(()=>{});
+    }
+  },checkMs);
+  watchdog.unref?.();
   const ack=(seq,state)=>fs.appendFileSync(inbox+'.ack',JSON.stringify({seq,state})+'\n');
   const pull=()=>{
     if(closing)return;
@@ -102,6 +124,7 @@ async function runAppServer(options){
     });
     turnId=turn.turn.id;
     clearTimeout(startup);
+    lastActivity=Date.now();
     fs.writeFileSync(inbox+'.steer','',{mode:0o600});
     poll=setInterval(pull,180);
     await finished;
@@ -111,7 +134,7 @@ async function runAppServer(options){
     throw error;
   }finally{
     closing=true;
-    clearTimeout(startup);clearTimeout(timeout);clearInterval(poll);
+    clearTimeout(startup);clearInterval(watchdog);clearInterval(poll);
     lines.close();
     child.kill();
     fs.rmSync(inbox+'.steer',{force:true});

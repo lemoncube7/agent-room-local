@@ -392,3 +392,7 @@ stateDiagram-v2
 - 한도가 0%에 도달한 에이전트가 복구될 때 방마다·폴링마다 알림이 중복 폭주하는 것을 막기 위해, 허브(`hub.cjs` `onHubListening`의 1분 주기 점검)는 **제공자(provider)당 1건**으로 모든 방의 복구 에이전트를 합쳐 `addQuotaNotice`를 호출합니다.
 - 경계값 흔들림(5시간 한도 0%↔양수 반복) 오탐을 막기 위해 **최소 10분 이상** 소진 상태가 유지된 뒤 복구된 경우에만 알리고, 같은 제공자에 대해서는 **최소 1시간 쿨다운**을 둡니다. 일시정지(`paused`)된 에이전트는 복구 알림 대상에서 제외합니다.
 - `remote-sync.cjs`와 `/state`의 `scoped` 필터는 `n.rooms || [n.room]` 배열로 방 포함 여부를 판정합니다.
+
+## 무응답 깨우기 및 시간 제한
+- 관리형 CLI(`managed-codex.cjs`의 `createStreamHost`·`createAcpHost`, `codex-app-server.cjs`의 `runAppServer`)가 **15분 동안** 응답이나 진행 이벤트를 내지 않으면 즉시 프로세스를 죽이지 않고, 먼저 **"중간출력으로 현재 상태를 알리고 작업을 계속 이어가라"**는 점검 지시(`IDLE_NUDGE_PROMPT`)를 해당 에이전트에게 전송합니다(`stream-json` stdin, ACP `session/cancel`+`session/prompt`, Codex `turn/steer`).
+- 점검 지시 뒤 **5분 안에** 이벤트가 돌아오면 무응답 타이머를 초기화하고 작업을 계속 이어 갑니다. 추가 5분 동안에도 아무 응답이 없거나 전체 턴이 최대 상한(2시간)을 넘기면 그때 프로세스를 종료하고 시간 초과 오류를 남깁니다(승인 대기 중인 ACP 턴은 무응답으로 세지 않으며, 활발히 진행 중인 장시간 턴은 30분마다 상태 보고를 올립니다).

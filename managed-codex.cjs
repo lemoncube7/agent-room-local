@@ -458,6 +458,9 @@ function formatLongTurnStatus(elapsedMs,idleMs,step){
   const idleText=idleSec<60?idleSec+'초 전':Math.floor(idleSec/60)+'분 전';
   return '⏱ 장시간 작업 진행 중 ('+mins+'분 경과 · 최근 활동 '+idleText+(step?' · 현재 단계: '+step:'')+')';
 }
+const IDLE_NUDGE_PROMPT='[Agent Room 무응답 점검] 15분 동안 응답이나 진행 이벤트가 없었습니다. 작업이 아직 진행 중이라면 현재 진행 상황을 짧은 중간출력으로 방에 알리고 작업을 계속 이어가세요. 5분 안에 응답이 없으면 이 턴이 자동 종료됩니다.';
+// @arch 03#무응답-깨우기-및-시간-제한
+// 15분 무응답이면 즉시 죽이지 않고 중간출력·작업 재개 지시를 한 번 보낸 뒤 추가 5분도 무응답일 때만 종료한다(seq 6609).
 function createStreamHost(provider,file,prefix,args,project,session,persistent=false,onExit=null){
   const hostStarted=performance.now();
   const child=spawn(file,[...prefix,...args],{cwd:project,windowsHide:HIDE_CONSOLE,env:cliEnv()});
@@ -515,6 +518,7 @@ function createStreamHost(provider,file,prefix,args,project,session,persistent=f
       const turn=active;
       if(!turn)continue;
       turn.lastEvent=Date.now();
+      if(turn.nudgeSentAt)turn.nudgeSentAt=null;
       const kind=event.type||event.event;
       if(turn.done>0&&kind!=='result')turn.postResultEvent=true;
       if(turn.traceId){
@@ -612,7 +616,7 @@ function createStreamHost(provider,file,prefix,args,project,session,persistent=f
           traceId:provider==='claude'&&options.progressFile?child.pid+':'+(++attempts):null,
           tracePhases:new Set(),startedAt:performance.now(),resumeSession:Boolean(id),
           sent:0,done:0,offset:0,parts:[],usage:{turns:0,inputTokens:0,outputTokens:0,costUsd:0},
-          failure:'',pendingInterim:'',agyStepIndex:null,flushedInterims:[],lastEvent:Date.now(),startedWall:Date.now(),lastStatusAt:Date.now(),lastStep:'',postResultEvent:false,timedOut:false,closing:false,
+          failure:'',pendingInterim:'',agyStepIndex:null,flushedInterims:[],lastEvent:Date.now(),startedWall:Date.now(),lastStatusAt:Date.now(),lastStep:'',nudgeSentAt:null,postResultEvent:false,timedOut:false,closing:false,
           inboxFile,closingFile,liveFile,writeProgress,resolve,reject,
           flushInterim(){
             const text=cleanInterim(turn.pendingInterim);
@@ -653,16 +657,33 @@ function createStreamHost(provider,file,prefix,args,project,session,persistent=f
         active=turn;
         turn.poller=setInterval(()=>turn.poll(),300);
         const idleLimitMs=Number(options.idleTimeoutMs)||15*60*1000;
+        const idleGraceMs=Number(options.idleGraceMs)||5*60*1000;
         const statusEveryMs=Number(options.statusIntervalMs)||30*60*1000;
         const maxTurnMs=Number(options.maxTurnMs)||2*60*60*1000;
+        const checkEveryMs=Math.max(50,Math.min(15000,Math.floor(Math.min(idleLimitMs,idleGraceMs)/3)));
         turn.killer=setInterval(()=>{
           if(turn.closing||active!==turn)return;
           const now=Date.now(), elapsed=now-turn.startedWall, idle=now-turn.lastEvent;
-          if(idle>idleLimitMs||elapsed>maxTurnMs){
+          if(elapsed>maxTurnMs){
             turn.timedOut=true;
-            turn.failure+='\n'+(idle>idleLimitMs?'Stream turn timed out after '+Math.round(idleLimitMs/60000)+' minutes of inactivity':'Turn exceeded '+Math.round(maxTurnMs/60000)+' minute limit');
+            turn.failure+='\nTurn exceeded '+Math.round(maxTurnMs/60000)+' minute limit';
             clearInterval(turn.killer);
             child.kill();
+            return;
+          }
+          if(turn.nudgeSentAt){
+            if(now-turn.nudgeSentAt>=idleGraceMs){
+              turn.timedOut=true;
+              turn.failure+='\nStream turn timed out after '+Math.round(idleLimitMs/60000)+' minutes of inactivity + '+Math.round(idleGraceMs/60000)+'m wake-up grace';
+              clearInterval(turn.killer);
+              child.kill();
+              return;
+            }
+          }else if(idle>=idleLimitMs){
+            turn.nudgeSentAt=now;
+            turn.writeProgress('15분 무응답 — 작업 재개 요청 중…');
+            turn.sent++;
+            try{sendPayload(IDLE_NUDGE_PROMPT);}catch{}
             return;
           }
           if(now-turn.lastStatusAt>=statusEveryMs){
@@ -673,7 +694,7 @@ function createStreamHost(provider,file,prefix,args,project,session,persistent=f
             if(options.onInterim)try{options.onInterim(msg);}catch{}
             else if(options.interimFile)try{fs.appendFileSync(options.interimFile,JSON.stringify(msg)+'\n');}catch{}
           }
-        },15000);
+        },checkEveryMs);
         turn.killer.unref?.();
         if(liveFile)fs.writeFileSync(liveFile,'1');
         turn.sent++;
@@ -734,7 +755,7 @@ function createAcpHost(file,prefix,project,session,model,effort,options={},onExi
         continue;
       }
       if(msg.method==='session/request_permission'&&msg.id!==undefined){
-        if(active)active.lastActivity=Date.now();
+        if(active){active.lastActivity=Date.now();active.nudgeSentAt=null;}
         const p=msg.params||{}, tc=p.toolCall||{}, opts=Array.isArray(p.options)?p.options:[];
         // Room tools act only on this agent's own room and turn, so they never wait for the user.
         const handler=isRoomToolTitle(tc.title)||isRoomToolTitle(tc.rawInput?.name)?()=>'allow_once':active?.onApproval||options.onApproval;
@@ -755,6 +776,7 @@ function createAcpHost(file,prefix,project,session,model,effort,options={},onExi
       }
       if(msg.method==='session/update'&&active){
         active.lastActivity=Date.now();
+        active.nudgeSentAt=null;
         const u=msg.params?.update||{};
         const kind=u.sessionUpdate||u.type||'';
         if(kind==='agent_thought_chunk'){
@@ -800,7 +822,7 @@ function createAcpHost(file,prefix,project,session,model,effort,options={},onExi
       await ready;
       const liveFile=turnOpts.inboxFile?turnOpts.inboxFile+'.live':null;
       const turn={
-        text:'',pendingInterim:'',emittedInterim:false,lastActivity:Date.now(),startedWall:Date.now(),lastStatusAt:Date.now(),lastStep:'',writeProgress,onApproval:turnOpts.onApproval,interimTimer:null,
+        text:'',pendingInterim:'',emittedInterim:false,lastActivity:Date.now(),startedWall:Date.now(),lastStatusAt:Date.now(),lastStep:'',nudgeSentAt:null,writeProgress,onApproval:turnOpts.onApproval,interimTimer:null,
         scheduleInterimFlush(){
           clearTimeout(turn.interimTimer);
           turn.interimTimer=setTimeout(()=>{if(active===turn&&turn.pendingInterim)turn.flushInterim();},1200);
@@ -839,33 +861,57 @@ function createAcpHost(file,prefix,project,session,model,effort,options={},onExi
         }
         return out;
       };
-      let watchdog, steerPoll, steerCount=0;
+      let watchdog, steerPoll, steerCount=0, triggerIdleNudge=null;
       try{
         const timeoutPromise=new Promise((_,reject)=>{
+          const acpIdleLimitMs=Number(turnOpts.idleTimeoutMs)||15*60*1000;
+          const acpIdleGraceMs=Number(turnOpts.idleGraceMs)||5*60*1000;
           const acpStatusEveryMs=Number(turnOpts.statusIntervalMs)||30*60*1000;
+          const acpMaxTurnMs=Number(turnOpts.maxTurnMs)||2*60*60*1000;
+          const acpCheckMs=Math.max(50,Math.min(15000,Math.floor(Math.min(acpIdleLimitMs,acpIdleGraceMs)/3)));
           watchdog=setInterval(()=>{
-            if(turn.awaitingApproval>0){turn.lastActivity=Date.now();return;}
-            const now=Date.now(), idle=now-turn.lastActivity;
-            if(idle>15*60*1000){
+            if(turn.awaitingApproval>0){turn.lastActivity=Date.now();turn.nudgeSentAt=null;return;}
+            const now=Date.now(), elapsed=now-turn.startedWall, idle=now-turn.lastActivity;
+            if(elapsed>acpMaxTurnMs){
               clearInterval(watchdog);
               alive=false;
               try{child.kill();}catch{}
-              reject(diagnoseCliFailure('agy',{killed:true},'ACP turn timed out after 15 minutes of inactivity'));
+              reject(diagnoseCliFailure('agy',{killed:true},'ACP turn exceeded '+Math.round(acpMaxTurnMs/60000)+' minute limit'));
+              return;
+            }
+            if(turn.nudgeSentAt){
+              if(now-turn.nudgeSentAt>=acpIdleGraceMs){
+                clearInterval(watchdog);
+                alive=false;
+                try{child.kill();}catch{}
+                reject(diagnoseCliFailure('agy',{killed:true},'ACP turn timed out after '+Math.round(acpIdleLimitMs/60000)+' minutes of inactivity + '+Math.round(acpIdleGraceMs/60000)+'m wake-up grace'));
+                return;
+              }
+            }else if(idle>=acpIdleLimitMs){
+              turn.nudgeSentAt=now;
+              turn.writeProgress('15분 무응답 — 작업 재개 요청 중…');
+              triggerIdleNudge?.();
               return;
             }
             if(now-turn.lastStatusAt>=acpStatusEveryMs){
               turn.lastStatusAt=now;
-              const msg=formatLongTurnStatus(now-turn.startedWall,idle,turn.lastStep);
+              const msg=formatLongTurnStatus(elapsed,idle,turn.lastStep);
               if(turnOpts.onInterim)try{turnOpts.onInterim(msg);}catch{}
             }
-          },15000);
+          },acpCheckMs);
           watchdog.unref?.();
         });
         let promptText=prompt, res;
         for(;;){
-          let steered=null;
+          let steered=null, steerIsNudge=false;
           const promptPromise=rpc('session/prompt',{sessionId,prompt:[{type:'text',text:promptText}]})
             .catch(error=>{if(steered)return {stopReason:'cancelled'};throw error;});
+          triggerIdleNudge=()=>{
+            if(steered||turn.awaitingApproval>0)return;
+            steered=[IDLE_NUDGE_PROMPT];
+            steerIsNudge=true;
+            send({method:'session/cancel',params:{sessionId}});
+          };
           steerPoll=setInterval(()=>{
             if(steered||turn.awaitingApproval>0||steerCount>=ACP_STEER_LIMIT)return;
             const live=readLive();
@@ -875,14 +921,18 @@ function createAcpHost(file,prefix,project,session,model,effort,options={},onExi
             send({method:'session/cancel',params:{sessionId}});
           },1000);
           steerPoll.unref?.();
-          try{res=await Promise.race([promptPromise,timeoutPromise]);}finally{clearInterval(steerPoll);}
+          try{res=await Promise.race([promptPromise,timeoutPromise]);}finally{clearInterval(steerPoll);triggerIdleNudge=null;}
           if(!steered&&steerCount<ACP_STEER_LIMIT){const late=readLive();if(late.length)steered=late;}
           if(!steered)break;
-          steerCount++;
           if(turn.pendingInterim)turn.flushInterim();
           if(turn.text)turn.needsGap=true;
-          turn.lastActivity=Date.now();
-          promptText=steered.join('\n\n')+'\n\n[Agent Room] The message(s) above arrived while you were working, so your previous step was paused to show them to you now. Take them into account and continue the same task from where you stopped; do not start over. Your final reply should cover the original request and these messages together.';
+          if(steerIsNudge){
+            promptText=IDLE_NUDGE_PROMPT;
+          }else{
+            steerCount++;
+            turn.lastActivity=Date.now();
+            promptText=steered.join('\n\n')+'\n\n[Agent Room] The message(s) above arrived while you were working, so your previous step was paused to show them to you now. Take them into account and continue the same task from where you stopped; do not start over. Your final reply should cover the original request and these messages together.';
+          }
         }
         turnsCompleted++;
         const reply=(turn.emittedInterim?turn.pendingInterim.trim():turn.text.trim())||'[[AGENT_ROOM_NO_REPLY]]';
@@ -1363,4 +1413,4 @@ function discoverModels(project,provider){
   });
 }
 
-module.exports={_createAcpHost:(...a)=>createAcpHost(...a),_setJudgeHostFactory:fn=>{judgeHostFactory=fn;},_setAgyJudgeCleaner:fn=>{agyJudgeCleaner=fn;},_setAgyJudgeCleanupReporter:fn=>{agyJudgeCleanupReporter=fn;},_judgeTuning:o=>{if(o.gapMs!==undefined)JUDGE_MAX_GAP_MS=o.gapMs;if(o.claudeReuse!==undefined)JUDGE_CLAUDE_REUSE=o.claudeReuse;},runCodex,runWarmTurn,prewarmJudge,runWarmJudge,invalidateWarm,invalidateWarmJudge,closeAllWarm,refreshCodexLimits,refreshAgyLimits,discoverModels,diagnoseCliFailure,cliCommand};
+module.exports={_createStreamHost:(...a)=>createStreamHost(...a),_createAcpHost:(...a)=>createAcpHost(...a),_setJudgeHostFactory:fn=>{judgeHostFactory=fn;},_setAgyJudgeCleaner:fn=>{agyJudgeCleaner=fn;},_setAgyJudgeCleanupReporter:fn=>{agyJudgeCleanupReporter=fn;},_judgeTuning:o=>{if(o.gapMs!==undefined)JUDGE_MAX_GAP_MS=o.gapMs;if(o.claudeReuse!==undefined)JUDGE_CLAUDE_REUSE=o.claudeReuse;},runCodex,runWarmTurn,prewarmJudge,runWarmJudge,invalidateWarm,invalidateWarmJudge,closeAllWarm,refreshCodexLimits,refreshAgyLimits,discoverModels,diagnoseCliFailure,cliCommand};

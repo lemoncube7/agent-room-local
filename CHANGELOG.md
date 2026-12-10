@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.0.110
+- **15분 무응답 시 즉시 종료 대신 재개 지시 → 추가 5분 유예 후 종료 (`managed-codex.cjs`, `codex-app-server.cjs`, `live-steer-test.cjs`, `docs/architecture/03-agents-tags-coordination.md`):**
+  - Claude Code / Antigravity `stream-json`(`createStreamHost`), Antigravity ACP(`createAcpHost`), Codex app-server(`runAppServer`) 모두 **15분 동안** 응답·진행 이벤트가 없으면 프로세스를 바로 죽이지 않고, 먼저 **"중간출력으로 현재 진행 상황을 알리고 작업을 계속 이어가라"**는 점검 지시(`IDLE_NUDGE_PROMPT`)를 전송합니다(`stream-json` stdin · ACP `session/cancel`+`session/prompt` · Codex `turn/steer`).
+  - 지시 후 **5분 안에** 이벤트가 돌아오면 무응답 타이머를 초기화하고 작업을 이어가며, 추가 5분 동안에도 무응답이거나 전체 턴이 2시간 상한을 넘길 때만 종료합니다.
+  - `live-steer-test.cjs`에 3종 호스트(ACP · Stream · Codex)의 15분 깨우기 복구 및 +5분 유예 후 종료 회귀 테스트 6건을 추가했습니다.
+
 ## v1.0.109
 - **인터넷 다운로드 ZIP(MOTW) 실행 시 WebView2 창 차단(`0x80131515`) 수정 (`launcher.cs`, `start.ps1`, `Agent Room.exe`):** Edge 등에서 내려받은 ZIP 압축 해제 후 사용자가 `Agent Room.exe`만 SmartScreen에서 허용해도 `webview2\*.dll`에 남은 `Zone.Identifier` 때문에 .NET Framework가 DLL 로드를 막아 창 없이 종료되던 문제를 수정했습니다. 이제 `AppWindow.Run`의 `UnblockSdk` 및 `start.ps1`의 `Unblock-File`로 번들 WebView2 DLL 차단을 해제하고, 창 초기화 예외나 빠른 종료 시 기본 브라우저로 안전하게 폴백합니다(`AR-Win11` `FR-2`·`C3` 실기 통과).
 - **초기 `작업 폴더: 미설정` 오진 해소 (`hub.cjs`, `flow-regression-test.cjs`):** 방별 기본 폴더(`workspaces/<날짜>_<방이름>`)가 자동 생성되도록 바뀐 뒤에도 `diagnoseNow()`가 전역 `local/project.txt` 유무만 검사해 첫 화면에 `✕ 작업 폴더: 미설정` 경고를 띄우던 문제를 고쳤습니다. 전역 폴더를 비워 두어도 `workspaces`에 쓸 수 있으면 정상(`방마다 자동 생성`)으로 표시합니다.
