@@ -5,8 +5,17 @@ const {randomUUID}=require('node:crypto');
 
 const STALL_MS=Number(process.env.AGENT_ROOM_STALL_MS)||20*60*1000;
 const FAIL_LIMIT=2;
-// 관리자 자동 선정 순서. codex(GPT)는 사용자가 직접 고른 경우에만 관리자가 된다.
-const AUTO_PROVIDERS=['claude','agy'];
+// 자동 관리자 우선순위 표. 안의 이름은 동순위이며 표에 없는 에이전트는 마지막 순위다.
+// JSON 배열/배열 형식(예: [["오퍼스 5.5"],["네온 4"],["소네트 5.5","수소 4"]])으로 덮어쓸 수 있다.
+const DEFAULT_SUPERVISOR_PRIORITY=[['오퍼스 5.5'],['네온 4'],['소네트 5.5','수소 4']];
+let SUPERVISOR_PRIORITY=DEFAULT_SUPERVISOR_PRIORITY;
+try{
+  const configured=JSON.parse(process.env.AGENT_ROOM_SUPERVISOR_PRIORITY||'null');
+  if(Array.isArray(configured)){
+    const tiers=configured.map(item=>Array.isArray(item)?item:[item]).map(tier=>tier.filter(name=>typeof name==='string'&&name.trim()).map(name=>name.trim())).filter(tier=>tier.length);
+    if(tiers.length)SUPERVISOR_PRIORITY=tiers;
+  }
+}catch{}
 
 // @arch 03#관리자가-맡겨-관리하는-방
 function createSuperviseMode({db,one,all,run,storeMessage,quotaExhausted,notify}){
@@ -29,11 +38,8 @@ function createSuperviseMode({db,one,all,run,storeMessage,quotaExhausted,notify}
     const usable=candidates(room).filter(c=>!quotaExhausted(c.id));
     const chosen=usable.find(c=>c.id===cfg.main_member);
     if(chosen)return chosen;
-    for(const provider of AUTO_PROVIDERS){
-      const found=usable.filter(c=>c.provider===provider);
-      if(found.length)return found.find(c=>!c.parent)||found[0];
-    }
-    return null;
+    const rank=new Map(SUPERVISOR_PRIORITY.flatMap((tier,index)=>tier.map(name=>[name,index])));
+    return usable.slice().sort((a,b)=>(rank.get(a.name)??Number.MAX_SAFE_INTEGER)-(rank.get(b.name)??Number.MAX_SAFE_INTEGER))[0]||null;
   }
   const isSupervisor=(room,id)=>supervisor(room)?.id===id;
   const workers=(room,boss)=>candidates(room).filter(c=>c.id!==boss);

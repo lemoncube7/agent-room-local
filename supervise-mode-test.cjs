@@ -84,16 +84,38 @@ async function main(){
   // 1. 관리자 선정
   const room=await makeRoom('managed');
   const worker=addAgent(room,'일꾼','codex');
-  assert.equal(await managerOf(room),null,'Codex만 있으면 자동으로 관리자가 되지 않는다');
-  const gem=addAgent(room,'제미나이','agy');
-  assert.equal(await managerOf(room),gem,'Claude가 없으면 Antigravity');
-  const boss=addAgent(room,'관리','claude');
-  assert.equal(await managerOf(room),boss,'Claude 우선');
+  assert.equal(await managerOf(room),worker,'계열 제한 없이 남은 에이전트를 자동 관리자 후보로 쓴다');
+  const sonnet=addAgent(room,'소네트 5.5','codex');
+  assert.equal(await managerOf(room),sonnet,'모델 계열과 무관하게 소네트 순위를 적용');
+  const hydrogen=addAgent(room,'수소 4','agy');
+  assert.equal(await managerOf(room),sonnet,'소네트와 수소는 같은 순위여서 먼저 등록된 에이전트가 유지');
+  const neon=addAgent(room,'네온 4','claude');
+  assert.equal(await managerOf(room),neon,'네온이 수소·소네트보다 높은 우선순위');
+  const opus=addAgent(room,'오퍼스 5.5','agy');
+  assert.equal(await managerOf(room),opus,'오퍼스가 최우선이며 공급자 종류는 무관');
+  run('UPDATE members SET paused=1 WHERE id=?',opus);
+  assert.equal(await managerOf(room),neon,'일시정지된 최우선 후보를 건너뛰고 다음 순위로 인계');
   await control({action:'room_ranking',room,mode:'supervised',mainMember:worker});
-  assert.equal(await managerOf(room),worker,'직접 고르면 Codex도 관리자');
+  assert.equal(await managerOf(room),worker,'직접 지정은 자동 순위보다 우선');
+  run('UPDATE members SET paused=1 WHERE id=?',worker);
+  assert.equal(await managerOf(room),neon,'수동 지정 관리자가 멈추면 다음 자동 순위로 인계');
   await control({action:'room_ranking',room,mode:'supervised',mainMember:null});
-  assert.equal(await managerOf(room),boss);
-  run('UPDATE members SET paused=1 WHERE id=?',gem);
+  assert.equal(await managerOf(room),neon);
+  run('UPDATE members SET paused=1 WHERE id=?',neon);
+  run('UPDATE members SET paused=1 WHERE id=?',sonnet);
+  run('UPDATE members SET paused=1 WHERE id=?',hydrogen);
+  run('UPDATE members SET paused=0 WHERE id=?',worker);
+  assert.equal(await managerOf(room),worker,'상위 순위가 모두 사용 불가하면 계열에 관계없이 다음 후보');
+  run('UPDATE members SET paused=1 WHERE id=?',worker);
+  const boss=addAgent(room,'관리','claude');
+  assert.equal(await managerOf(room),boss,'기존 라우팅 시나리오용으로 남은 후보를 관리자에 둔다');
+  run('UPDATE members SET paused=0 WHERE id=?',worker);
+  await control({action:'room_ranking',room,mode:'supervised',mainMember:boss});
+  run('UPDATE members SET paused=0 WHERE id=?',opus);
+  fs.writeFileSync(path.join(root,'local/limits-claude.json'),JSON.stringify({provider:'claude',windows:{five_hour:{utilization:1,resets_at:Math.floor(Date.now()/1000)+3600}}}));
+  assert.equal(await managerOf(room),opus,'한도에 걸린 수동 관리자와 같은 제공자 후보를 건너뛰고 다음 순위로 인계');
+  fs.unlinkSync(path.join(root,'local/limits-claude.json'));
+  assert.equal(await managerOf(room),boss,'한도 복구 뒤 수동으로 지정한 관리자가 다시 우선');
   console.log('pass: manager selection');
 
   // 2. 라우팅 · 위임 · 질문 가로채기 · 검증

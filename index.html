@@ -3353,7 +3353,7 @@ function syncModeFields(){
  if(autoOption){autoOption.hidden=autoOption.disabled=mode!=='supervised';if(mode!=='supervised'&&rankingForm.elements.mainMember.value==='')rankingForm.elements.mainMember.selectedIndex=1;}
  byId('judge-fields').hidden=mode!=='ranking';
  byId('mode-desc').textContent=mode==='supervised'
-  ?'내 메시지는 관리자에게만 갑니다. 관리자가 일꾼에게 맡기고 결과를 확인해 보고합니다. 일꾼의 질문은 관리자가 먼저 받고, 일꾼의 중간 보고는 접어 둡니다. 자동 선정은 Claude, 없으면 Antigravity이고 Codex는 직접 골라야 합니다.'
+  ?'내 메시지는 관리자에게만 갑니다. 관리자가 일꾼에게 맡기고 결과를 확인해 보고합니다. 일꾼의 질문은 관리자가 먼저 받고, 일꾼의 중간 보고는 접어 둡니다. 자동 관리자는 설정된 우선순위표를 따르며, 일시정지·한도 도달 에이전트는 건너뜁니다. 관리자가 멈추면 다음 순위가 이어받고, 직접 지정이 우선합니다.'
   :mode==='hierarchy'
   ?'내 메시지가 메인 에이전트에게 먼저 전달됩니다. 메인 에이전트가 다른 담당자 몫이라고 판단하면 [[FORWARD:...]]로 바로 넘깁니다.'
   :mode==='ranking'?'요청에 맞춰 답할 에이전트와 순서를 정합니다. 독립적인 요청에는 동시에, 앞선 답변이 필요한 요청에는 차례로 답합니다.'

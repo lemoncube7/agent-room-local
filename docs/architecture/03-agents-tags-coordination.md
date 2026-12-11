@@ -311,7 +311,7 @@ flowchart LR
 
 | 파일 · 함수 | 하는 일 |
 |---|---|
-| `supervise-mode.cjs` `supervisor` | 관리자 정하기: `main_member`(직접 고른 에이전트), 비었거나 멈췄거나 한도가 0이면 Claude → Antigravity 순 자동 선정. Codex는 직접 골랐을 때만. 후보가 없으면 일반 '모두 답함'처럼 동작한다. |
+| `supervise-mode.cjs` `supervisor` | 관리자 정하기: 사용자가 직접 고른 `main_member`가 우선이다. 없거나 일시정지·한도 소진이면 계열 제한 없이 `AGENT_ROOM_SUPERVISOR_PRIORITY` 순위표로 자동 선정하고 다음 순위가 이어받는다. 기본 순위표는 오퍼스 5.5 → 네온 4 → 소네트 5.5·수소 4(동순위) → 나머지(방 등록 순서)다. JSON 배열로 환경 설정을 바꿀 수 있다. 후보가 없으면 관리자에게만 전달하는 모드를 적용하지 않는다. |
 | `supervise-mode.cjs` `policy` | 관리자·일꾼의 턴 안내문. |
 | `supervise-mode.cjs` `interceptQuestion` | 일꾼의 `ask_user`·`[[ASK_USER]]`를 카드 대신 관리자에게 보내는 메시지로 바꾼다. 사용자가 그 일꾼에게만 보낸 대화에서 나온 질문은 비공개를 지키려고 그대로 사용자 카드가 된다. |
 | `supervise-mode.cjs` `afterReply` | 관리자의 답을 질문한 일꾼에게 전달한다(관리자가 사용자에게 되물으면 사용자의 답을 받은 다음 답을 전달). 관리자가 맡긴 일의 일꾼 보고는 관리자를 깨운다. |
@@ -322,6 +322,7 @@ flowchart LR
 - **위임:** 관리자의 `delegate`는 보조 에이전트가 아니어도 방의 어느 에이전트에게나 맡길 수 있다.
 - **검증:** 이 방의 작업은 검증자가 관리자로 강제된다(`handoff.cjs` `forcedVerifier`). 일꾼의 `HANDOFF_COMPLETE`는 검증 요청이 되고 관리자가 완료해야 닫힌다.
 - **화면:** 허브가 `ranking[]`에 `supervisor`와 `folded`(일꾼 중간 보고 seq)를 실어 주고, PC·원격 화면은 그 메시지를 접어 둔다.
+- **인계:** 직접 지정한 관리자가 멈추거나 사용량 한도에 걸리면 사용할 수 있는 다음 순위가 자동으로 관리 역할을 맡는다. 일시정지·한도 소진 에이전트는 자동 후보에서 건너뛰며, 나머지 모든 에이전트는 일꾼 후보가 된다.
 
 ## 3.5 아키텍처 문서 자동 관리 (`archDocs`)
 - 앱 설정(`local/app-settings.json`의 `archDocs`, 기본 켜짐, 앱 설정 > 실행 · 연결에서 토글, `set_app_setting` 액션)으로 켜고 끈다.
