@@ -161,6 +161,17 @@ async function main(){
       assert.equal(second.length,1,'재시도 2차 중간 출력이 이전 시도 request 키와 충돌해 누락됐다');
     });
 
+    await scenario('턴 프로세스가 사라지면 "실행이 중단되어" 오류 대신 한 번 다시 실행한다 (seq 7187)',async()=>{
+      const k='HOSTTEST-k-'+randomUUID().slice(0,8);
+      await say(k+' SLOW8000');
+      await until(()=>runs(k).length===1,'slow turn started');
+      try{process.kill(runs(k)[0].pid);}catch{}
+      await until(()=>replies(room,k).length===1,'reply after retry',40000);
+      assert.equal(runs(k).length,2,'사라진 턴을 다시 실행하지 않았다');
+      const lost=db.prepare("SELECT seq FROM messages WHERE room=? AND body LIKE '%실행이 중단되어%'").all(room);
+      assert.equal(lost.length,0,'방에 "실행이 중단되어" 오류가 올라왔다');
+    });
+
     await scenario('일시정지하면 상주 호스트를 닫는다',async()=>{
       const {pid}=hostMeta(agent);
       await control({action:'pause_agent',room,participant:agent,paused:true}).catch(()=>null);

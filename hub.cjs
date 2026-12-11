@@ -2642,13 +2642,28 @@ function invalidateAgentHost(participant){
   if(host.meta)fs.rmSync(host.dir,{recursive:true,force:true});
 }
 const agentHostsEnabled=()=>readAppSettings().agentHosts!==false;
+function hostHasOpenJob(pid){
+  try{
+    for(const file of fs.readdirSync(spool)){
+      if(!file.endsWith('.pid'))continue;
+      const id=file.slice(0,-4);
+      if(Number(fs.readFileSync(path.join(spool,file),'utf8'))===pid&&fs.existsSync(path.join(spool,id+'.job.json'))&&!fs.existsSync(spoolPaths(id).result))return true;
+    }
+  }catch{}
+  return false;
+}
 function ensureAgentHost(participant,room,name){
   let host=readHost(participant);
   if(host.alive&&host.meta?.version===hostVersion&&!fs.existsSync(path.join(host.dir,'retire'))){
     approvalTurns.set(host.meta.approvalTurn,{participant,room,name});
     return host;
   }
-  // 코드가 바뀌었거나 죽은 호스트: 이 함수는 그 에이전트의 새 턴을 시작할 때만 불리므로 옛 호스트는 쉬는 중이다.
+  // 코드가 바뀌었거나 죽은 호스트. 업데이트 직후에는 옛 호스트가 아직 턴을 돌리고 있을 수 있다(seq 7187: 새 턴이 옛 호스트를
+  // 끄면서 진행 중이던 답변이 끊김). 결과 없는 작업이 그 호스트에 걸려 있으면 옛 코드 그대로 이어 쓰고, 쉬게 되면 다음 턴에서 바꾼다.
+  if(host.alive&&host.meta&&!fs.existsSync(path.join(host.dir,'retire'))&&hostHasOpenJob(host.pid)){
+    approvalTurns.set(host.meta.approvalTurn,{participant,room,name});
+    return host;
+  }
   if(host.alive)killProcessTree(host.pid);
   fs.rmSync(host.dir,{recursive:true,force:true});
   fs.mkdirSync(path.join(host.dir,'queue'),{recursive:true});
@@ -2729,8 +2744,11 @@ function runDetached(id,data,onInterim,launch=null){
           return reject(Object.assign(Error(output.message),{cliCode:output.cliCode,quotaResetAt:output.quotaResetAt}));
         }
         const pid=fs.existsSync(files.pid)?Number(fs.readFileSync(files.pid,'utf8')):0;
-        missing=pid&&processAlive(pid)?0:missing+1;
-        if(missing>=12){clearSpool(id);return reject(Error('에이전트 실행이 중단되어 답변을 받지 못했어요. 다시 요청해 주세요.'));}
+        // A turn that still writes progress is alive even if its pid looks gone (seq 7187: right after an update the
+        // hub posted "실행이 중단되어" for a turn that kept working, then a new turn replaced its host).
+        let fresh=false;try{fresh=Date.now()-fs.statSync(files.progress).mtimeMs<60000;}catch{}
+        missing=(pid&&processAlive(pid))||fresh?0:missing+1;
+        if(missing>=12){clearSpool(id);return reject(Object.assign(Error('에이전트 실행이 중단되어 답변을 받지 못했어요. 다시 요청해 주세요.'),{cliCode:'turn_lost'}));}
       }catch(error){if(error.code!=='ENOENT'&&!(error instanceof SyntaxError))return reject(error);}
       setTimeout(check,250).unref();
     };
@@ -2738,6 +2756,8 @@ function runDetached(id,data,onInterim,launch=null){
   });
 }
 const interruptedTurns=new Set();
+// Turns whose process vanished (update restart, crash) are run once more instead of posting an error to the room.
+const lostTurnRetried=new Set();
 // Turns cut off by the last restart (update or crash) and re-queued; shown in the update banner with live status.
 const restartRecovery={at:0,items:[]};
 const autoNudged=new Set();
@@ -3360,6 +3380,12 @@ async function cliTurn(participant, prompt, inputSeq){
     if(draining&&useWarm)return;
     if(inputSeq&&one('SELECT retracted FROM messages WHERE seq=?',inputSeq)?.retracted){
       run("UPDATE deliveries SET state='retracted' WHERE seq=? AND member=?",inputSeq,participant);
+      return;
+    }
+    if(error.cliCode==='turn_lost'&&inputSeq&&jobId&&!lostTurnRetried.has(jobId)){
+      lostTurnRetried.add(jobId);
+      run("UPDATE deliveries SET state='queued' WHERE seq=? AND member=?",inputSeq,participant);
+      interruptedTurns.add(jobId);restartRecovery.at=Date.now();restartRecovery.items.push({seq:inputSeq,member:participant});
       return;
     }
     if(error.cliCode==='active_writer'&&session.provider==='codex'&&session.thread){
