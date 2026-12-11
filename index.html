@@ -44,7 +44,7 @@ header{padding:12px 22px;border-color:var(--line);background:var(--bg)}header h2
 .act-name{display:inline-flex;align-items:center;gap:6px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .chat-quota{display:none;font-size:11px;font-weight:500;margin-left:6px;color:var(--muted);font-variant-numeric:tabular-nums}.chat-quota.low{color:#f5c451}.chat-quota.critical{color:#ff7b72}.chat-quota .q.low{color:#f5c451}.chat-quota .q.critical{color:#ff7b72}body.mobile-ui .chat-quota{display:inline}
 .act-dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--muted)}
-.act-dot.busy{background:#4fd1a5;animation:act-pulse 1.4s ease-in-out infinite}.act-dot.approval{background:#f5c451}.act-dot.error{background:#ff7b72}.act-dot.paused{background:transparent;border:2px solid var(--muted);box-sizing:border-box}
+.act-dot.busy{background:#4fd1a5;animation:act-pulse 1.4s ease-in-out infinite}.act-dot.approval{background:#f5c451}.act-dot.limit{background:#d6a950}.act-dot.error{background:#ff7b72}.act-dot.paused{background:transparent;border:2px solid var(--muted);box-sizing:border-box}
 .act-card.paused{opacity:.58;border-style:dashed;filter:saturate(.45)}.act-card.paused:hover{opacity:.88}
 .act-paused{flex:none;font-size:10px;font-weight:600;color:#ffd08a;background:#3a2f1d;border:1px solid #755b2b;border-radius:4px;padding:0 5px}
 .act-card[draggable=true]{cursor:grab}.act-card.dragging{opacity:.4;cursor:grabbing}.act-card.drag-over-top{box-shadow:inset 0 2px 0 var(--accent)}.act-card.drag-over-bottom{box-shadow:inset 0 -2px 0 var(--accent)}
@@ -1765,9 +1765,10 @@ function openAgentItemMenu(m,anchorBtn){
  if(m.provider)addItem('사용량',()=>showAgentUsage(m));
  if(m.provider&&m.state==='approved')addItem('점검',()=>openAgentDiagnosis(m));
  if(m.provider&&m.state==='approved'&&m.hasSession)addItem('CLI 열기',()=>control({action:'open_cli',room:selected,participant:m.id}));
- if(m.state==='start_failed'&&m.provider)addItem('다시 실행',()=>control({action:'retry_agent',room:selected,participant:m.id}));
+ if(m.state==='start_failed'&&m.provider&&m.cliError?.code!=='usage_limit')addItem('다시 실행',()=>control({action:'retry_agent',room:selected,participant:m.id}));
  if(m.cliError){
-  addItem('오류 원인',()=>err('['+m.cliError.code+'] '+m.cliError.message));
+  if(m.cliError.code==='usage_limit')addItem('한도 상태',()=>showAgentUsage(m));
+  else addItem('오류 원인',()=>err('['+m.cliError.code+'] '+m.cliError.message));
   if(m.cliError.code==='auth_expired'&&m.provider)addItem('로그인 창 열기',()=>control({action:'login_cli',room:selected,participant:m.id}));
  }
  addItem(m.state==='start_failed'?'목록에서 제거':'연결 해제',()=>control({action:'disconnect',participant:m.id}),'danger');
@@ -1803,7 +1804,8 @@ async function runAgentDiagnosis(){
  const cur=(snapshot?.members||[]).find(x=>x.id===agentDiagId)||m, code=String(cur.cliError?.code||'');
  const items=[];
  const add=(s,label,detail)=>items.push({s,label,detail});
- if(cur.state==='start_failed')add('bad','연결 상태','실행에 실패했어요. 다시 시도하거나 CLI 설치·로그인을 확인해 주세요.');
+ if(code==='usage_limit')add('info','연결 상태','사용량 한도로 대기하고 있어요.');
+ else if(cur.state==='start_failed')add('bad','연결 상태','실행에 실패했어요. 다시 시도하거나 CLI 설치·로그인을 확인해 주세요.');
  else if(cur.state==='disconnected')add('bad','연결 상태','연결이 해제된 에이전트예요.');
  else if(cur.state==='pending')add('info','연결 상태','방 승인을 기다리는 중이에요.');
  else if(cur.state==='starting')add('info','연결 상태','CLI를 시작하는 중이에요.');
@@ -1819,10 +1821,10 @@ async function runAgentDiagnosis(){
  }
  if(cur.cliError){
   const hint=code==='auth_expired'?'로그인이 만료됐어요. 아래 "로그인 열기"로 다시 로그인해 주세요.':code==='usage_limit'?'사용 한도에 도달했어요. 한도가 초기화되면 다시 응답해요.':/missing|not_found|enoent/i.test(code)?'CLI 실행 파일을 찾지 못했어요. 설치 위치를 확인해 주세요.':'';
-  add('bad','최근 오류','['+(code||'error')+'] '+(cur.cliError.message||'원인 불명')+(hint?'\n'+hint:''));
+  add(code==='usage_limit'?'info':'bad',code==='usage_limit'?'한도 상태':'최근 오류','['+(code||'error')+'] '+(cur.cliError.message||'원인 불명')+(hint?'\n'+hint:''));
  }else add('ok','최근 오류','없음');
  const q=cur.provider?agentQuota(cur):null;
- if(q)add(q.min<=0?'bad':'ok','사용 한도',q.text);
+ if(q)add(q.min<=0?'info':'ok','사용 한도',q.text);
  else if(cur.provider)add('info','사용 한도','한도 정보가 아직 없어요 (에이전트 패널의 ↻로 새로 고칠 수 있어요).');
  const approval=(snapshot?.approvals||[]).find(a=>a.room===cur.room&&a.name===cur.name);
  if(approval)add('info','권한 승인','승인을 기다리는 요청이 있어요. 승인 카드에서 허용하거나 거부해 주세요.');
@@ -2150,7 +2152,7 @@ function renderActivity(members,messages,mainMember){
    const lastUserSeq=[...messages].reverse().find(msg=>msg.author==='human:'+selected)?.seq;
    const appWorking=!m.busy&&lastUserSeq&&(snapshot.deliveries||[]).some(d=>d.seq===lastUserSeq&&d.member===m.id&&d.state==='accepted');
    const dot=document.createElement('span');
-   dot.className='act-dot'+(pendingApproval||m.conflict?' approval':m.paused?' paused':m.busy||appWorking?' busy':m.cliError||m.state==='start_failed'?' error':'');
+   dot.className='act-dot'+(pendingApproval||m.conflict?' approval':m.paused?' paused':m.busy||appWorking?' busy':m.cliError?.code==='usage_limit'?' limit':m.cliError||m.state==='start_failed'?' error':'');
    const name=el('span',m.name);name.className='act-name';name.prepend(dot);
    const brand=modelBrand(m.provider,m.model);
    if(m.provider==='agy'&&brand!=='agy')name.classList.add('name-'+brand);
@@ -2171,6 +2173,7 @@ function renderActivity(members,messages,mainMember){
     :m.busy?(m.progress?.task||m.progress?.step||'응답 준비 중…')+(elapsed>=2?' ('+elapsed+'초)':'')
     :appWorking?'앱에서 응답 중…'
     :m.waitLabel?'⏳ '+m.waitLabel+' 대기'
+    :m.cliError?.code==='usage_limit'?'한도 대기 · '+m.cliError.message
     :m.cliError?m.cliError.message
     :m.state==='pending'?'방 승인 대기 중'
     :m.state==='starting'?'CLI 시작 중…'
@@ -4687,7 +4690,7 @@ refresh();
    return item({key:'ag:'+m.id,lead:avatar(m,st),title:m.name,sub:stepOf(m)||(showRoom?roomName(m.room):st.text),
     pills:[{cls:st.dot,text:st.text}],when:m.busy&&started?dur(started):q?'한도 '+Math.round(q.min)+'%':'',
     detail:d=>{
-     d.append(dl([['방',roomName(m.room)],['모델',[m.provider,m.model,m.effort].filter(Boolean).join(' · ')||'CLI 기본'],['상태',st.text+(m.busy&&started?' · '+dur(started)+'째':'')],['지금',stepOf(m)],['오류',m.cliError?.message||''],['한도',q?.text||''],
+     d.append(dl([['방',roomName(m.room)],['모델',[m.provider,m.model,m.effort].filter(Boolean).join(' · ')||'CLI 기본'],['상태',st.text+(m.busy&&started?' · '+dur(started)+'째':'')],['지금',stepOf(m)],[m.cliError?.code==='usage_limit'?'한도 상태':'오류',m.cliError?.message||''],['한도',q?.text||''],
       ['맡은 카드',mine.length?mine.map(t=>'#'+t.id+' '+clip(t.title,50)).join('\n'):'없음']]));
      d.append(actions([['방으로 이동',()=>goRoom(m.room),true]]));
     }});

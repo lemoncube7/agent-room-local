@@ -47,7 +47,7 @@ button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
 .chat-quota .q.low{color:#f5c451}.chat-quota .q.critical{color:#ff7b72}
 @media(max-width:850px){.chat-quota{display:inline}}
 .act-dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--muted)}
-.act-dot.busy{background:#4fd1a5;animation:act-pulse 1.4s ease-in-out infinite}.act-dot.approval{background:#f5c451}.act-dot.error{background:#ff7b72}
+.act-dot.busy{background:#4fd1a5;animation:act-pulse 1.4s ease-in-out infinite}.act-dot.approval{background:#f5c451}.act-dot.limit{background:#d6a950}.act-dot.error{background:#ff7b72}
 @keyframes act-pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.45;transform:scale(.82)}}
 .act-meta{font-size:10px;color:var(--muted);text-align:right;margin-top:2px;opacity:.8}
 .act-step{font-size:12px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -1086,7 +1086,7 @@ function renderPanel(){
   card.className='act-card'+(cls?' '+cls:'')+(parent?' subagent':'');
   const pa=(lastSnap?.approvals||[]).find(a=>a.room===selected&&a.name===m.name);
   const dot=document.createElement('span');
-  dot.className='act-dot'+(pa||m.conflict?' approval':m.busy?' busy':m.cliError||m.state==='start_failed'?' error':'');
+  dot.className='act-dot'+(pa||m.conflict?' approval':m.busy?' busy':m.cliError?.code==='usage_limit'?' limit':m.cliError||m.state==='start_failed'?' error':'');
   const name=el('span',m.name+(mainMember?.id===m.id?(lastSnap?.ranking?.find(r=>r.room===selected)?.mode==='supervised'?' [관리자]':' [메인]'):''));
   const nb=modelBrand(m.provider,m.model);
   name.className='act-name'+(nb?' '+nb:'');name.prepend(dot);
@@ -1108,12 +1108,12 @@ function renderPanel(){
   if(actions.childElementCount)head.append(actions);
   const elapsed=m.busy&&m.progress?.updatedAt?Math.max(0,Math.floor((Date.now()-m.progress.updatedAt)/1000)):0;
   const staleHint=elapsed>=300?' · 응답 지연':'';
-  const stepText=pa?'승인 요청 대기: '+pa.tool:m.conflict?'⚠ 동시 수정 주의: '+m.conflict:m.paused?'일시정지됨':m.busy?(m.progress?.task||m.progress?.step||'작업 진행 중…')+(elapsed>=2?' ('+elapsed+'초'+staleHint+')':''):m.cliError?m.cliError.message:labels[m.state]||'대기 중';
+  const stepText=pa?'승인 요청 대기: '+pa.tool:m.conflict?'⚠ 동시 수정 주의: '+m.conflict:m.paused?'일시정지됨':m.busy?(m.progress?.task||m.progress?.step||'작업 진행 중…')+(elapsed>=2?' ('+elapsed+'초'+staleHint+')':''):m.cliError?.code==='usage_limit'?'한도 대기 · '+m.cliError.message:m.cliError?m.cliError.message:labels[m.state]||'대기 중';
   const step=el('div',stepText);step.className='act-step';step.title=stepText;
   card.append(head);
   if(parent){const sub=el('div','↳ '+parent.name+'의 보조 에이전트');sub.className='act-meta';card.append(sub);}
   card.append(step);
-  if((m.state==='start_failed'||(m.cliError&&!m.busy))&&m.provider){
+  if(m.cliError?.code!=='usage_limit'&&(m.state==='start_failed'||(m.cliError&&!m.busy))&&m.provider){
    const retry=el('button',m.state==='start_failed'?'다시 실행':'다시 시도');retry.type='button';retry.className='act-retry';
    retry.disabled=[...controlRequests.values()].some(item=>item.target===m.id);
    retry.onclick=async()=>{retry.disabled=true;if(!await sendControl({control:'retry_agent',participant:m.id}))retry.disabled=false;};
