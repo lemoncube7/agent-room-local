@@ -26,7 +26,7 @@ function buildRelayBatch(messages,body){
       if(message.request?.startsWith("remote:"))event.commandId=message.request.slice(7);
       if(message.remote_source)event.remoteSource=message.remote_source;
       if(typeof message.shareText==='string'){event.shareText=message.shareText.slice(0,8000);event.shareName=message.shareName;}
-      if(message.author&&!/^(human|system):/.test(message.author)&&!/^(interim|receipt|progress|coord|coord-summary):/.test(message.request||''))event.notifyReply=true;
+      if(message.author&&!/^(human|system):/.test(message.author)&&!/^(interim|receipt|progress|coord|coord-summary|supervise-question):/.test(message.request||''))event.notifyReply=true;
       const next=Buffer.byteLength(JSON.stringify(event))+(events.length?1:0);
       if(bytes+next>MAX_RELAY_BYTES)break;
       bytes+=next;
@@ -101,7 +101,7 @@ async function main(){
         limits:state.limits||{},
         serviceStatus:state.serviceStatus||{},
         quotaNotices:(state.quotaNotices||[]).filter(n=>(n.rooms||[n.room]).some(room=>allowed.has(room))),
-        ranking:(state.ranking||[]).filter(r=>allowed.has(r.room)).map(({room,enabled,mode,main_member})=>({room,enabled,mode,main_member})),
+        ranking:(state.ranking||[]).filter(r=>allowed.has(r.room)).map(({room,enabled,mode,main_member,supervisor,folded})=>({room,enabled,mode,main_member,...(mode==='supervised'?{supervisor,folded:(folded||[]).slice(-60)}:{})})),
         workModes:state.rooms.filter(room=>allowed.has(room.id)).map(({id,work_mode})=>({room:id,workMode:work_mode==='chat'?'chat':'dev'})),
         // Direct (LAN/tunnel) links so the signed-in phone page can switch to the PC path without manual pasting.
         directLinks:(state.remoteSync?.directUrls||[]).map(({label,url})=>({label,url})).slice(0,6),

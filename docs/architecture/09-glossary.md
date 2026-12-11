@@ -27,7 +27,8 @@
 | 권한: 읽기만 · 파일 수정 · 개발 (인터넷 없이) · 개발 (인터넷 포함) · 전부 허용 | `chat` · `edit` · `dev` · `dev_net` · `full` | `격리` · `네트워크/인증` · `전체 권한 풀기` · `(dev_net)` · `(full)` |
 | 담당 정하는 AI (누가 답할지 고르는 AI) | 판정(judge) · `reply_plans` | `판단 CLI` · `판단 모델` |
 | 기본 모델 · 기본값 | `model=null` | `CLI 기본 모델` · `CLI 기본값` |
-| 답하는 방식: 모두 답함 · 알맞은 에이전트만 답함 · 메인 에이전트가 이끎 | `coordinate_mode` (구조 모드) | `구조 모드` · `순위 판정` · `계층형` |
+| 답하는 방식: 모두 답함 · 알맞은 에이전트만 답함 · 메인 에이전트가 이끎 · 관리자가 맡겨 관리함 | `coordinate_mode` (구조 모드) | `구조 모드` · `순위 판정` · `계층형` |
+| 관리자 · 일꾼 (관리자가 맡겨 관리하는 방) | `mode=supervised` · `main_member` · `supervise-mode.cjs` | `감독자` · `슈퍼바이저` |
 | 원격 방식: 끄기 · 직접 연결만 · 원격 사이트만 · 둘 다 | `remoteMode`: `off` · `direct` · `hosted` · `both` | `원격 안함` · `직접 서버` · `원격 호스팅` |
 | 원격 사이트 비밀번호 | `siteAccess` | `PWA 자동 전환용` |
 | 기기 연결 키 | `REMOTE_DEVICE_KEY` · `deviceKey` | `REMOTE_DEVICE_KEY` |

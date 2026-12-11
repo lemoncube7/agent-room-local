@@ -7,6 +7,7 @@ const path = require('node:path');
 const http = require('node:http');
 const zlib = require('node:zlib');
 const {createHandoff}=require('./handoff.cjs');
+const {createSuperviseMode}=require('./supervise-mode.cjs');
 const {classifyHttpRequest}=require('./remote-request-security.cjs');
 let getMeshStatus=()=>({enabled:false,role:'standalone',nodes:[]}), canUserRunDev=()=>true, startMesh=()=>{}, stopMesh=()=>{};
 try{({getMeshStatus,canUserRunDev,startMesh,stopMesh}=require('./node-mesh.cjs'));}catch{}
@@ -380,11 +381,11 @@ function wakePeerWaiters(finishedId,room){
 // Built-in settings assistant: a read-only LLM turn that explains the app and PROPOSES control actions.
 // Proposals are only executed when the user presses the confirmation button in the UI (which calls /control itself).
 const ASSISTANT_ACTIONS={
-  create:'{name, workMode:"chat"|"dev", mode:"broadcast"|"ranking"|"hierarchy"} create a room',
+  create:'{name, workMode:"chat"|"dev", mode:"broadcast"|"ranking"|"hierarchy"|"supervised"} create a room',
   rename_room:'{room, name} rename a room',
   set_work_mode:'{room, workMode:"chat"|"dev"} chat = no file edits, dev = edits allowed',
   room_memo:'{room, memo} set the shared instructions every agent in the room follows',
-  room_ranking:'{room, mode:"broadcast"|"ranking"|"hierarchy", enabled:boolean, mainMember?:agentId} reply mode',
+  room_ranking:'{room, mode:"broadcast"|"ranking"|"hierarchy"|"supervised", enabled:boolean, mainMember?:agentId} reply mode',
   new_agent:'{room, provider:"codex"|"claude"|"agy", model?, name?} add an agent to a room',
   edit_agent:'{room, participant:agentId, name?, model?, effort?:"low"|"medium"|"high", role?} change an agent',
   pause_agent:'{room, participant:agentId, paused:boolean} pause or resume an agent',
@@ -2003,7 +2004,10 @@ function runRoomTool({turn,name,args={}}){
         return {ok:true,note:args.mode==='after'?peer.name+' will run first; you continue after their result.':peer.name+' is called after your reply.'};
       }
       case 'delegate':{
-        const child=one("SELECT id,name FROM members WHERE parent=? AND state='approved' AND (name=? OR id=?)",participant,String(args.name||'').trim(),String(args.name||'').trim());
+        const wanted=String(args.name||'').trim();
+        const child=supervise.isSupervisor(room,participant)
+          ?supervise.workers(room,participant).find(c=>c.id===wanted||c.name===wanted)
+          :one("SELECT id,name FROM members WHERE parent=? AND state='approved' AND (name=? OR id=?)",participant,wanted,wanted);
         if(!child)return {ok:false,error:'No resident subagent of yours with that name.'};
         const task=cleanToolText(args.task,1500).replace(/\|/g,'/');
         if(!task)return {ok:false,error:'task is required.'};
@@ -2108,6 +2112,7 @@ function registerAgentQuestions(text,room,participant,allowed){
     }
     if(allowed){
       asked=true;
+      if(supervise.interceptQuestion(room,participant,question,options,activeRoomTurns.get(participant)?.seq??null))return true;
       run("INSERT INTO agent_questions(id,room,member,question,created,options,kind) SELECT ?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM agent_questions WHERE room=? AND member=? AND question=? AND answered IS NULL)",
         randomUUID(),room,participant,question,new Date().toISOString(),JSON.stringify(options),kind,room,participant,question);
     }
@@ -2387,7 +2392,9 @@ function acceptDelegationLines(text,room,author,jobId,root){
     body=body.slice(tag[0].length).trimStart();
     const [target,next,files,doneWhen]=tag.slice(1).map(value=>value.trim());
     try{
-      const child=one("SELECT m.id,m.name FROM members m JOIN cli_sessions c ON c.member=m.id WHERE m.room=? AND m.parent=? AND COALESCE(m.sub_kind,'resident')<>'task' AND m.state='approved' AND m.paused=0 AND (m.id=? OR m.name=?)",room,author,target,target);
+      const child=supervise.isSupervisor(room,author)
+        ?supervise.workers(room,author).find(c=>c.id===target||c.name===target)
+        :one("SELECT m.id,m.name FROM members m JOIN cli_sessions c ON c.member=m.id WHERE m.room=? AND m.parent=? AND COALESCE(m.sub_kind,'resident')<>'task' AND m.state='approved' AND m.paused=0 AND (m.id=? OR m.name=?)",room,author,target,target);
       if(!child||quotaExhausted(child.id))throw Error('실행 가능한 보조 에이전트를 찾을 수 없어요.');
       if(!next||!files||!doneWhen)throw Error('할 일, 담당 범위, 완료 기준을 모두 지정해 주세요.');
       const request='delegation:'+createHash('sha256').update(JSON.stringify([jobId,author,child.id,next,files,doneWhen])).digest('hex');
@@ -2973,7 +2980,7 @@ async function cliTurn(participant, prompt, inputSeq){
     const roomCfg=one('SELECT enabled,mode,main_member FROM room_ranking WHERE room=?',row.room);
     const roomMode=roomCfg?.mode||(roomCfg?.enabled?'ranking':'broadcast');
     const mainMember=roomMode==='hierarchy'?(one("SELECT id,name FROM members WHERE id=? AND room=? AND state='approved'",roomCfg?.main_member||'',row.room)||one("SELECT members.id,members.name FROM members JOIN cli_sessions ON cli_sessions.member=members.id WHERE room=? AND state='approved' ORDER BY members.rowid LIMIT 1",row.room)):null;
-    const structurePolicy=roomMode==='hierarchy'&&mainMember?(mainMember.id===participant
+    const structurePolicy=roomMode==='supervised'?supervise.policy(row.room,participant):roomMode==='hierarchy'&&mainMember?(mainMember.id===participant
       ?' Room structure mode: hierarchy (User -> Main Agent -> Workers -> Subagents). You are the MAIN AGENT. User messages come to you first. Handle it yourself if appropriate, or if another agent should handle it, put [[FORWARD:participant-id]] on its own first line (alone to forward the user message directly without posting a reply, or followed by brief delegation instructions).'
       :' Room structure mode: hierarchy (User -> Main Agent -> Workers -> Subagents). The Main Agent is '+JSON.stringify(mainMember.name)+'. Focus on tasks forwarded or delegated to you by the Main Agent or directly addressed to you.'):'';
     // Interim lines of a turn that already posted its final answer are noise here: the final answer carries the result
@@ -3084,7 +3091,7 @@ async function cliTurn(participant, prompt, inputSeq){
         history:len(historyBlock),retract:len(retractBlock),received:len(receivedBlock),receivedCount:received.length,assignment:len(assignmentBlock),coordination:len(coordinationBlock),
         textTools:textToolsAllowed?len(textRoomToolPolicy):0,request:len(prompt)})+'\n');
     }catch{}
-    activeRoomTurns.set(participant,{room:row.room,seq:input?.relay_root??inputSeq??null,delegationId,tags:[]});
+    activeRoomTurns.set(participant,{started:Date.now(),room:row.room,seq:input?.relay_root??inputSeq??null,delegationId,tags:[]});
     let result=await invokeCli(session.project,fullPrompt,session.thread,session.provider,session.model,session.effort,turnOptions);
     if(!result.issue)result={...result,reply:foldRoomToolTags(participant,result.reply)};
     for(let step=0;!result.issue;step++){
@@ -3275,6 +3282,7 @@ async function cliTurn(participant, prompt, inputSeq){
             }
           }
         }
+        if(!discussionReply&&!result.issue)supervise.afterReply({room:row.room,participant,input,seq,asked:questionResult.asked,endTag,completed:completedTaskIds.size});
         db.exec('COMMIT');
         if(shouldNudge){
           autoNudged.add(jobId);
@@ -3286,6 +3294,7 @@ async function cliTurn(participant, prompt, inputSeq){
     }
     const interimDelivered=silent&&jobId&&one('SELECT 1 FROM messages WHERE room=? AND author=? AND retracted=0 AND request GLOB ? LIMIT 1',row.room,participant,interimPrefix+'*');
     if(inputSeq)run('UPDATE deliveries SET state=? WHERE seq=? AND member=?',result.issue?'failed':silent&&!interimDelivered&&!questionResult.asked?'no_reply':'answered',inputSeq,participant);
+    if(result.issue)supervise.noteFailure(row.room,participant,inputSeq);
     const reporter=input?.author?one("SELECT id FROM members WHERE id=? AND parent=? AND sub_kind='task' AND state IN ('approved','starting')",input.author,participant):null;
     if(reporter&&!result.issue&&!called.has(reporter.id)&&endTag!=='WAIT'){
       run("UPDATE members SET state='disconnected' WHERE id=?",reporter.id);
@@ -3357,6 +3366,7 @@ async function cliTurn(participant, prompt, inputSeq){
     }
     if(row.state==='starting')run("UPDATE members SET state='start_failed' WHERE id=? AND state='starting'",participant);
     if(inputSeq)run("UPDATE deliveries SET state='failed' WHERE seq=? AND member=?",inputSeq,participant);
+    supervise.noteFailure(row.room,participant,inputSeq);
     if(error.cliCode==='usage_limit'){
       if(!limitNotified.has(participant)&&!hadLimitWarning){
         limitNotified.add(participant);
@@ -3432,6 +3442,7 @@ function requeueRecentFailedTurn(participant){
 // no other agent took up become this agent's turns again (oldest first, at most 5). Resuming a second agent does not
 // queue them twice, because the first one's delivery is no longer context_only.
 function requeueMissedWhilePaused(participant,room){
+  if(supervise.supervisor(room)&&!supervise.isSupervisor(room,participant))return 0;
   const cutoff=new Date(Date.now()-86400000).toISOString();
   const rows=all(`SELECT d.seq FROM deliveries d JOIN messages m ON m.seq=d.seq
     WHERE d.member=? AND m.room=? AND d.state='context_only' AND m.retracted=0 AND m.author LIKE 'human:%' AND m.created>=?
@@ -3626,7 +3637,7 @@ function deleteRoom(room){
     for(const table of ['cli_sessions','approval_rules','desktop_bindings']){
       run('DELETE FROM '+table+' WHERE member IN (SELECT id FROM members WHERE room=?)',room);
     }
-    for(const table of ['handoff_tasks','approval_logs','reply_plans','room_ranking','remote_rooms','invites','room_codes','messages','members']){
+    for(const table of ['handoff_tasks','approval_logs','reply_plans','room_ranking','supervise_questions','supervise_trouble','remote_rooms','invites','room_codes','messages','members']){
       run('DELETE FROM '+table+' WHERE room=?',room);
     }
     if(link){
@@ -3749,8 +3760,8 @@ function recordUserMessageInner(room,text,request=randomUUID(),attachments=[],re
     const roomCfg=one('SELECT enabled,mode,main_member FROM room_ranking WHERE room=?',room);
     const roomMode=roomCfg?.mode||(roomCfg?.enabled?'ranking':'broadcast');
     const approvedMeeting=meetingForStart(room,seq,body);
-    const mainRow=roomMode==='hierarchy'?(one("SELECT id FROM members WHERE id=? AND room=? AND state='approved' AND paused=0",roomCfg?.main_member||'',room)||one("SELECT members.id FROM members JOIN cli_sessions ON cli_sessions.member=members.id WHERE room=? AND state='approved' AND paused=0 ORDER BY members.rowid LIMIT 1",room)):null;
-    if(approvedMeeting){
+    const mainRow=roomMode==='supervised'?supervise.supervisor(room):roomMode==='hierarchy'?(one("SELECT id FROM members WHERE id=? AND room=? AND state='approved' AND paused=0",roomCfg?.main_member||'',room)||one("SELECT members.id FROM members JOIN cli_sessions ON cli_sessions.member=members.id WHERE room=? AND state='approved' AND paused=0 ORDER BY members.rowid LIMIT 1",room)):null;
+    if(approvedMeeting&&!(roomMode==='supervised'&&mainRow)){
       queueForRoom(room,human,seq);
       const participants=new Set(all("SELECT member FROM coordination_turns WHERE seq=? AND state='done'",approvedMeeting.seq).map(row=>row.member));
       for(const agent of all("SELECT id,name,parent FROM members WHERE room=? AND state='approved'",room)){
@@ -3765,7 +3776,7 @@ function recordUserMessageInner(room,text,request=randomUUID(),attachments=[],re
       run("INSERT INTO reply_plans(seq,room,state,wrap_up) VALUES(?,?,'ready',0)",seq,room);
     }else{
     queueForRoom(room,human,seq,mainRow?mainRow.id:null);
-    if(roomMode==='hierarchy'&&mainRow){
+    if((roomMode==='hierarchy'||roomMode==='supervised')&&mainRow){
       for(const {id} of all("SELECT members.id FROM members JOIN cli_sessions ON cli_sessions.member=members.id WHERE room=? AND state='approved' AND members.id<>?",room,mainRow.id)){
         run("INSERT OR IGNORE INTO deliveries(seq,member,state,priority) VALUES(?,?,'context_only',0)",seq,id);
       }
@@ -3796,7 +3807,8 @@ function assertMeshEditor(room,action){
   if(!m.enabled||m.room!==room||['handoff_list','handoff_history'].includes(action))return;
   if(m.role!=='hub'||!m.updatedAt||Date.now()>=m.leaseExpiresAt||!m.leaseExpiresAt)throw Error('작업 원장 변경은 현재 선출된 허브에서만 가능합니다.');
 }
-const handoff=createHandoff({db,all,one,run,member,checkEditor:assertMeshEditor,isLocalNode:id=>getMeshStatus().nodeId===id,nodesForRoom(room){const mesh=getMeshStatus();return mesh.enabled&&mesh.room===room?mesh.nodes:[];},startAccepted(task,target){
+const supervise=createSuperviseMode({db,one,all,run,storeMessage:(...args)=>storeMessage(...args),quotaExhausted:id=>quotaExhausted(id),notify:()=>{notifyStateChange();setImmediate(dispatchQueuedTurns);}});
+const handoff=createHandoff({db,all,one,run,member,checkEditor:assertMeshEditor,forcedVerifier:(room,owner)=>supervise.verifierFor(room,owner),isLocalNode:id=>getMeshStatus().nodeId===id,nodesForRoom(room){const mesh=getMeshStatus();return mesh.enabled&&mesh.room===room?mesh.nodes:[];},startAccepted(task,target){
   if(!one('SELECT 1 FROM cli_sessions WHERE member=?',target))return null;
   const label=task.parent_task?'하위 작업 #'+task.id+' · 상위 #'+task.parent_task:'작업 #'+task.id+' 위임 수락';
   const body=['['+label+'] '+task.next,task.files&&'담당 범위: '+task.files,task.done_when&&'완료 기준: '+task.done_when,task.summary,'끝나면 결과와 검증 근거를 보고하고 [[HANDOFF_COMPLETE:'+task.id+']]로 완료를 요청하세요.'].filter(Boolean).join('\n');
@@ -3993,7 +4005,7 @@ function task({action,room,participant,name,text,request,replyTo,after=0,...extr
     if(extra.control==='room_ranking'){
       if(one('SELECT id FROM rooms WHERE id=?',room)){
         const current=one('SELECT enabled,mode,main_member,judge_provider,judge_model,judge_effort FROM room_ranking WHERE room=?',room);
-        const mode=['broadcast','ranking','hierarchy'].includes(extra.mode)?extra.mode:typeof extra.enabled==='boolean'?(extra.enabled?'ranking':'broadcast'):(current?.mode||'broadcast');
+        const mode=['broadcast','ranking','hierarchy','supervised'].includes(extra.mode)?extra.mode:typeof extra.enabled==='boolean'?(extra.enabled?'ranking':'broadcast'):(current?.mode||'broadcast');
         const mainMember=extra.mainMember!==undefined?(extra.mainMember||null):(current?.main_member??null);
         run('INSERT INTO room_ranking(room,enabled,mode,main_member,judge_provider,judge_model,judge_effort) VALUES(?,?,?,?,?,?,?) ON CONFLICT(room) DO UPDATE SET enabled=excluded.enabled,mode=excluded.mode,main_member=excluded.main_member,judge_provider=excluded.judge_provider,judge_model=excluded.judge_model,judge_effort=excluded.judge_effort',
           room,mode==='ranking'?1:0,mode,mainMember,current?.judge_provider??'codex',current?.judge_model??null,current?.judge_effort??'low');
@@ -4897,7 +4909,7 @@ function state(roomId=null,options={}){
   const recentPublic=messages.filter(m=>!m.recipient&&!m.retracted&&(m.remote_source||m.request?.startsWith('remote:'))).slice(-40);
   const deliveryHistory=recentPublic.length?all('SELECT h.seq,m.name,h.state,h.at FROM delivery_history h JOIN members m ON m.id=h.member WHERE h.seq IN ('+recentPublic.map(()=>'?').join(',')+') ORDER BY h.id DESC LIMIT 320',...recentPublic.map(m=>m.seq)).reverse():[];
   const updateProgress=readUpdateStatus(updateLog,version,updatePending,updateTarget);
-  return {questions:all("SELECT q.id,q.room,q.question,q.options,q.kind,q.created,m.name FROM agent_questions q JOIN members m ON m.id=q.member AND m.room=q.room JOIN rooms r ON r.id=q.room WHERE q.answered IS NULL AND m.state='approved' ORDER BY q.created,q.rowid"),dbIssue:startupDbIssue,deliveryHistory,version,uiStamp:readUiStamp(),openMode:readLauncherMode(),project:readActiveProject(),recentProjects:readRecentProjects(),approvals:[...approvals.values()].filter(item=>item.state==='pending').map(({id,room,name,tool,input,rule,created})=>({id,room,name,tool,input,rule,created})),approvalRules:all('SELECT member,rule FROM approval_rules'),approvalLogs:includeLogs?(scoped?all('SELECT * FROM approval_logs WHERE room=? ORDER BY created DESC LIMIT 100',scoped):all('SELECT * FROM approval_logs ORDER BY created DESC LIMIT 100')):[],limits:readLimits(),serviceStatus:readServiceStatus(),quotaNotices:quotaNotices.filter(n=>(!scoped||(n.rooms||[n.room]).includes(scoped))&&Date.now()-n.at<3600000),ranking:all('SELECT room,enabled,mode,main_member,judge_provider,judge_model,judge_effort,judge_prompt FROM room_ranking'),replyPlans,remoteConfigured:remoteConfigured(),directSeenAt,appSettings:readAppSettings(),cliSetup:cliSetupState(),gitBash:gitBashState(),restartRecovery:restartRecovery.at?{at:restartRecovery.at,items:restartRecovery.items.map(({seq,member})=>{const d=one('SELECT state FROM deliveries WHERE seq=? AND member=?',seq,member)?.state||'';return {seq,name:one('SELECT name FROM members WHERE id=?',member)?.name||'에이전트',status:d==='answered'?'done':['failed','start_failed','retracted'].includes(d)?'failed':['queued','working','submitting','accepted','uncertain'].includes(d)?'running':'done'};})}:null,remoteShareAll:Boolean(one('SELECT share_all FROM remote_options LIMIT 1')?.share_all),remoteRooms:selectedRemoteRooms(),remoteSync:remoteSyncState(),mesh:getMeshStatus(),taskCopies:handoff.copies(scoped),tasks:handoff.list(scoped),jobs:jobsForState(scoped),updateStatus:updateProgress.detail||null,updateProgress,rooms:all('SELECT rooms.*,m.latest_incoming_seq FROM rooms LEFT JOIN (SELECT room,MAX(seq) AS last_seq,MAX(CASE WHEN author<>\'human:\'||room AND author NOT LIKE \'system:%\' AND retracted=0 AND request NOT LIKE \'receipt:%\' AND request NOT LIKE \'interim:%\' AND request NOT LIKE \'progress:%\' AND request NOT LIKE \'coord:%\' AND request NOT LIKE \'coord-summary:%\' THEN seq END) AS latest_incoming_seq FROM messages GROUP BY room) m ON m.room=rooms.id ORDER BY COALESCE(m.last_seq,0) DESC, rooms.rowid DESC').map(room=>({...room,default_workspace:isDefaultRoomWorkspace(room)})),
+  return {questions:all("SELECT q.id,q.room,q.question,q.options,q.kind,q.created,m.name FROM agent_questions q JOIN members m ON m.id=q.member AND m.room=q.room JOIN rooms r ON r.id=q.room WHERE q.answered IS NULL AND m.state='approved' ORDER BY q.created,q.rowid"),dbIssue:startupDbIssue,deliveryHistory,version,uiStamp:readUiStamp(),openMode:readLauncherMode(),project:readActiveProject(),recentProjects:readRecentProjects(),approvals:[...approvals.values()].filter(item=>item.state==='pending').map(({id,room,name,tool,input,rule,created})=>({id,room,name,tool,input,rule,created})),approvalRules:all('SELECT member,rule FROM approval_rules'),approvalLogs:includeLogs?(scoped?all('SELECT * FROM approval_logs WHERE room=? ORDER BY created DESC LIMIT 100',scoped):all('SELECT * FROM approval_logs ORDER BY created DESC LIMIT 100')):[],limits:readLimits(),serviceStatus:readServiceStatus(),quotaNotices:quotaNotices.filter(n=>(!scoped||(n.rooms||[n.room]).includes(scoped))&&Date.now()-n.at<3600000),ranking:supervise.decorate(all('SELECT room,enabled,mode,main_member,judge_provider,judge_model,judge_effort,judge_prompt FROM room_ranking'),messages),replyPlans,remoteConfigured:remoteConfigured(),directSeenAt,appSettings:readAppSettings(),cliSetup:cliSetupState(),gitBash:gitBashState(),restartRecovery:restartRecovery.at?{at:restartRecovery.at,items:restartRecovery.items.map(({seq,member})=>{const d=one('SELECT state FROM deliveries WHERE seq=? AND member=?',seq,member)?.state||'';return {seq,name:one('SELECT name FROM members WHERE id=?',member)?.name||'에이전트',status:d==='answered'?'done':['failed','start_failed','retracted'].includes(d)?'failed':['queued','working','submitting','accepted','uncertain'].includes(d)?'running':'done'};})}:null,remoteShareAll:Boolean(one('SELECT share_all FROM remote_options LIMIT 1')?.share_all),remoteRooms:selectedRemoteRooms(),remoteSync:remoteSyncState(),mesh:getMeshStatus(),taskCopies:handoff.copies(scoped),tasks:handoff.list(scoped),jobs:jobsForState(scoped),updateStatus:updateProgress.detail||null,updateProgress,rooms:all('SELECT rooms.*,m.latest_incoming_seq FROM rooms LEFT JOIN (SELECT room,MAX(seq) AS last_seq,MAX(CASE WHEN author<>\'human:\'||room AND author NOT LIKE \'system:%\' AND retracted=0 AND request NOT LIKE \'receipt:%\' AND request NOT LIKE \'interim:%\' AND request NOT LIKE \'progress:%\' AND request NOT LIKE \'coord:%\' AND request NOT LIKE \'coord-summary:%\' THEN seq END) AS latest_incoming_seq FROM messages GROUP BY room) m ON m.room=rooms.id ORDER BY COALESCE(m.last_seq,0) DESC, rooms.rowid DESC').map(room=>({...room,default_workspace:isDefaultRoomWorkspace(room)})),
     sharedRooms:sharedRoomState(),
     members,
     messages,
@@ -5511,7 +5523,7 @@ const server=http.createServer(async(req,res)=>{
       else if(args.action==='room_ranking'){
         if(!one('SELECT id FROM rooms WHERE id=?',args.room))throw Error('Invalid room ranking configuration.');
         const current=one('SELECT enabled,mode,main_member,judge_provider,judge_model,judge_effort,judge_prompt FROM room_ranking WHERE room=?',args.room);
-        const mode=['broadcast','ranking','hierarchy'].includes(args.mode)?args.mode:typeof args.enabled==='boolean'?(args.enabled?'ranking':'broadcast'):(current?.mode||'broadcast');
+        const mode=['broadcast','ranking','hierarchy','supervised'].includes(args.mode)?args.mode:typeof args.enabled==='boolean'?(args.enabled?'ranking':'broadcast'):(current?.mode||'broadcast');
         const mainMember=args.mainMember===undefined?(current?.main_member??null):(args.mainMember||null);
         const provider=args.provider??current?.judge_provider??'codex';
         if(!['codex','claude','agy'].includes(provider))throw Error('순위 판단에는 Codex, Claude Code 또는 Antigravity만 사용할 수 있어요.');
@@ -5616,7 +5628,7 @@ const server=http.createServer(async(req,res)=>{
         const room=randomUUID();
         const workMode=args.workMode==='chat'?'chat':'dev';
         run('INSERT INTO rooms(id,name,work_mode) VALUES(?,?,?)',room,str(args.name,70),workMode);
-        if(args.mode==='ranking'||args.mode==='hierarchy'||args.mode==='broadcast'){
+        if(['broadcast','ranking','hierarchy','supervised'].includes(args.mode)){
           run('INSERT INTO room_ranking(room,enabled,mode,judge_provider,judge_effort) VALUES(?,?,?,?,?) ON CONFLICT(room) DO UPDATE SET enabled=excluded.enabled,mode=excluded.mode',
             room,args.mode==='ranking'?1:0,args.mode,'codex','low');
         }
@@ -6075,6 +6087,10 @@ function onHubListening(){
   }
   setInterval(()=>{if(!draining){drainOutbox();dispatchRankings();dispatchEventWaits();dispatchQueuedTurns();dispatchDesktop();mirrorSessionReplies();}},1000).unref();
   setInterval(()=>{try{checkCollabJobs();}catch(error){console.error('collab job check failed',error);}},5000).unref();
+  setInterval(()=>{try{
+    const running=[...activeRoomTurns].filter(([participant])=>cliBusy.has(participant)).map(([participant,turn])=>({participant,room:turn.room,inputSeq:turn.seq,lastProgress:Number(readProgress(participant)?.updatedAt)||turn.started}));
+    supervise.checkStalls(running);
+  }catch(error){console.error('supervise stall check failed',error);}},Math.min(60000,supervise.STALL_MS)).unref();
   setInterval(()=>{try{sweepStaleTasks();}catch(error){console.error('stale task sweep failed',error);}},60000).unref();
   setTimeout(()=>{try{sweepStaleTasks();}catch{}},3000).unref();
   let sharedTicks=0;

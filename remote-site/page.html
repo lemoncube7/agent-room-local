@@ -310,7 +310,7 @@ body:not(.agents-hidden){grid-template-columns:clamp(170px,18vw,230px) minmax(0,
   <div id="reply-suggestions" role="group" aria-label="답변 추천" hidden></div><form id="compose" autocomplete="off"><input id="remote-attach" type="file" multiple hidden><button id="remote-attach-btn" type="button" title="파일·이미지 첨부 (드래그·붙여넣기 가능)" style="flex:none;background:var(--raised);border:1px solid var(--line);color:var(--text)" aria-label="파일 첨부"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5l-8.4 8.4a5 5 0 0 1-7.1-7.1l9-9a3.5 3.5 0 0 1 5 5l-9 9a2 2 0 0 1-2.8-2.8l8.4-8.4"/></svg></button><textarea id="draft" rows="1" aria-label="메시지" placeholder="메시지 입력" title="/ 빠른 명령 · Shift+Enter 줄바꿈" maxlength="8000"></textarea><button type="submit" title="보내기" aria-label="보내기"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button></form>
   <p id="status" role="status"></p><p id="remote-update-status" role="status" hidden></p>
  </div>
- <dialog id="remote-settings-dialog"><div class="rhelp-head"><h2>방 설정</h2><button id="remote-settings-close" type="button" aria-label="닫기">✕</button></div><h3 class="rset-h">PC 설정</h3><p class="rset-note">이 방의 설정이에요. PC로 전달되며 PC가 켜져 있어야 적용됩니다.</p><div class="rset-body"><form id="remote-room-name-form"><label>방 이름<input name="name" required maxlength="70"></label><button type="submit">이름 저장</button></form><label id="mode-sel-wrap">응답 방식 (답하는 방식)<select id="mode-sel" aria-label="답하는 방식"><option value="broadcast">자유 · 동시 응답</option><option value="ranking">자동 · 담당 정하기</option><option value="hierarchy">메인 에이전트가 이끎 · 메인→하위</option></select></label><label id="main-sel-wrap" hidden>메인 에이전트<select id="main-sel" aria-label="메인 에이전트"></select></label><label id="work-wrap" hidden>작업 방식<select id="work-sel" aria-label="작업 방식"><option value="chat">대화 · 파일을 고치지 않음</option><option value="dev">개발 · 파일 수정 허용</option></select></label></div></dialog>
+ <dialog id="remote-settings-dialog"><div class="rhelp-head"><h2>방 설정</h2><button id="remote-settings-close" type="button" aria-label="닫기">✕</button></div><h3 class="rset-h">PC 설정</h3><p class="rset-note">이 방의 설정이에요. PC로 전달되며 PC가 켜져 있어야 적용됩니다.</p><div class="rset-body"><form id="remote-room-name-form"><label>방 이름<input name="name" required maxlength="70"></label><button type="submit">이름 저장</button></form><label id="mode-sel-wrap">응답 방식 (답하는 방식)<select id="mode-sel" aria-label="답하는 방식"><option value="broadcast">자유 · 동시 응답</option><option value="ranking">자동 · 담당 정하기</option><option value="hierarchy">메인 에이전트가 이끎 · 메인→하위</option><option value="supervised">관리자가 맡겨 관리함 · 결과 검증</option></select></label><label id="main-sel-wrap" hidden>메인 에이전트<select id="main-sel" aria-label="메인 에이전트"></select></label><label id="work-wrap" hidden>작업 방식<select id="work-sel" aria-label="작업 방식"><option value="chat">대화 · 파일을 고치지 않음</option><option value="dev">개발 · 파일 수정 허용</option></select></label></div></dialog>
  <dialog id="remote-device-settings-dialog" aria-labelledby="remote-device-settings-title"><div class="rhelp-head"><h2 id="remote-device-settings-title">기기 설정</h2><button id="remote-device-settings-close" type="button" aria-label="닫기">✕</button></div><p class="rset-note">설정은 이 브라우저에만 저장돼요.</p><div class="rset-body" id="device-settings"><label>테마<select id="dev-theme"><option value="dark">다크</option><option value="midnight">블랙</option><option value="light">라이트</option></select></label><label>글자 크기<select id="dev-font"><option value="small">작게</option><option value="normal">보통</option><option value="large">크게</option></select></label><label class="rset-check"><input type="checkbox" id="dev-enter"> 엔터 키로 보내기 (줄바꿈은 Shift+엔터)</label><label class="rset-check"><input type="checkbox" id="dev-vibrate"> 알림이 올 때 진동</label><button id="dev-notify" type="button">알림: 꺼짐</button><button id="dev-notify-test" type="button">시험 알림 보내기</button></div><form id="direct-form"><h3>직접 연결</h3><p>같은 네트워크에서는 PC에 직접 연결하고, 외부에서는 사이트를 경유합니다.</p><label for="direct-url">PC에서 발급한 LAN 링크</label><input id="direct-url" type="password" autocomplete="off" spellcheck="false" required placeholder="접속 키가 포함된 링크 붙여넣기"><div class="actions"><button type="submit">링크 저장</button><button type="button" id="direct-remove">연결 해제</button></div><p id="direct-feedback" role="status"></p></form><details id="net-log-box"><summary>연결 기록 (인터넷이 바뀔 때 · 직결 성공/실패)</summary><p class="rset-note">이 휴대폰에만 최근 100건을 저장해요. 직결이 자주 끊기면 복사해서 개발자에게 보여 주세요. 접속 키는 기록하지 않습니다.</p><pre id="net-log" style="max-height:30vh;overflow:auto;font-size:11px;white-space:pre-wrap;margin:6px 0"></pre><div class="actions"><button type="button" id="net-log-copy">복사</button><button type="button" id="net-log-clear">지우기</button></div></details></dialog>
  <dialog id="remote-agent-dialog"><form id="remote-agent-form"><div class="rhelp-head"><h2 id="remote-agent-title">에이전트 설정</h2><button id="remote-agent-close" type="button" aria-label="닫기">✕</button></div><label id="remote-agent-provider-wrap">CLI 종류<select name="provider"><option value="codex">Codex</option><option value="claude">Claude Code</option><option value="agy">Antigravity</option></select></label><label>이름<input name="name" maxlength="120" required></label><label>모델<input name="model" maxlength="120" placeholder="비우면 제공자 기본 모델"></label><label>추론 강도<select name="effort"><option value="">기본</option><option value="low">낮음</option><option value="medium">보통</option><option value="high">높음</option><option value="xhigh">매우 높음</option><option value="max">최대</option></select></label><label>역할<input name="role" maxlength="120"></label><label>권한<select name="permission"><option value="read">1단계 · 읽기 전용</option><option value="dev">2단계 · 개발 (프로젝트 내)</option><option value="dev_net">2단계+ · 개발+네트워크</option><option value="full">3단계 · 전체 허용</option></select></label><label>상위 에이전트 (부모·보조 에이전트)<select name="parent"><option value="">없음 (독립 에이전트)</option></select></label><button type="submit">저장</button></form></dialog>
  <dialog id="remote-help-dialog"><div class="rhelp-head"><h2>원격 사용법</h2><button id="remote-help-close" type="button" aria-label="닫기">✕</button></div><div class="rhelp-list"><div class="rhelp-item"><strong>1. 좌우 슬라이드 제스처</strong>채팅 화면에서 <b>오른쪽으로 밀면 방 목록</b>, <b>왼쪽으로 밀면 에이전트 패널</b>이 열립니다. 상단 <b>에이전트</b> 버튼으로도 열 수 있어요.</div><div class="rhelp-item"><strong>2. PC와 자동 동기화 · 오프라인 대기</strong>PC가 켜져 있으면 바로 전달되고, 꺼져 있어도 이전 대화는 캐시로 바로 보이며 보낸 메시지는 PC가 켜질 때 처리됩니다.</div><div class="rhelp-item"><strong>3. 빠른 명령어 (/)</strong>입력창에 <b>/방목록</b>, <b>/에이전트</b>, <b>/테마</b>, <b>/새로고침</b>, <b>/도움말</b>을 입력해 바로 실행할 수 있습니다.</div><div class="rhelp-item"><strong>4. 앱처럼 쓰기</strong>브라우저 메뉴에서 <b>홈 화면에 추가</b>를 누르면 모바일 앱처럼 전체 화면으로 쓸 수 있습니다.</div></div></dialog>
@@ -960,10 +960,11 @@ function renderPanel(){
  const ranking=lastSnap?.ranking?.find(r=>r.room===selected);
  const roomMode=ranking?.mode||(ranking?.enabled?'ranking':'broadcast');
  const members=(lastSnap?.members||[]).filter(m=>m.room===selected&&m.state!=='disconnected');
- const mainMember=roomMode==='hierarchy'?(members.find(m=>m.id===ranking?.main_member&&m.state==='approved')||members.find(m=>m.state==='approved'&&m.provider)):null;
+ const managed=roomMode==='supervised';
+ const mainMember=managed?(members.find(m=>m.id===ranking.supervisor)||null):roomMode==='hierarchy'?(members.find(m=>m.id===ranking?.main_member&&m.state==='approved')||members.find(m=>m.state==='approved'&&m.provider)):null;
  modeSel.hidden=!roomObj;
  if(roomObj)modeSel.value=roomMode;
- const hideMain=!roomObj||roomMode!=='hierarchy'||!members.some(m=>m.state==='approved');
+ const hideMain=!roomObj||(roomMode!=='hierarchy'&&!managed)||!members.some(m=>m.state==='approved');
  mainSel.hidden=hideMain;
  const mainWrap=document.querySelector('#main-sel-wrap');
  if(mainWrap)mainWrap.hidden=hideMain;
@@ -989,8 +990,10 @@ function renderPanel(){
  }
  if(!mainSel.hidden){
   const approved=members.filter(m=>m.state==='approved');
-  mainSel.replaceChildren(...approved.map(m=>new Option('메인: '+m.name,m.id)));
-  if(mainMember)mainSel.value=mainMember.id;
+  const prefix=managed?'관리자: ':'메인: ';
+  mainSel.replaceChildren(...(managed?[new Option('관리자: 자동 선정','')]:[]),...approved.map(m=>new Option(prefix+m.name,m.id)));
+  if(managed)mainSel.value=approved.some(m=>m.id===ranking.main_member)?ranking.main_member:'';
+  else if(mainMember)mainSel.value=mainMember.id;
  }
  const labels={pending:'승인 대기',starting:'CLI 시작 중…',start_failed:'실행 실패',approved:'대기 중'};
  const winNames={five_hour:'5h',seven_day:'7d',primary:'5h',secondary:'7d','gemini-5h':'5h','gemini-weekly':'7d','3p-5h':'5h','3p-weekly':'7d'};
@@ -1084,7 +1087,7 @@ function renderPanel(){
   const pa=(lastSnap?.approvals||[]).find(a=>a.room===selected&&a.name===m.name);
   const dot=document.createElement('span');
   dot.className='act-dot'+(pa||m.conflict?' approval':m.busy?' busy':m.cliError||m.state==='start_failed'?' error':'');
-  const name=el('span',m.name+(mainMember?.id===m.id?' [메인]':''));
+  const name=el('span',m.name+(mainMember?.id===m.id?(lastSnap?.ranking?.find(r=>r.room===selected)?.mode==='supervised'?' [관리자]':' [메인]'):''));
   const nb=modelBrand(m.provider,m.model);
   name.className='act-name'+(nb?' '+nb:'');name.prepend(dot);
   const {lim,parsed:parsedLimits}=parseMemberLimits(m);
@@ -1217,6 +1220,7 @@ function hideSavedDoneTag(text){
 const optimisticMsgs=new Map();      // 요청 id → {room,text,at}
 const optimisticHidden=new Set();    // 'a:'+승인 id, 'q:'+질문 id
 function rerenderHistory(){if(renderedHistory){cursor='';renderEventsView(renderedHistory.events,renderedHistory.busy);}}
+const openedFolds=new Set();
 function renderEventsView(events,busy,preserveScroll=false){
  for(const e of events)if(e.commandId)optimisticMsgs.delete(e.commandId);
  for(const [id,m] of optimisticMsgs)if(Date.now()-m.at>120000)optimisticMsgs.delete(id);
@@ -1231,11 +1235,12 @@ function renderEventsView(events,busy,preserveScroll=false){
  for(const d of lastSnap?.deliveries||[]){if(!delMap.has(d.seq))delMap.set(d.seq,[]);delMap.get(d.seq).push(d);}
  const delSig=visibleEvents.map(e=>(delMap.get(e.seq)||[]).map(d=>[d.member,d.state,d.priority]));
  const previews=[...pushPreviews.values()].filter(item=>item.room===selected&&Date.now()-item.at<600000);
- const key=JSON.stringify([selected,previews.map(pushPreviewKey),hiddenCount,visibleEvents.map(e=>[e.seq,e.siteAcceptedAt,e.remoteSource]),lastSnap?.deliveryHistory,delSig,busy.map(b=>[b.id,b.progress?.updatedAt,b.progress?.step]),[...optimisticMsgs.keys()],[...sentWatch.keys()]]);
+ const key=JSON.stringify([selected,previews.map(pushPreviewKey),hiddenCount,visibleEvents.map(e=>[e.seq,e.siteAcceptedAt,e.remoteSource]),lastSnap?.deliveryHistory,delSig,(lastSnap?.ranking||[]).find(r=>r.room===selected)?.folded,busy.map(b=>[b.id,b.progress?.updatedAt,b.progress?.step]),[...optimisticMsgs.keys()],[...sentWatch.keys()]]);
  if(key===cursor)return false;
  const nearBottom=historyView.scrollHeight-historyView.scrollTop-historyView.clientHeight<110||!cursor;
  cursor=key;
  const delStatus={queued:'대기 중',working:'작업 중',submitting:'전달 중',accepted:'전달 접수',answered:'답변 완료',ranking:'담당 정하기 중',coordination_wait:'조율 대기',coordination_speaking:'조율 중',coordination_done:'조율 완료',no_reply:'별도 답변 없음',context_only:'문맥만 전달',context_seen:'문맥 확인',coordination_blocked:'조율 응답 실패',failed:'전송 실패',uncertain:'응답 확인 중'};
+ const foldedInterim=new Set((lastSnap?.ranking||[]).filter(r=>r.room===selected).flatMap(r=>r.folded||[]));
  const nodes=visibleEvents.map(event=>{
   const a=document.createElement('article'),m=lastSnap?.members?.find(x=>x.room===selected&&x.name===event.name),cls=agentCls(event.name,m?.provider);
   const isOwn=cls==='own';
@@ -1259,7 +1264,12 @@ function renderEventsView(events,busy,preserveScroll=false){
    }
    a.append(st);
   }
-  a.append(renderMd(!isOwn&&m?hideSavedDoneTag(event.text):event.text));
+  const bodyNode=renderMd(!isOwn&&m?hideSavedDoneTag(event.text):event.text);
+  if(foldedInterim.has(event.seq)){
+   const fold=document.createElement('details');fold.open=openedFolds.has(event.seq);
+   fold.ontoggle=()=>{if(fold.open)openedFolds.add(event.seq);else openedFolds.delete(event.seq);};
+   fold.append(el('summary','일꾼 중간 보고 (펼쳐 보기)'),bodyNode);a.append(fold);
+  }else a.append(bodyNode);
   const dels=(delMap.get(event.seq)||[]).slice().sort((x,y)=>(x.priority??999)-(y.priority??999));
   let flowTxt='';
   // Same rule as the PC app: answered agents are already visible as replies, so only list who is still
@@ -1582,8 +1592,8 @@ window.addEventListener('beforeinstallprompt',event=>{
 installButton.onclick=async()=>{if(!installPrompt)return;const prompt=installPrompt;installPrompt=null;installButton.hidden=true;await prompt.prompt();};
 window.addEventListener('appinstalled',()=>{installPrompt=null;installButton.hidden=true;});
 document.querySelector('#work-sel').onchange=event=>void sendControl({control:'set_work_mode',workMode:event.target.value});
-modeSel.onchange=()=>void sendControl({control:'room_ranking',mode:modeSel.value,enabled:modeSel.value==='ranking',mainMember:mainSel.value||null});
-mainSel.onchange=()=>void sendControl({control:'room_ranking',mode:'hierarchy',enabled:false,mainMember:mainSel.value||null});
+modeSel.onchange=()=>void sendControl({control:'room_ranking',mode:modeSel.value,enabled:modeSel.value==='ranking',mainMember:modeSel.value==='supervised'?null:mainSel.value||null});
+mainSel.onchange=()=>void sendControl({control:'room_ranking',mode:modeSel.value==='supervised'?'supervised':'hierarchy',enabled:false,mainMember:mainSel.value||null});
 document.querySelector('#new-room').onsubmit=async e=>{
  e.preventDefault();const inp=e.target.elements.name,name=inp.value.trim();if(!name)return;
  if(await sendControl({control:'create',name}))inp.value='';
