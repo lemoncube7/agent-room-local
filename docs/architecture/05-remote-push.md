@@ -179,6 +179,14 @@ sequenceDiagram
 - 검사: `direct-tunnel-keep-test.cjs`(가짜 `cloudflared`로 업데이트 재시작 후 같은 주소·발급 1번).
 - 휴대폰 쪽 직결 탐색 시간초과는 GET 4초 · POST 5초(3G 왕복 지연 550ms에서도 TLS+요청이 들어가도록).
 
+### 장애 상황의 터널 (seq 7172)
+
+- **남은 cloudflared 정리:** 사라진 허브(강제 종료된 중복 허브 등)가 남긴 `cloudflared`는 분리 프로세스라 계속 살아서 같은 `cloudflared-direct.log`에 옛 주소를 쓴다. 새 허브가 그 줄을 자기 주소로 읽어 502만 나는 주소를 Site에 올리고 6분마다 터널을 다시 받았다(12-11 실측: 4318 허브가 남긴 PID가 `forum-outline-…`을 계속 씀). `startDirectTunnel`은 이어 쓰기(`adoptDirectTunnel`)가 안 될 때 `killStrayDirectTunnels`로 같은 로그 파일을 쓰는 `cloudflared.exe`를 모두 끈 뒤 `spawnDirectTunnel`로 새로 띄운다. 로그에 `남은 터널 프로세스 정리 · PID n`.
+- **인터넷이 끊겼을 때:** 2분 점검이 실패하면 `internetReachable`로 `api.trycloudflare.com`·`cloudflare.com`에 닿는지 본다. 둘 다 안 되면 PC 인터넷 문제이므로 실패로 세지 않고 터널을 다시 받지 않는다(다시 받아도 발급이 안 되고 429만 쌓였다). 로그에 `인터넷 연결 없음 · …` 한 번, 돌아오면 `터널 점검 회복`.
+- **절전 복귀:** 10초 타이머가 1분 넘게 늦게 오면 `절전 복귀 감지`를 남기고 20초 뒤 터널을 바로 점검한다. 관리자 방의 "진전 없음" 경고는 복귀 시각(`wokeAt`)부터 센다.
+- **중복 허브 방지:** 두 번째 허브는 4317을 잡은 프로세스가 `/health`(로컬만, `{app:'agent-room',version,pid}`)에 15초 안에 답하지 않아도 "바쁜 허브"로 보고 물러난다. 예전에는 `/state` 10초 시간초과를 "허브 아님"으로 보고 4318에 하나 더 떴다. `hub.json`에는 `pid`를 적는다(앱 창 재기동이 옛 허브를 실제로 끔).
+- 검사: `hub-resilience-test.cjs`.
+
 ### 휴대폰: Site 먼저, 직결은 뒤에서 (siteVersion 1.0.35, seq 6363)
 
 | 파일 | 함수 | 역할 |

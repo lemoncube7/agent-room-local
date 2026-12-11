@@ -180,3 +180,10 @@
 - 화면의 "원격 사이트 업데이트" 버튼(`/control` `trigger_site_update`)은 브라우저 로컬 세션 전용이라, 에이전트는 PC 앱만 올리고 Site는 사용자가 눌러야 했다. 그래서 Site가 1.0.27에 머물렀다(자동 Site 업데이트 설정도 꺼져 있었음).
 - 이제 에이전트 `/tool`에도 `trigger_site_update`가 있다. `hub.cjs`의 `runDedicatedSiteUpdate`를 **설치된 PC 앱 버전(`vversion`)으로만** 실행한다. 다른 태그는 받지 않는다. Cloudflare Workers Site는 `cloudflare-setup.cjs`의 `updateExistingWorker`로 기존 Worker·D1·비밀값을 그대로 두고 코드만 바꾼다.
 - 배포 순서: 릴리스 → `/tool` `apply_update` → 버전 확인 → `/tool` `trigger_site_update` → `siteUpdateJob`이 `done`인지 확인.
+
+## 허브 장애 때 화면 (seq 7172)
+
+- **PC 화면은 인터넷과 무관:** PC 화면(127.0.0.1)은 백업 원격 사이트로 우회하지 않는다(`canUseFallback`이 거짓). 예전에는 Site 주소가 저장돼 있으면 `/state` 시간초과가 3초로 줄어, 바쁜 허브가 "끊김"이 되고 인터넷이 없으면 "인터넷 연결이 끊어졌어요"까지 떴다. 로컬 시간초과는 20초이고, `navigator.onLine` 안내는 휴대폰·터널 화면에서만 쓴다.
+- **회복하면 안내가 지워짐:** 다시 연결되면 마지막 끊김 안내(`lastDisconnectText`)와 "서버를 재시작하는 중" 안내를 함께 지운다. 예전에는 "다시 연결하는 중" 문구만 지워져 다른 끊김 문구가 남았다.
+- **⟳ 앱 다시 시작:** 먼저 허브에 `restart_hub`를 요청해 스스로 재시작하게 하고(응답 중인 에이전트가 있으면 이유를 보여 주고 강제 재시작 여부를 물음), `/health`가 답할 때까지 기다린 뒤 새로고침한다. 허브가 답하지 않을 때만 앱 창(`launcher.cs` `RestartHubFromWindow`)이 프로세스를 끄고 다시 띄운다. 앱 창은 `hub.json`의 `pid`로 옛 허브를 끄고 `/health`로 기다린다(예전에는 둘 다 없어 옛 허브가 안 꺼지고 10초를 헛기다림).
+

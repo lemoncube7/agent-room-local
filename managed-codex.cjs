@@ -490,6 +490,17 @@ function formatLongTurnStatus(elapsedMs,idleMs,step){
   const idleText=idleSec<60?idleSec+'초 전':Math.floor(idleSec/60)+'분 전';
   return '⏱ 장시간 작업 진행 중 ('+mins+'분 경과 · 최근 활동 '+idleText+(step?' · 현재 단계: '+step:'')+')';
 }
+// When the PC sleeps, Date.now() jumps ahead while no timer runs. Counting that gap as silence nudged or killed
+// turns the moment the PC woke up. A tick that comes much later than scheduled shifts the turn clocks by the gap.
+function skipSleepGap(turn,now,checkMs,idleKey){
+  const last=turn.lastTick||now;
+  turn.lastTick=now;
+  const gap=now-last-checkMs;
+  if(gap<Math.max(60000,checkMs*4))return 0;
+  turn.startedWall+=gap;turn[idleKey]+=gap;turn.lastStatusAt+=gap;
+  if(turn.nudgeSentAt)turn.nudgeSentAt+=gap;
+  return gap;
+}
 const IDLE_NUDGE_PROMPT='[Agent Room 무응답 점검] 15분 동안 응답이나 진행 이벤트가 없었습니다. 작업이 아직 진행 중이라면 현재 진행 상황을 짧은 중간출력으로 방에 알리고 작업을 계속 이어가세요. 5분 안에 응답이 없으면 이 턴이 자동 종료됩니다.';
 // @arch 03#무응답-깨우기-및-시간-제한
 // 15분 무응답이면 즉시 죽이지 않고 중간출력·작업 재개 지시를 한 번 보낸 뒤 추가 5분도 무응답일 때만 종료한다(seq 6609).
@@ -703,6 +714,7 @@ function createStreamHost(provider,file,prefix,args,project,session,persistent=f
         const checkEveryMs=Math.max(50,Math.min(15000,Math.floor(Math.min(idleLimitMs,idleGraceMs)/3)));
         turn.killer=setInterval(()=>{
           if(turn.closing||active!==turn)return;
+          skipSleepGap(turn,Date.now(),checkEveryMs,'lastEvent');
           const now=Date.now(), elapsed=now-turn.startedWall, idle=now-turn.lastEvent;
           if(elapsed>maxTurnMs){
             turn.timedOut=true;
@@ -911,6 +923,7 @@ function createAcpHost(file,prefix,project,session,model,effort,options={},onExi
           const acpCheckMs=Math.max(50,Math.min(15000,Math.floor(Math.min(acpIdleLimitMs,acpIdleGraceMs)/3)));
           watchdog=setInterval(()=>{
             if(turn.awaitingApproval>0){turn.lastActivity=Date.now();turn.nudgeSentAt=null;return;}
+            skipSleepGap(turn,Date.now(),acpCheckMs,'lastActivity');
             const now=Date.now(), elapsed=now-turn.startedWall, idle=now-turn.lastActivity;
             if(elapsed>acpMaxTurnMs){
               clearInterval(watchdog);
@@ -1453,4 +1466,4 @@ function discoverModels(project,provider){
   });
 }
 
-module.exports={_buildStreamArgs:(...a)=>buildStreamArgs(...a),_createStreamHost:(...a)=>createStreamHost(...a),_createAcpHost:(...a)=>createAcpHost(...a),_setJudgeHostFactory:fn=>{judgeHostFactory=fn;},_setAgyJudgeCleaner:fn=>{agyJudgeCleaner=fn;},_setAgyJudgeCleanupReporter:fn=>{agyJudgeCleanupReporter=fn;},_judgeTuning:o=>{if(o.gapMs!==undefined)JUDGE_MAX_GAP_MS=o.gapMs;if(o.claudeReuse!==undefined)JUDGE_CLAUDE_REUSE=o.claudeReuse;},runCodex,runWarmTurn,prewarmJudge,runWarmJudge,invalidateWarm,invalidateWarmJudge,closeAllWarm,refreshCodexLimits,refreshAgyLimits,discoverModels,diagnoseCliFailure,cliCommand};
+module.exports={_skipSleepGap:skipSleepGap,_buildStreamArgs:(...a)=>buildStreamArgs(...a),_createStreamHost:(...a)=>createStreamHost(...a),_createAcpHost:(...a)=>createAcpHost(...a),_setJudgeHostFactory:fn=>{judgeHostFactory=fn;},_setAgyJudgeCleaner:fn=>{agyJudgeCleaner=fn;},_setAgyJudgeCleanupReporter:fn=>{agyJudgeCleanupReporter=fn;},_judgeTuning:o=>{if(o.gapMs!==undefined)JUDGE_MAX_GAP_MS=o.gapMs;if(o.claudeReuse!==undefined)JUDGE_CLAUDE_REUSE=o.claudeReuse;},runCodex,runWarmTurn,prewarmJudge,runWarmJudge,invalidateWarm,invalidateWarmJudge,closeAllWarm,refreshCodexLimits,refreshAgyLimits,discoverModels,diagnoseCliFailure,cliCommand};

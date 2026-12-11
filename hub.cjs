@@ -1390,8 +1390,33 @@ function adoptDirectTunnel(port){
   setTimeout(()=>{void checkDirectTunnel();},5000).unref?.();
   return true;
 }
+// cloudflared processes left by a hub that is gone (killed duplicate, crash) keep running detached and keep writing
+// the same log file, so the new tunnel's address was read from the old process's lines (12-11: a 4318 orphan's URL
+// answered 502 and the hub restarted its own tunnel every 6 minutes). Kill every cloudflared that uses our log file
+// before starting a new one.
+function listDirectTunnelPids(){
+  return new Promise(resolve=>{
+    if(process.platform!=='win32')return resolve([]);
+    const ps=path.join(process.env.SystemRoot||'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
+    const script="Get-CimInstance Win32_Process -Filter \"Name='cloudflared.exe'\" | ForEach-Object { [string]$_.ProcessId + ' ' + $_.CommandLine }";
+    require('node:child_process').execFile(ps,['-NoProfile','-NonInteractive','-Command',script],{windowsHide:true,timeout:15000},(error,stdout)=>{
+      if(error)return resolve([]);
+      const needle=tunnelLogFile.toLowerCase();
+      resolve(String(stdout).split(/\r?\n/).filter(line=>line.toLowerCase().includes(needle)).map(line=>Number(line.split(' ')[0])).filter(pid=>pid>0));
+    });
+  });
+}
+let tunnelStarting=false;
+async function killStrayDirectTunnels(){
+  const pids=await listDirectTunnelPids();
+  for(const pid of pids){
+    if(tunnelProc?.pid===pid)continue;
+    try{process.kill(pid);directDiagnostic('남은 터널 프로세스 정리 · PID '+pid);}catch{}
+  }
+  if(pids.length)await new Promise(resolve=>setTimeout(resolve,500));
+}
 function startDirectTunnel(){
-  if(draining||noBackgroundWork)return;
+  if(draining||noBackgroundWork||tunnelStarting)return;
   const cfg=readRemoteConfig();
   if(!directModeEnabled(cfg)){stopDirectTunnel();return;}
   if(tunnelProc)return;
@@ -1399,6 +1424,11 @@ function startDirectTunnel(){
   if(!exe)return;
   const port=server.address()?.port||Number(process.env.ROOM_PORT||4317);
   if(adoptDirectTunnel(port))return;
+  tunnelStarting=true;
+  killStrayDirectTunnels().catch(()=>{}).finally(()=>{tunnelStarting=false;spawnDirectTunnel(exe,port);});
+}
+function spawnDirectTunnel(exe,port){
+  if(draining||tunnelProc||!directModeEnabled(readRemoteConfig()))return;
   try{fs.rmSync(tunnelLogFile,{force:true});}catch{}
   // Detached with a log file instead of a stderr pipe, so the process outlives a restarting hub.
   const child=spawn(exe,['tunnel','--url','http://127.0.0.1:'+port,'--no-autoupdate','--logfile',tunnelLogFile],{cwd:local,windowsHide:true,detached:true,stdio:'ignore'});
@@ -1444,7 +1474,13 @@ function startDirectTunnel(){
 // seq 6335: no direct request reached the PC until an update restarted the tunnel). So the hub calls its own public
 // URL from outside every 2 minutes; Cloudflare answers 502/530 or nothing when the tunnel is gone. After 3 failures
 // in a row the tunnel is killed and the exit handler starts a new one (new URL is published to the Site as usual).
-let tunnelCheckFailures=0, tunnelCheckBusy=false;
+let tunnelCheckFailures=0, tunnelCheckBusy=false, internetDownLogged=false;
+async function internetReachable(){
+  for(const probe of ['https://api.trycloudflare.com/','https://www.cloudflare.com/cdn-cgi/trace']){
+    try{await fetch(probe,{method:'HEAD',redirect:'manual',signal:AbortSignal.timeout(8000)});return true;}catch{}
+  }
+  return false;
+}
 const TUNNEL_CHECK_MS=120000, TUNNEL_CHECK_LIMIT=3;
 async function checkDirectTunnel(){
   if(tunnelCheckBusy||draining||!tunnelProc||!activeTunnelUrl)return;
@@ -1459,7 +1495,14 @@ async function checkDirectTunnel(){
   }catch(error){detail=String(error?.cause?.code||error?.name||error?.message||'error');}
   finally{tunnelCheckBusy=false;}
   if(url!==activeTunnelUrl)return;
-  if(ok){if(tunnelCheckFailures)directDiagnostic('터널 점검 회복 · '+detail);tunnelCheckFailures=0;return;}
+  if(ok){if(tunnelCheckFailures||internetDownLogged)directDiagnostic('터널 점검 회복 · '+detail);tunnelCheckFailures=0;internetDownLogged=false;return;}
+  // When this PC has no internet at all (Wi-Fi drop, sleep), the tunnel is not the problem and a new address could not
+  // be issued anyway; restarting it only burned trycloudflare's rate limit (429). Wait until the internet is back.
+  if(!(await internetReachable())){
+    if(!internetDownLogged)directDiagnostic('인터넷 연결 없음 · 터널 점검을 멈추고 연결이 돌아오기를 기다립니다');
+    internetDownLogged=true;tunnelCheckFailures=0;
+    return;
+  }
   tunnelCheckFailures++;
   directDiagnostic('터널 점검 실패 '+tunnelCheckFailures+'/'+TUNNEL_CHECK_LIMIT+' · '+new URL(url).host+' · '+detail);
   if(tunnelCheckFailures>=TUNNEL_CHECK_LIMIT&&tunnelProc){
@@ -1470,6 +1513,19 @@ async function checkDirectTunnel(){
   }
 }
 setInterval(()=>{void checkDirectTunnel();},TUNNEL_CHECK_MS).unref();
+// @arch 05#장애-상황의-터널-seq-7172
+// After the PC sleeps, every timer fires late at once. Note the wake so time-based checks do not count the sleep as
+// silence, and re-check the tunnel soon (its Cloudflare connection usually died during the sleep).
+let lastWakeTick=Date.now(), wokeAt=0;
+setInterval(()=>{
+  const now=Date.now(), gap=now-lastWakeTick-10000;
+  lastWakeTick=now;
+  if(gap<60000)return;
+  wokeAt=now;
+  directDiagnostic('절전 복귀 감지 · 약 '+Math.round(gap/60000)+'분 멈춰 있었어요');
+  tunnelCheckFailures=0;
+  setTimeout(()=>{void checkDirectTunnel();},20000).unref?.();
+},10000).unref();
 function listDirectUrls(port,cfg){
   if(!cfg?.directKey)return [];
   const urls=[];
@@ -5323,6 +5379,11 @@ const server=http.createServer(async(req,res)=>{
       return respond(200,{rooms:current.rooms.filter(r=>shares.has(r.id)).map(({id,name})=>({id,name})),events,snapshot});
     }catch{return respond(400,{error:'Invalid direct request'});}
   }
+  // Cheap liveness answer for the launcher's restart wait and a second hub's "is 4317 already ours?" check.
+  // /state can take seconds on a large DB, and a slow answer used to start a duplicate hub on 4318.
+  if(isLocal&&req.method==='GET'&&parsedUrl.pathname==='/health'){
+    return res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'}).end(JSON.stringify({app:'agent-room',version,pid:process.pid}));
+  }
   if(req.method==='GET'&&parsedUrl.pathname==='/manifest.webmanifest'){
     return res.writeHead(200,{'Content-Type':'application/manifest+json','Cache-Control':'no-store'}).end(JSON.stringify({
       name:'Agent Room',short_name:'Agent Room',start_url:'/',display:'standalone',
@@ -6020,22 +6081,30 @@ const bindHost=directActiveOnBoot?'0.0.0.0':'127.0.0.1';
 const fallbackPorts=[...Array.from({length:20},(_,i)=>preferredPort+1+i),0];
 let fallbackIndex=0;
 let attemptedPort=preferredPort;
-async function isAgentRoomHub(port){
+// A hub that accepts the connection but is too busy to answer in time is still a hub: answering "no" there is how
+// two hubs ended up running on the same data (4317 slow after a sleep, the new one moved to 4318).
+function probeHubPath(port,pathName,timeoutMs){
   return new Promise(resolve=>{
-    const req=require('node:http').get({host:'127.0.0.1',port,path:'/state?limit=1&logs=0',agent:false,timeout:10000},res=>{
+    const req=require('node:http').get({host:'127.0.0.1',port,path:pathName,agent:false,timeout:timeoutMs},res=>{
       let raw='';
       res.setEncoding('utf8');
       res.on('data',chunk=>{if(raw.length<65536)raw+=chunk;});
-      res.on('end',()=>{
-        try{
-          const body=JSON.parse(raw);
-          resolve(typeof body?.version==='string'&&(body.authRequired===true||Array.isArray(body.rooms)));
-        }catch{resolve(false);}
-      });
+      res.on('end',()=>{let body=null;try{body=JSON.parse(raw);}catch{}resolve({status:res.statusCode,body});});
     });
-    req.on('timeout',()=>{req.destroy();resolve(false);});
-    req.on('error',()=>resolve(false));
+    req.on('timeout',()=>{req.destroy();resolve({timeout:true});});
+    req.on('error',()=>resolve({error:true}));
   });
+}
+async function isAgentRoomHub(port){
+  const health=await probeHubPath(port,'/health',15000);
+  if(health.timeout)return true;
+  if(health.error)return false;
+  if(health.body?.app==='agent-room')return true;
+  if(health.status!==404)return false;
+  // Hubs before /health existed: fall back to /state.
+  const st=await probeHubPath(port,'/state?limit=1&logs=0',30000);
+  if(st.timeout)return true;
+  return typeof st.body?.version==='string'&&(st.body.authRequired===true||Array.isArray(st.body.rooms));
 }
 server.on('error',async error=>{
   if(explicitPort||!attemptedPort||!['EADDRINUSE','EACCES'].includes(error?.code)){logHubFault('listen',error);process.exit(1);}
@@ -6074,7 +6143,7 @@ function onHubListening(){
   const url='http://127.0.0.1:'+server.address().port;
   // Atomic write: the relay and updater read hub.json while the hub may be restarting.
   const hubFile=path.join(local,'hub.json');
-  fs.writeFileSync(hubFile+'.tmp',JSON.stringify({url,token,browserUrl:url+'/?key='+browserKey}),{mode:0o600});
+  fs.writeFileSync(hubFile+'.tmp',JSON.stringify({url,token,browserUrl:url+'/?key='+browserKey,pid:process.pid}),{mode:0o600});
   fs.renameSync(hubFile+'.tmp',hubFile);
   drainOutbox();
   try{migrateGlobalProjectToRooms();}catch(error){console.error('Project migration failed: '+error.message);}
@@ -6088,7 +6157,7 @@ function onHubListening(){
   setInterval(()=>{if(!draining){drainOutbox();dispatchRankings();dispatchEventWaits();dispatchQueuedTurns();dispatchDesktop();mirrorSessionReplies();}},1000).unref();
   setInterval(()=>{try{checkCollabJobs();}catch(error){console.error('collab job check failed',error);}},5000).unref();
   setInterval(()=>{try{
-    const running=[...activeRoomTurns].filter(([participant])=>cliBusy.has(participant)).map(([participant,turn])=>({participant,room:turn.room,inputSeq:turn.seq,lastProgress:Number(readProgress(participant)?.updatedAt)||turn.started}));
+    const running=[...activeRoomTurns].filter(([participant])=>cliBusy.has(participant)).map(([participant,turn])=>({participant,room:turn.room,inputSeq:turn.seq,lastProgress:Math.max(wokeAt,Number(readProgress(participant)?.updatedAt)||turn.started)}));
     supervise.checkStalls(running);
   }catch(error){console.error('supervise stall check failed',error);}},Math.min(60000,supervise.STALL_MS)).unref();
   setInterval(()=>{try{sweepStaleTasks();}catch(error){console.error('stale task sweep failed',error);}},60000).unref();

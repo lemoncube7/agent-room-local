@@ -1074,8 +1074,16 @@ async function control(body,applyState=true){
  }catch(e){err(e instanceof TypeError||e?.name==='TimeoutError'||e?.name==='AbortError'?describeDisconnect(e):e.message);return false;}
 }
 const reconnectText='앱 서버에 다시 연결하는 중이에요. 업데이트나 재시작이 끝나면 자동으로 이어집니다.';
+const restartingText='서버를 재시작하는 중이에요. 곧 자동으로 다시 연결됩니다.';
+// The PC screen talks to the hub on 127.0.0.1, so the internet being down says nothing about the hub there.
+const isLocalScreen=location.hostname==='127.0.0.1'||location.hostname==='localhost';
+let lastDisconnectText='';
 function describeDisconnect(primaryErr,fallbackErr){
- if(typeof navigator!=='undefined'&&navigator.onLine===false)return '내 기기(브라우저)의 인터넷 연결이 끊어졌어요. 네트워크를 확인해 주세요.';
+ lastDisconnectText=describeDisconnectText(primaryErr,fallbackErr);
+ return lastDisconnectText;
+}
+function describeDisconnectText(primaryErr,fallbackErr){
+ if(!isLocalScreen&&typeof navigator!=='undefined'&&navigator.onLine===false)return '내 기기(브라우저)의 인터넷 연결이 끊어졌어요. 네트워크를 확인해 주세요.';
  if(fallbackErr){
   if(/401|403/.test(fallbackErr.message||''))return 'PC 허브 연결이 끊겼고, 백업 원격 사이트 비밀번호 인증도 실패했어요. 설정에서 비밀번호를 확인해 주세요.';
   return 'PC 허브와 원격 사이트 모두 응답하지 않습니다 ('+fallbackErr.message+').';
@@ -1094,6 +1102,7 @@ function saveFallbackCfg(site,pw){
  }catch{}
 }
 function canUseFallback(){
+ if(isLocalScreen)return false; // the backup site is for phones; on the PC it only turned a slow hub into "internet down"
  const c=readFallbackCfg();
  return Boolean(c.site&&c.pw&&/^https:\/\//i.test(c.site)&&!/\.chatgpt\.site\/?$/i.test(c.site));
 }
@@ -1200,7 +1209,12 @@ function update(next){
  if(next.authRequired){err('보안 연결이 필요합니다. Agent Room.exe(또는 start.ps1)로 다시 열어 주세요.');return;}
  if(next.remoteSync?.site)saveFallbackCfg(next.remoteSync.site,undefined);
  if(!fallbackMode)renderUpdateNotice(next.updateProgress);
- if(serverLost){serverLost=false;if(byId('error').textContent===reconnectText)err('');}
+ if(serverLost){
+  serverLost=false;
+  const shown=byId('error').textContent;
+  if(shown===reconnectText||shown===restartingText||(lastDisconnectText&&shown===lastDisconnectText))err('');
+  lastDisconnectText='';
+ }
  if((loadedVersion&&next.version&&next.version!==loadedVersion)||(loadedUiStamp&&next.uiStamp&&next.uiStamp!==loadedUiStamp)){
   sessionStorage.setItem('agentRoomDraft',byId('draft').value);
   if(selected)sessionStorage.setItem('agentRoomSelected',selected);
@@ -1389,22 +1403,44 @@ const devLocalToolsBtn=byId('dev-local-tools-toggle');
 function renderDevLocalTools(on){const btn=byId('dev-local-tools-toggle');if(!btn)return;btn.textContent=on?'켜짐':'꺼짐';btn.setAttribute('aria-pressed',String(on));btn.dataset.on=on?'1':'';}
 if(devLocalToolsBtn)devLocalToolsBtn.onclick=async()=>{const next=devLocalToolsBtn.dataset.on!=='1';devLocalToolsBtn.disabled=true;if(await control({action:'set_app_setting',key:'devLocalTools',value:next}))renderDevLocalTools(next);devLocalToolsBtn.disabled=false;};
 byId('app-settings-close').onclick=()=>byId('app-settings-dialog').close();
+// Wait until the restarted hub answers, then reload. A fixed 1.5 s reload used to land on a hub that was still down.
+async function waitForHubBack(limitMs=40000){
+ const until=Date.now()+limitMs;
+ await new Promise(r=>setTimeout(r,1500));
+ while(Date.now()<until){
+  try{const r=await fetch('/health',{cache:'no-store',signal:AbortSignal.timeout(3000)});if(r.ok)return true;}catch{}
+  await new Promise(r=>setTimeout(r,1000));
+ }
+ return false;
+}
 if(byId('hub-restart-btn'))byId('hub-restart-btn').onclick=async()=>{
  const btn=byId('hub-restart-btn');
  if(!confirm('Agent Room 허브를 지금 재기동할까요?\n(허브가 꺼져 있거나 응답이 없어도 다시 시작합니다)'))return;
  btn.disabled=true;btn.textContent='…';
- if(window.chrome?.webview?.postMessage){
-  try{window.chrome.webview.postMessage('restart_hub');}catch{}
-  setTimeout(()=>{btn.disabled=false;btn.textContent='⟳';},10000);
+ const done=()=>{btn.disabled=false;btn.textContent='⟳';};
+ const saveDraft=()=>{const d=byId('draft')?.value;if(d)sessionStorage.setItem('agentRoomDraft',d);if(selected)sessionStorage.setItem('agentRoomSelected',selected);};
+ // The app window's restart kills the hub process outright, cutting running answers. Ask the hub to restart itself
+ // first (it refuses while agents are answering); use the window's forced restart only when the hub cannot answer.
+ let reply=null;
+ try{
+  const res=await fetch('/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'restart_hub'}),signal:AbortSignal.timeout(8000)});
+  reply={ok:res.ok,data:await res.json().catch(()=>({}))};
+ }catch{}
+ if(reply?.ok){
+  saveDraft();serverLost=true;err(restartingText);
+  if(await waitForHubBack())location.reload();
+  else{err('허브가 다시 켜지지 않았어요. ⟳를 한 번 더 누르면 앱 창이 허브를 강제로 다시 시작합니다.');done();}
   return;
  }
- try{
-  await fetch('/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'restart_hub'})});
-  setTimeout(()=>location.reload(),1500);
- }catch{
-  alert('허브가 이미 종료되어 브라우저에서 직접 재시작할 수 없어요.\nAgent Room.exe 앱 창에서 누르거나 Agent Room.exe를 다시 실행해 주세요.');
-  btn.disabled=false;btn.textContent='⟳';
+ if(reply&&!confirm((reply.data?.error||'허브가 재시작을 거절했어요.')+'\n\n그래도 강제로 다시 시작할까요? 진행 중인 답변은 끊깁니다.')){done();return;}
+ if(window.chrome?.webview?.postMessage){
+  saveDraft();
+  try{window.chrome.webview.postMessage('restart_hub');}catch{}
+  setTimeout(done,20000);
+  return;
  }
+ alert('허브가 응답하지 않아 브라우저에서는 다시 시작할 수 없어요.\nAgent Room.exe 앱 창에서 누르거나 Agent Room.exe를 다시 실행해 주세요.');
+ done();
 };
 byId('hard-reload').onclick=async()=>{
  try{
@@ -1425,7 +1461,7 @@ byId('restart-hub').onclick=async()=>{
   const res=await fetch('/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'restart_hub'})});
   const data=await res.json();if(!res.ok)throw Error(data.error);
   byId('app-settings-dialog').close();
-  serverLost=true;err('서버를 재시작하는 중이에요. 곧 자동으로 다시 연결됩니다.');
+  serverLost=true;err(restartingText);
  }catch(e){err(e instanceof TypeError?reconnectText:e.message);}finally{btn.disabled=false;}
 };
 byId('open-approval-log').addEventListener('click',()=>byId('app-settings-dialog').close());
@@ -2880,7 +2916,8 @@ async function refresh(){
  try{
   const limit=chatLimit+40;
   const target=reqRoom?`/state?room=${encodeURIComponent(reqRoom)}&limit=${limit}&logs=0`:`/state?limit=${limit}&logs=0`;
-  const res=await fetch(target,{signal:AbortSignal.timeout(canUseFallback()?3000:10000)});
+  // A busy hub (big DB, just woke from sleep) can take several seconds; only a phone with a backup site gives up fast.
+  const res=await fetch(target,{signal:AbortSignal.timeout(canUseFallback()?3000:isLocalScreen?20000:10000)});
   if(res.status===401||res.status===403)throw Error('접속 키 또는 인증이 만료되었어요. 발급된 링크로 다시 열어 주세요.');
   if(!res.ok)throw Error('PC 허브 응답 오류 ('+res.status+')');
   const data=await res.json();
