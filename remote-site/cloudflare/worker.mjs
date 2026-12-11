@@ -83,10 +83,11 @@ export default {
 
     // Device sync endpoint uses REMOTE_DEVICE_KEY inside handleRoom.
     if(route==='/api/room/device'){
-      const sendPush=event=>ctx.waitUntil((async()=>{
+      const sendPush=event=>{const pending=(async()=>{
         const owner=await expectedCookieValue(env);
-        if(owner)await sendReplyPush(env.DB,await sha256Hex('push:'+owner),url.origin,event);
-      })().catch(()=>console.warn('Agent Room background push failed')));
+        if(!owner)throw Error('push owner unavailable');
+        return sendReplyPush(env.DB,await sha256Hex('push:'+owner),url.origin,event);
+      })();ctx.waitUntil(pending.catch(()=>console.warn('Agent Room background push failed')));return pending;};
       return handleRoom(request,{...env,onNewReply:sendPush,onNewApproval:item=>sendPush({kind:'approval',id:item.id,room:item.room,name:'허용 요청',text:String(item.name||'에이전트')+' · '+String(item.tool||'승인 대기')}),onNewQuestion:item=>sendPush({kind:'question',id:item.id,room:item.room,name:'질문',text:String(item.question||'답변을 기다리고 있어요.')}),onJobDone:job=>sendPush({kind:'job_done',jobId:job.id,room:job.room,title:job.title})});
     }
 

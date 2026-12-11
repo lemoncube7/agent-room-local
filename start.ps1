@@ -49,7 +49,8 @@ function Get-HubBase {
 function Get-RoomHub {
     foreach ($base in @((Get-HubBase), 'http://127.0.0.1:4317') | Select-Object -Unique) {
         try {
-            $state = Invoke-RestMethod -Uri ($base + '/state') -TimeoutSec 1
+            # A busy hub can take seconds to answer; a 1 s timeout made the launcher start a second hub on 4318.
+            $state = Invoke-RestMethod -Uri ($base + '/state?limit=1&logs=0') -TimeoutSec 10
             if ($state.PSObject.Properties['rooms'] -and $state.PSObject.Properties['members'] -and $state.PSObject.Properties['deliveries']) { return $state }
         } catch { }
     }
@@ -205,7 +206,7 @@ function Start-AgentRoom([string]$projectDir, [bool]$skipSetupIfConfigured = $fa
         $dbErrorFile = Join-Path $localDir 'startup-db-error.txt'
         $startedAt = [DateTime]::UtcNow
         $hub = Start-Process -FilePath $node.Source -ArgumentList ('"' + $hubPath + '"') -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -PassThru
-        for ($attempt = 0; $attempt -lt 15 -and -not (Test-RoomHub); $attempt++) {
+        for ($attempt = 0; $attempt -lt 50 -and -not (Test-RoomHub); $attempt++) {
             if ($hub.HasExited) { break }
             Start-Sleep -Milliseconds 200
         }
@@ -220,7 +221,7 @@ function Start-AgentRoom([string]$projectDir, [bool]$skipSetupIfConfigured = $fa
     Open-AgentRoomClient
 }
 
-$lastProject = if (Test-Path -LiteralPath $lastProjectFile) { (Get-Content -LiteralPath $lastProjectFile -Raw).Trim() } else { '' }
+$lastProject = if (Test-Path -LiteralPath $lastProjectFile) { (Get-Content -LiteralPath $lastProjectFile -Raw -Encoding utf8).Trim() } else { '' }
 $launcherCfg = Read-JsonFile $launcherFile ([pscustomobject]@{ autoOpen = $false })
 
 if (-not $Check -and -not $Setup -and $launcherCfg.autoOpen -and (-not $lastProject -or (Test-Path -LiteralPath $lastProject -PathType Container))) {

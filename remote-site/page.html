@@ -697,7 +697,7 @@ function rjobJobModel(job){
   const itemState=item&&typeof item==='object'?String(item.state||(item.done?'done':item.dropped?'dropped':'open')):'open';
   const reason=item&&typeof item==='object'?String(item.reason||''):'';
   const missing=Boolean(item?.missing)||(itemState==='dropped'&&!reason)||(itemState==='open'&&state==='done');
-  return {text,state:missing?'missing':itemState,reason};
+  return {text,state:missing?'missing':itemState,reason,owner:typeof item?.owner==='string'?item.owner:''};
  });
  const total=items.length||tasks.length;
  const finished=items.length?items.filter(item=>item.state==='done').length:tasks.filter(task=>task.status==='done').length;
@@ -713,7 +713,7 @@ function rjobJobModel(job){
    reassignedTo:task.reassignedTo?rjobName(task.reassignedTo):'',status:task.status,reason:task.reason?String(task.reason):''})),
   total,finished,warnings:[...new Set(warnings)],originalRequest:job.originalRequest?String(job.originalRequest):'',
   closingReport:job.closingReport?rjobText(job.closingReport):'',
-  architecture:Array.isArray(job.architecture)?job.architecture.filter(item=>item&&typeof item==='object'):[],at:job.doneAt||job.startedAt||0};
+   architecture:Array.isArray(job.architecture)?job.architecture.filter(item=>item&&typeof item==='object'):[],summarySeq:job.summarySeq||0,at:job.doneAt||job.startedAt||0};
 }
 function rjobTaskModel(task){
  const blocked=task.execution_state==='blocked'||task.execution_state==='failed';
@@ -799,7 +799,7 @@ function rjobFillSheet(model){
   const list=document.createElement('ul');list.className='rjob-check';
   for(const item of model.items){
    const line=document.createElement('li');line.dataset.state=item.state;
-   line.textContent=(rjobItemMarks[item.state]||'○')+' '+item.text+(item.reason?' ('+item.reason+')':'');
+   line.textContent=(rjobItemMarks[item.state]||'○')+' '+item.text+(item.owner?' · 담당 '+item.owner:'')+(item.reason?' ('+item.reason+')':'');
    list.append(line);
   }
   box.append(rjobSection('체크리스트',list,true));
@@ -819,6 +819,14 @@ function rjobFillSheet(model){
   box.append(dl);
  }
  if(model.closingReport)box.append(rjobSection('종료 보고',rjobNode('p','rjob-text',model.closingReport),true));
+  if(model.summarySeq){
+   const go=rjobNode('button','','정리 메시지로 이동');go.type='button';
+   go.onclick=()=>{
+    const target=[...historyView.querySelectorAll('[data-message-seq]')].find(item=>item.dataset.messageSeq===String(model.summarySeq));
+    if(!target){statusLine.textContent='정리 메시지가 현재 불러온 대화에 없어요. 이전 대화를 불러와 주세요.';return;}
+    closeRjobSheet();if(mobileView())openMobilePane('chat');target.scrollIntoView({block:'center',behavior:'smooth'});
+   };box.append(go);
+  }
  if(model.architecture.length){
   const wrap=rjobNode('div','rjob-arch');
   for(const item of model.architecture){
@@ -1009,7 +1017,7 @@ function renderPanel(){
  const buildLimitsBox=(parsedLimits,updatedAt)=>{
   const lb=document.createElement('div');lb.className='act-limits'+(ringLimitStyle?' ring':'');
   for(const {k,w,raw,ms,expired,rem} of parsedLimits){
-   const reset=expired?'초기화됨':fmtReset(raw).replace(/\s*초기화$/,'').replace(/^(\d+)\.\s*(\d+)\.\s*/,'$1/$2 ');
+   const reset=expired?'초기화됨':(fmtReset(raw).replace(/\s*초기화$/,'').replace(/^(\d+)\.\s*(\d+)\.\s*/,'$1/$2 ')||(w.retry_at?'시각 미확인':''));
    const hoursLeft=!expired&&Number.isFinite(ms)?(ms-Date.now())/3600000:0;
    const isWeekly=/seven_day|secondary|weekly/i.test(k);
    const totalHours=isWeekly?168:5;
@@ -1265,6 +1273,7 @@ function renderEventsView(events,busy,preserveScroll=false){
    const history=document.createElement('details');
    history.className='remote-delivery'+(isOwn?' own':'');
    history.dataset.command=String(event.commandId||event.seq);
+   history.dataset.messageSeq=String(event.seq);
    history.open=expandedDeliveries.has(history.dataset.command);
    const primary=dels.filter(step=>step.priority===1);
    const current=primary[0];

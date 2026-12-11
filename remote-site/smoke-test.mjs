@@ -197,6 +197,15 @@ assert.equal(fixedPage.headers.get('referrer-policy'),'no-referrer');
 const fixedHtml=await fixedPage.text();
 assert.match(fixedHtml,/Snapshot message/);
 assert.doesNotMatch(fixedHtml,/capture\.png|Reply B|test attachment/);
+const longMessages=Array.from({length:4100},(_,i)=>({seq:i+1,name:'Long test',text:'Message '+(i+1)+' '+('x'.repeat(1000)),created:'2026-01-01'}));
+const longShareResponse=await shareCall({action:'create',room:B,mode:'fixed',through:4100,messages:longMessages});
+assert.equal(longShareResponse.status,200,'conversations over 500 messages and 1MB are supported');
+const longShare=await longShareResponse.json();
+assert.equal(db.prepare('SELECT count(*) n FROM public_share_messages WHERE share_id=?').get(longShare.id).n,4100,'all messages remain available');
+assert.match(await (await publicView(longShare.id)).text(),/Message 4100/);
+const older=await handlePublicShare(new Request(origin+'/share/'+longShare.id+'?before=4001'),env);
+assert.match(await older.text(),/Message 4000/);
+await shareCall({action:'revoke',room:B,id:longShare.id});
 await exchange(rooms,[
  {room:B,seq:97,name:'Private author',text:'Private status',created:'2026-01-01'},
  {room:A,seq:98,name:'Agent',text:'Another room',shareName:'Agent',shareText:'Other public room',created:'2026-01-01'},
@@ -384,6 +393,19 @@ console.log('Passed: host loss, concurrent election, returning host, stable offl
   assert.equal(pushes.length,1,'repeated sync emits one job completion');
   await sync(n2,[{id:D,name:'PC2 room'}],[],{jobs:[{...job2,summarySeq:52}]});
   assert.equal(pushes.length,2,'same job number in another room has a separate notification');
+  let attempts=0;
+  env.onJobDone=async()=>{attempts++;if(attempts===1)return {accepted:0,failed:1};return {accepted:1,failed:0};};
+  const retryJob={id:43,room:C,title:'retry',summarySeq:53};
+  assert.equal((await sync(n1,[{id:C,name:'PC1 room'}],[],{jobs:[retryJob]})).retryJobPush,true);
+  assert.equal((await sync(n1,[{id:C,name:'PC1 room'}],[],{jobs:[retryJob]})).retryJobPush,undefined);
+  await sync(n1,[{id:C,name:'PC1 room'}],[],{jobs:[retryJob]});
+  assert.equal(attempts,2,'failed completion push retries on a later sync and stops after acceptance');
+  let partialAttempts=0;
+  env.onJobDone=async()=>{partialAttempts++;return {accepted:1,failed:1};};
+  const partialJob={id:44,room:C,title:'partial',summarySeq:54};
+  await sync(n1,[{id:C,name:'PC1 room'}],[],{jobs:[partialJob]});
+  await sync(n1,[{id:C,name:'PC1 room'}],[],{jobs:[partialJob]});
+  assert.equal(partialAttempts,1,'partial delivery does not duplicate pushes to successful subscribers');
   delete env.onJobDone;
  assert.deepEqual(view.snapshot.directLinks,[],'no direct link while two PCs are live');
  assert.equal((await (await call('browser?room='+D,browser)).json()).events[0].text,'from pc2','same seq from another PC is kept');

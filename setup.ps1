@@ -19,9 +19,42 @@ $bridgePath = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot 'bridge.cjs'))
 $claudePath = Join-Path $projectPath '.mcp.json'
 $codexPath = Join-Path $projectPath '.codex/config.toml'
 $utf8 = New-Object Text.UTF8Encoding($false)
-$node = Get-Command node -ErrorAction Stop
-$major = [int]((& $node.Source -p "process.versions.node.split('.')[0]") | Select-Object -First 1)
-if ($major -lt 24) { throw 'Agent Room requires Node.js 24 or newer.' }
+try { [Console]::OutputEncoding = $utf8 } catch { }
+if ($env:HTTP_PROXY -or $env:HTTPS_PROXY -or $env:http_proxy -or $env:https_proxy) {
+  $np = @($env:NO_PROXY, $env:no_proxy) | Where-Object { $_ } | Select-Object -First 1
+  if ($np -notmatch '(^|,)127\.0\.0\.1(,|$)') {
+    $env:NO_PROXY = if ($np) { "$np,127.0.0.1,localhost" } else { '127.0.0.1,localhost' }
+    $env:no_proxy = $env:NO_PROXY
+  }
+}
+$nodeCandidates = New-Object System.Collections.Generic.List[string]
+$seenNode = New-Object System.Collections.Generic.HashSet[string]([StringComparer]::OrdinalIgnoreCase)
+$addNode = {
+  param([string]$p)
+  if (-not [string]::IsNullOrWhiteSpace($p) -and (Test-Path -LiteralPath $p -PathType Leaf) -and $seenNode.Add($p)) {
+    [void]$nodeCandidates.Add($p)
+  }
+}
+foreach ($cmd in @(Get-Command node.exe -All -ErrorAction SilentlyContinue)) { & $addNode $cmd.Source }
+foreach ($dir in ((@([Environment]::GetEnvironmentVariable('Path','Machine'), [Environment]::GetEnvironmentVariable('Path','User')) -join ';') -split ';')) {
+  $d = $dir.Trim().Trim('"')
+  if ($d) { & $addNode (Join-Path $d 'node.exe') }
+}
+foreach ($p in @(
+  $(if ($env:ProgramFiles) { Join-Path $env:ProgramFiles 'nodejs\node.exe' }),
+  $(if (${env:ProgramFiles(x86)}) { Join-Path ${env:ProgramFiles(x86)} 'nodejs\node.exe' }),
+  $(if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Programs\nodejs\node.exe' }),
+  $(if ($env:NVM_SYMLINK) { Join-Path $env:NVM_SYMLINK 'node.exe' })
+)) { & $addNode $p }
+$node = $null; $major = 0
+foreach ($cand in $nodeCandidates) {
+  try {
+    $m = [int]((& $cand -p "process.versions.node.split('.')[0]" 2>$null) | Select-Object -First 1)
+    if ($m -ge 24) { $node = [pscustomobject]@{ Source = $cand }; $major = $m; break }
+    if ($m -gt $major) { $major = $m }
+  } catch { }
+}
+if (-not $node) { throw 'Agent Room requires Node.js 24 or newer.' }
 
 $wantedClaude = [pscustomobject]@{ command='node'; args=@($bridgePath,'claude') }
 $argsJson = ConvertTo-Json -InputObject @($bridgePath.Replace('\','/'),'codex') -Compress
@@ -56,7 +89,7 @@ function Sync-ClaudeMcp($file,$writeChanges) {
     $val = $existing.Value
     $isExact = $val.command -ceq 'node' -and (($val.args -join '|') -ceq ($wantedClaude.args -join '|'))
     if ($isExact) { return $true }
-    $isOtherBridge = $val.command -eq 'node' -and $val.args -and $val.args.Count -ge 1 -and ($val.args[0] -like '*bridge.cjs') -and (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $val.args[0]) 'hub.cjs') -PathType Leaf)
+    $isOtherBridge = $val.command -eq 'node' -and $val.args -and $val.args.Count -ge 1 -and ($val.args[0] -like '*bridge.cjs')
     if (-not $isOtherBridge) {
       throw "Existing Claude agent-room config differs in $file. Review it before applying setup."
     }
@@ -81,13 +114,20 @@ function Sync-CodexMcp($file,$writeChanges,$trustDir=$null) {
   $hasManaged = $norm.Contains($managedBlock)
   $oldBlockMatch = [regex]::Match($norm, '(?ms)^# Agent Room setup begin\n.*?^# Agent Room setup end\n?')
   $remainder = if ($oldBlockMatch.Success -and -not $hasManaged) { $norm.Remove($oldBlockMatch.Index, $oldBlockMatch.Length) } else { $norm }
-  $hasOtherAgentRoom = [regex]::IsMatch($remainder,'(?m)^\s*\[mcp_servers\.(?:agent-room|"agent-room"|''agent-room'')\s*\]')
+  $otherMatch = [regex]::Match($remainder, '(?ms)^[ \t]*\[mcp_servers\.(?:agent-room|"agent-room"|''agent-room'')\s*\][^\n]*(?:\n|$)(?:(?![ \t]*\[(?!mcp_servers\.(?:agent-room|"agent-room"|''agent-room'')\.))[^\n]*(?:\n|$))*')
+  $hasOtherAgentRoom = $otherMatch.Success
+  $isOtherBridge = $false
   if ($hasOtherAgentRoom -and -not $hasManaged) {
-    throw "Existing Codex agent-room config differs in $file. Review it before applying setup."
+    $sec = $otherMatch.Value
+    $isOtherBridge = ($sec -match '(?m)^\s*command\s*=\s*["'']node["'']') -and ($sec -match '(?m)^\s*args\s*=\s*\[[^\]]*bridge\.cjs')
+    if (-not $isOtherBridge) {
+      throw "Existing Codex agent-room config differs in $file. Review it before applying setup."
+    }
+    $remainder = $remainder.Remove($otherMatch.Index, $otherMatch.Length)
   }
   $needsTrust = $trustDir -and -not [regex]::IsMatch($norm, ('(?mi)^\s*\[projects\.' + [regex]::Escape("'$trustDir'") + '\s*\]')) -and -not [regex]::IsMatch($norm, ('(?mi)^\s*\[projects\.' + [regex]::Escape('"' + $trustDir.Replace('\','\\') + '"') + '\s*\]'))
   if ((-not $hasManaged -or $needsTrust) -and $writeChanges) {
-    $next = if ($oldBlockMatch.Success -and -not $hasManaged) { $remainder.TrimEnd() } else { $raw.TrimEnd() }
+    $next = if (($oldBlockMatch.Success -or $isOtherBridge) -and -not $hasManaged) { $remainder.TrimEnd() } else { $raw.TrimEnd() }
     if (-not $hasManaged) { $next = if ($next) { $next + "`n`n" + $managedBlock } else { $managedBlock } }
     if ($needsTrust) { $next = if ($next) { $next + "`n`n[projects.'$trustDir']`ntrust_level = `"trusted`"" } else { "[projects.'$trustDir']`ntrust_level = `"trusted`"" } }
     Save-Config $file ($next + "`n")
@@ -188,10 +228,32 @@ function Get-VerifiedHub {
     return $true
   } catch { return $false }
 }
+function Start-DetachedHub {
+  $hubScript = Join-Path $PSScriptRoot 'hub.cjs'
+  $inJob = $false
+  try {
+    Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class ArSetupJob { [DllImport("kernel32.dll")] public static extern bool IsProcessInJob(IntPtr h, IntPtr j, out bool r); }' -ErrorAction Stop
+    [void][ArSetupJob]::IsProcessInJob([Diagnostics.Process]::GetCurrentProcess().Handle, [IntPtr]::Zero, [ref]$inJob)
+  } catch { }
+  if ($inJob) {
+    $tn = 'AgentRoomSetupHub_' + [guid]::NewGuid().ToString('N').Substring(0,8)
+    try {
+      $conhost = Join-Path $env:SystemRoot 'System32\conhost.exe'
+      $act = New-ScheduledTaskAction -Execute $conhost -Argument ('--headless "' + $node.Source + '" "' + $hubScript + '"') -WorkingDirectory $PSScriptRoot
+      $set = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+      Register-ScheduledTask -TaskName $tn -Action $act -Settings $set -Force | Out-Null
+      Start-ScheduledTask -TaskName $tn
+      for ($i = 0; $i -lt 40 -and -not (Get-VerifiedHub); $i++) { Start-Sleep -Milliseconds 250 }
+      if (Get-VerifiedHub) { return $null }
+    } catch { }
+    finally { Unregister-ScheduledTask -TaskName $tn -Confirm:$false -ErrorAction SilentlyContinue }
+  }
+  return (Start-Process -FilePath $node.Source -ArgumentList ('"' + $hubScript + '"') -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -PassThru)
+}
 if ($Connect -and -not (Get-VerifiedHub)) {
-  $hub = Start-Process -FilePath $node.Source -ArgumentList ('"' + (Join-Path $PSScriptRoot 'hub.cjs') + '"') -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -PassThru
-  for($attempt=0;$attempt -lt 12 -and -not (Get-VerifiedHub);$attempt++){
-    if($hub.HasExited){break}
+  $hub = Start-DetachedHub
+  for($attempt=0;$attempt -lt 40 -and -not (Get-VerifiedHub);$attempt++){
+    if($hub -and $hub.HasExited){break}
     Start-Sleep -Milliseconds 250
   }
   if(-not (Get-VerifiedHub)){throw 'The selected installation did not start its hub. Check whether another Agent Room installation is already running.'}
@@ -262,7 +324,7 @@ foreach ($wvKey in 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F30
     webview2_sdk = $hasSdk
     webview2_runtime = $hasRuntime
     open_mode = $currentOpenMode
-    runtime_install_hint = if(-not $hasRuntime){'winget install --id Microsoft.EdgeWebView2Runtime --silent'}else{$null}
+    runtime_install_hint = if(-not $hasRuntime){'winget install --id Microsoft.EdgeWebView2Runtime --exact --accept-source-agreements --accept-package-agreements --silent'}else{$null}
   }
   hub_command = "node `"$(Join-Path $PSScriptRoot 'hub.cjs')`""
   existing_claude_session = 'From the project folder: claude --resume <session-id> --dangerously-load-development-channels server:agent-room'

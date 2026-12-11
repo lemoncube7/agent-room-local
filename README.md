@@ -48,18 +48,20 @@ node bridge.cjs say --code <대화코드> "보낼 메시지" --as "외부 세션
 
 ---
 
-## 설치·설정을 맡은 GPT/Codex
+## 설치·설정을 맡은 AI (Codex · Claude Code · Antigravity)
 
 공식 Windows ZIP에서는 아래 PowerShell·Node 명령을 압축 해제 폴더의 `app` 안에서 실행한다. `Agent Room.exe`는 압축 해제 폴더 맨 위에 있다. 소스 체크아웃에서는 저장소 루트에서 실행한다.
 
-사용자가 설치나 초기 설정을 요청하면 아래 절차를 **순서대로 빠짐없이** 실행한다. 요청 범위에 맞춰 기존 설치와 데이터를 재사용하고, **각 단계의 종료 코드가 `0`인지와 실제 동작 결과를 확인한 뒤** 보고한다.
+사용자가 설치·복구·초기 설정을 요청하면 **중간 확인 핑퐁 없이** 아래 절차를 스스로 끝까지 완주한다. 문제(포트 충돌, 깨진 구 `agent-room` MCP 경로, OneDrive 회피, 비데몬 허브 종료, 다중 세션 모호)는 AI가 직접 조사·복구·재시도해 해결하고, **각 단계의 종료 코드가 `0`인지와 실제 동작 결과를 확인한 뒤** 한 번에 보고한다.
 
-> **필수 완료 체크리스트 (건너뛰기 금지):**
+> **자율 실행 및 필수 완료 체크리스트 (건너뛰기 금지):**
+> - **핑퐁 금지:** 중간에 "진행할까요?"·"명령어를 실행해 주세요"로 묻지 않는다. 계정 로그인·패스워드·UAC 승인처럼 사람 손이 꼭 필요한 단계만 한 번에 묶어 요청하고, 사용자가 마쳤다고 하면 추가 확인 없이 끝까지 완료한다.
+> - **직접 복구:** 구 폴더/깨진 `*bridge.cjs` MCP 항목은 `setup.ps1`이 백업 후 안전하게 갱신한다(다른 MCP 설정은 보존). `setup.ps1 -Connect` 뒤 `doctor`가 `ECONNREFUSED`면 `node hub.cjs`를 데몬으로 직접 띄워 재실행한다. `adopt-self`가 다중 세션으로 모호(`ambiguous_session`)하면 본인 세션 ID를 `--session <세션ID>`로 바로 넘긴다. CLI/Git/WebView2 설치는 `--accept-source-agreements --accept-package-agreements` 등 비대화형 플래그를 붙인다.
 > 1. `setup.ps1` 실행 및 허브 기동 확인
 > 2. `node setup-check.cjs doctor` 통과(종료 코드 `0`) — 실패 항목은 모두 해결 후 재실행
 > 3. `node setup-check.cjs test-message --provider <사용할CLI>` 통과 — 실제 AI 답변 수신 확인
 > 4. `node setup-check.cjs adopt-self --provider <사용할CLI>` 실행 — **설치 담당 AI 자신을 `사용 길잡이` 방에 등록**
-> 5. 완료 보고 후 `사용 길잡이` 방에서 아래 **A → B → C 튜토리얼 진행 여부**를 사용자에게 반드시 질문
+> 5. 완료 보고 후 `사용 길잡이` 방에서 아래 **A → B → C 튜토리얼 진행 여부**를 한 번에 제시
 
 1. 접근 가능한 Windows PC에서 기존 설치의 `VERSION`과 `local/`, 현재 작업 프로젝트, Node.js 24 이상, 사용할 CLI를 확인한다. 신규 설치라면 [GitHub Releases](https://github.com/lemoncube7/agent-room-local/releases)의 Windows ZIP과 함께 제공되는 SHA-256을 확인한 뒤 쓰기 가능한 폴더에 푼다. 기존 설치 업데이트는 앱의 업데이트 경로를 사용한다.
 2. **필수:** 설치 폴더에서 `setup.ps1`을 실행한다. 아래 명령의 프로젝트 경로를 실제 경로로 바꾸고, 설정을 적용하기 전에 검사만 요청받았다면 첫 번째 명령을 쓴다. 기존 대화와 `local/`은 보존하고, 전역 MCP 등록이나 프로젝트 신뢰 추가는 사용자가 요청한 경우에만 한다.
@@ -93,22 +95,24 @@ node bridge.cjs say --code <대화코드> "보낼 메시지" --as "외부 세션
 5. 원격 연결 요청은 [원격 연결 실행 절차](REMOTE-SETUP.md#원격-연결-작업을-맡은-gptcodex)를 따른다. Windows 접근이나 CLI 로그인이 필요한 경우에는 완료한 단계와 사용자에게 필요한 동작을 알린다.
 
 ```powershell
+# 사전 검사만 요청받은 경우:
 powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -Project 'E:\my-project' -Test
+# 바로 적용·검증할 경우(적용과 테스트를 한 번에 실행):
 powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -Project 'E:\my-project' -Apply -SelectProject -Connect -Test
 node setup-check.cjs doctor
 node setup-check.cjs test-message --provider codex
-node setup-check.cjs adopt-self --provider codex
+node setup-check.cjs adopt-self --provider codex --session <필요 시 본인 세션ID>
 ```
 
 - `-SelectProject`를 넣으면 `local/project.txt`에 기본 프로젝트가 저장되어 앱을 열 때 프로젝트 선택 창을 건너뜁니다. 전역 MCP까지 함께 등록하려면 `-Global`을 추가합니다.
-- **네이티브 앱 창 준비:** `setup.ps1` 출력의 `native_window`에서 `Agent Room.exe`·`webview2/` SDK·WebView2 런타임 준비 여부를 확인할 수 있습니다. 런타임이 없으면 `winget install --id Microsoft.EdgeWebView2Runtime --silent`로 설치하고, 실행 방식은 `-OpenMode window` 또는 `-OpenMode browser`로 지정할 수 있습니다.
+- **네이티브 앱 창 준비:** `setup.ps1` 출력의 `native_window`에서 `Agent Room.exe`·`webview2/` SDK·WebView2 런타임 준비 여부를 확인할 수 있습니다. 런타임이 없으면 `winget install --id Microsoft.EdgeWebView2Runtime --exact --accept-source-agreements --accept-package-agreements --silent`로 설치하고, 실행 방식은 `-OpenMode window` 또는 `-OpenMode browser`로 지정할 수 있습니다.
 - **설정 파일 위치:** Codex는 프로젝트의 `.codex/config.toml`, Claude Code는 `.mcp.json`, 앱 상태·선택된 프로젝트는 `local/` 폴더에 저장됩니다. Antigravity(`agy`)는 허브가 CLI를 직접 실행하므로 별도 프로젝트 설정 파일이 필요 없습니다.
 - **허브 API로 첫 방을 구성할 때:** 설치 폴더의 `local/hub.json`에서 `url`, `token`, `browserUrl`을 읽어 로컬 요청에만 사용한다. `GET /state`는 `Authorization: Bearer <token>`으로 조회한다. `POST /control`은 `browserUrl`을 먼저 열어 받은 `agent_room` 세션 쿠키와 `Origin: <url>`, `Content-Type: application/json`을 사용한다. 자동화 클라이언트는 같은 쿠키 세션을 유지한다. 키·토큰·쿠키를 출력하지 않는다.
   - 방 생성은 `{"action":"create","name":"테스트 방"}`을 보내고 응답의 `createdRoom`을 사용한다.
   - 에이전트 생성은 `{"action":"new_agent","room":"<createdRoom>","provider":"codex"}`를 보낸다. 확인한 CLI에 따라 `codex`, `claude`, `agy` 중 하나를 사용한다.
   - 에이전트가 준비되면 `{"action":"user_message","room":"<createdRoom>","text":"파일은 수정하지 말고 한 줄로 인사해 주세요."}`를 보내고 인증된 `/state`에서 해당 방의 새 답변을 확인한다.
 
-같은 프로젝트에서 다시 실행해도 MCP 등록은 중복되지 않습니다. 이전 설치 경로를 가리키는 Agent Room 항목은 설정 파일을 백업한 뒤 새 경로로 갱신합니다. 그 밖의 기존 항목과 충돌하면 확인을 요청합니다.
+같은 프로젝트에서 다시 실행해도 MCP 등록은 중복되지 않습니다. 이전 설치나 깨진 경로(`*bridge.cjs`)를 가리키는 `agent-room` 항목은 설정 파일을 백업한 뒤 새 경로로 자동 갱신하며, 그 밖의 기존 MCP 설정(`other-tool` 등)은 그대로 보존합니다. `bridge.cjs`가 아닌 완전히 다른 커스텀 `agent-room` 설정과 충돌할 때만 확인을 요청합니다.
 
 `-Test`의 CLI 검사는 실행 파일이 응답하는지와 격리 연결 테스트를 확인합니다. 실제 로그인 및 모델 응답은 첫 메시지로 확인합니다. 해결되지 않은 오류는 버전과 실패 단계, 시도한 조치를 민감한 정보 없이 보고합니다. 공개 [이슈](https://github.com/lemoncube7/agent-room-local/issues) 등록은 사용자가 승인한 경우에 진행합니다.
 

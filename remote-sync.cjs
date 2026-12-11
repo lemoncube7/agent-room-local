@@ -64,6 +64,7 @@ async function main(){
   if(!/^[0-9a-f-]{8,64}$/.test(node)){node=require('crypto').randomUUID();try{fs.writeFileSync(nodePath,JSON.stringify({node}));}catch{}}
   function save(){try{const temp=cursorPath+'.tmp';fs.writeFileSync(temp,JSON.stringify(cursor));fs.renameSync(temp,cursorPath);}catch(error){console.error('Remote cursor save failed: '+error.message);}}
   let acknowledged=[],lastError='',lastSyncKey='',lastHeartbeat=0,lastUrgentKey='';
+  let retryJobPushAt=0;
   let consecutiveFailures=0;
   const controlResults=new Map();
   console.log('Remote relay enabled. Room selection is controlled in Agent Room.');
@@ -71,7 +72,7 @@ async function main(){
     let waitMs=2000;
     try{
       const hub=readHub();
-      const state=await request(hub.url+'/state?share=1',{headers:{Authorization:'Bearer '+hub.token}});
+      const state=await request(hub.url+'/state?share=1&limit=1000',{headers:{Authorization:'Bearer '+hub.token}});
       if(roomName&&!initialRoom){
         const matches=state.rooms.filter(room=>room.name===roomName||room.id===roomName);
         if(matches.length!==1){console.error('Choose exactly one room by its name or ID.');process.exitCode=1;return;}
@@ -118,15 +119,18 @@ async function main(){
       // skip status-only uploads and send a heartbeat once a minute. New messages still go up immediately.
       const directQuiet=Date.now()-(state.directSeenAt||0)<30000;
       const heartbeatDue=Date.now()-lastHeartbeat>=(directQuiet?60000:15000);
-      if((!stateChanged||(directQuiet&&!urgentChanged))&&!messages.length&&!acknowledged.length&&!heartbeatDue){
+      const retryJobPush=retryJobPushAt>0&&Date.now()>=retryJobPushAt;
+      if(!retryJobPush&&(!stateChanged||(directQuiet&&!urgentChanged))&&!messages.length&&!acknowledged.length&&!heartbeatDue){
         await wait(anyBusy?2000:5000);
         continue;
       }
-      const payloadMeta=stateChanged
+      const payloadMeta=stateChanged||retryJobPush
         ?{rooms,legacyRoom:initialRoom,acknowledged,snapshot,node}
         :{rooms,legacyRoom:initialRoom,acknowledged,heartbeat:true,node};
       const {batch,body}=buildRelayBatch(messages,payloadMeta);
       const response=await request(relay,post(headers,body));
+      if(response.retryJobPush===true)retryJobPushAt=Date.now()+30000;
+      else if(payloadMeta.snapshot)retryJobPushAt=0;
       lastSyncKey=syncKey;
       lastUrgentKey=urgentKey;
       lastHeartbeat=Date.now();

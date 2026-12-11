@@ -27,6 +27,27 @@ exports.discoverModels=async()=>[];
 exports.cliCommand=()=>null;
 exports.runCodex=async(project,prompt,session)=>{
   const p=String(prompt);
+  if(p.includes('Message to judge: MENTION-UNIT'))return {id:'judge',reply:JSON.stringify({ranks:[{name:'클로드',rank:1},{name:'검토자',rank:0}]})};
+  if(p.includes('MENTION-UNIT')&&!p.includes('You are the response-priority judge')){
+    const fixture=${JSON.stringify(path.join(root,'mention-fixture'))};
+    if(require('node:fs').existsSync(fixture)){
+      require('node:fs').unlinkSync(fixture);
+      return {id:session||'t',reply:'수정했습니다. 이제 @검토자, MENTION-FOLLOW-UP 확인해 주세요.\\n[[DONE]]'};
+    }
+    if(p.includes('MENTION-FOLLOW-UP'))return {id:session||'t',reply:'MENTION-WOKE-REVIEWER\\n[[DONE]]'};
+  }
+  if(p.includes('DIRECT-UNIT')){
+    if(p.includes('Message to judge: DIRECT-UNIT'))return {id:'judge',reply:JSON.stringify({ranks:[{name:'클로드',rank:1},{name:'검토자',rank:1},{name:'바로 실행',rank:1}],coordinate:true,coordinateMode:'work',direct:['바로 실행'],workItems:[{text:'세 작업 검증',owner:'클로드'}]})};
+    if(p.includes('각 항목의 실제 결과와 확인 근거를 확인하고 check_item으로 기록하세요.'))return {id:session||'t',reply:'[[ITEM: 1 done: fixture execution evidence]]\\nreview recorded'};
+    if(p.includes('Agent Room coordination turn:'))return {id:session||'t',reply:JSON.stringify({note:'[AGREED]',files:[],work:true})};
+    if(session===require('node:fs').readFileSync(${JSON.stringify(path.join(root,'direct-session'))},'utf8')){
+      const gate=${JSON.stringify(path.join(root,'allow-direct-finish'))};
+      for(let n=0;n<150&&!require('node:fs').existsSync(gate);n++)await new Promise(r=>setTimeout(r,200));
+    }
+    return {id:session||'t',reply:'DIRECT-UNIT work done'};
+  }
+  if(p.includes('You are the response-priority judge')&&p.includes('AUTO-UNIT'))return {id:'judge',reply:JSON.stringify({ranks:[{name:'클로드',rank:1},{name:'검토자',rank:0}],workItems:[{text:'자동 요구 A',owner:'클로드'},{text:'자동 요구 B',owner:'검토자'}]})};
+  if(p.includes('AUTO-UNIT')&&p.includes('Compare the proposed checklist')&&p.includes('담당 클로드'))return {id:session||'t',reply:'[[ITEM: 1 done]]\\nAUTO-CHECKLIST-SEEN'};
   if(p.includes('UNIT-STEP1'))return {id:session||'t',reply:'[[CHECKLIST: 잘림 수정 ;; 카드 UI ;; 평가 세트]]\\n[[ITEM: 1 done]]\\n[[ITEM: 2 dropped]]\\n[[ARCH: 06 | 단위 카드 | 카드에 체크리스트 표시 | index.html | flowchart LR\\\\n  A[요청] --> B[카드]]]\\n1단계 답-UNIT'};
   if(p.includes('UNIT-STEP2'))return {id:session||'t',reply:'[[ITEM: 2 dropped: 시간 부족]]\\n[[CLOSE: 1 완료 / 3 못 함 / 2 축소]]\\n2단계 답-UNIT'+(p.includes('Original user request')?' PINNED':'')};
   if(p.includes('DECIDE-STEP1'))return {id:session||'t',reply:'[[DECISION: 안함 | 이름 호출 바로 전달 | 예외가 많다 | 판정이 느려지면]]\\n[[DECISION: 방향 | 사용자 수고 최소 | 빨리보다 덜 귀찮게]]\\n결정 답-1'};
@@ -73,7 +94,7 @@ async function main(){
     assert.deepEqual(card.checklist.map(i=>[i.state,i.missing]),[['done',false],['dropped',true],['open',true]]);
     assert.equal(card.architecture.length,1);
     assert.equal(card.architecture[0].diagram,'flowchart LR\n  A[요청] --> B[카드]');
-    assert.deepEqual(card.warnings,['누락 2건','종료 보고 없음']);
+    assert.deepEqual(card.warnings,['누락 2건','완료 근거 없음 1건','종료 보고 없음']);
     // 두 번째 턴: 같은 요청의 후속(에이전트 메시지에 relay_root가 걸린 경우)으로 이유를 달고 닫는다.
     const firstSeq=db.prepare('SELECT seq FROM messages WHERE room=? AND body=?').get(room,request).seq;
     await control({action:'user_message',room,text:'UNIT-STEP2 마무리'});
@@ -99,6 +120,35 @@ async function main(){
     assert.match(decisions,/## 방향성\n\n- \*\*사용자 수고 최소\*\* — 빨리보다 덜 귀찮게/);
     await control({action:'user_message',room,text:'DECIDE-STEP2 다음 일'});
     await until(()=>reply('결정 답-2 SEEN'),'decisions block in the next prompt');
+    const reviewer=randomUUID();
+    db.prepare("INSERT INTO members(id,room,name,state) VALUES(?,?,'검토자','approved')").run(reviewer,room);
+    db.prepare("INSERT INTO cli_sessions(member,project,provider,thread,permission_profile) VALUES(?,?,'claude',?,'dev')").run(reviewer,root,'thread-'+reviewer);
+    db.prepare("INSERT INTO room_ranking(room,enabled,mode) VALUES(?,1,'ranking') ON CONFLICT(room) DO UPDATE SET enabled=1,mode='ranking'").run(room);
+    fs.writeFileSync(path.join(root,'mention-fixture'),'');
+    await control({action:'user_message',room,text:'MENTION-UNIT 실행'});
+    await until(()=>db.prepare("SELECT 1 FROM messages WHERE room=? AND author=? AND body='MENTION-WOKE-REVIEWER'").get(room,reviewer),'mention wakes the initially context-only reviewer');
+    await control({action:'user_message',room,text:'AUTO-UNIT 두 항목 구현을 요청합니다.'});
+    await until(()=>reply('AUTO-CHECKLIST-SEEN'),'judge checklist reaches the first turn');
+    const auto=(await state()).jobs.find(j=>j.originalRequest.startsWith('AUTO-UNIT'));
+    assert.deepEqual(auto.checklist.map(({text,owner,state})=>({text,owner,state})),[
+      {text:'자동 요구 A',owner:'클로드',state:'unverified'},{text:'자동 요구 B',owner:null,state:'open'}]);
+    const direct=randomUUID();
+    db.prepare("INSERT INTO members(id,room,name,state) VALUES(?,?,'바로 실행','approved')").run(direct,room);
+    db.prepare("INSERT INTO cli_sessions(member,project,provider,thread,permission_profile) VALUES(?,?,'claude',?,'dev')").run(direct,root,'thread-'+direct);
+    fs.writeFileSync(path.join(root,'direct-session'),'thread-'+direct);
+    await control({action:'user_message',room,text:'DIRECT-UNIT 두 명은 조율하고 한 명은 바로 시작해 주세요.'});
+    const directSeq=db.prepare("SELECT seq FROM messages WHERE room=? AND author=? AND body LIKE 'DIRECT-UNIT %'").get(room,'human:'+room).seq;
+    const directJob=async()=>(await state()).jobs.find(j=>j.id===directSeq);
+    const running=await until(async()=>{
+      const job=await directJob();
+      return job?.tasks.length===3&&job.tasks.filter(t=>t.owner!=='바로 실행').every(t=>t.status==='done')&&job;
+    },'parallel direct job with finished coordination work');
+    assert.equal(running.status,'running');
+    assert.equal(running.summarySeq,null);
+    fs.writeFileSync(path.join(root,'allow-direct-finish'),'');
+    await until(async()=>{const job=await directJob();return job?.status==='done'&&job.summarySeq;},'direct task and checklist review joined completion');
+    assert.equal(db.prepare('SELECT count(*) AS n FROM messages WHERE request=?').get('job-review:'+directSeq).n,1);
+    assert.equal((await directJob()).checklist[0].evidence,'fixture execution evidence');
     console.log('Passed: work unit tags, hub-side missing/dropped judgement, architecture note (+Mermaid) to doc and card, question-answer & single-delegation visibility, decision records to 08-decisions.md and the prompt.');
   }finally{
     try{db.close();}catch{}

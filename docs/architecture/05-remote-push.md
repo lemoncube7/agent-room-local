@@ -189,3 +189,12 @@ sequenceDiagram
 
 - 알림 미리보기는 그 방을 Site에서 **한 번** 읽고 나면(`siteRead`) 더 이상 Site 경로를 고정하지 않는다. 예전에는 짝을 못 찾은 미리보기가 최대 10분 동안 Site를 붙잡았다.
 - 검증: `remote-direct-order-test.cjs`(가짜 fetch로 Site 우선 → 뒤 탐색 → 직결 전환 → 실패 시 Site 복귀).
+
+## 변경 기록
+
+- 2026-12-10 · **협업 완료 푸시의 전체 발송 실패 재시도** — 완료 푸시가 모든 구독자에게 실패하거나 발송 과정에서 예외가 발생하면 중복 방지 기록을 지워 다음 스냅샷 동기화에서 재시도한다. 일부 수신에 성공한 경우 성공 구독자의 중복을 피하기 위해 자동 재시도하지 않는다. (파일: remote-site/handler.mjs, remote-site/cloudflare/worker.mjs, remote-site/smoke-test.mjs) · 요청 #6870
+- 2026-12-10 · **원격 협업 작업에서 정리 메시지 찾기** — 원격 협업 작업 상세는 summarySeq에 해당하는 현재 로드된 채팅 메시지로 이동한다. 아직 불러오지 않은 경우 이전 대화를 불러오도록 안내한다. (파일: remote-site/page.html, remote-site/job-ui-test.cjs) · 요청 #6870
+- 2026-12-10 · **완료 푸시 전체 실패 시 원격 중계 재전송** — 원격 Site가 전체 실패 응답을 내면 중계가 30초 뒤 상태가 그대로여도 스냅샷을 다시 보낸다. 일부 또는 전체 성공한 방·작업은 기존 기록을 유지한다. 평상시 하트비트에는 스냅샷을 추가하지 않는다. (파일: remote-sync.cjs, remote-site/handler.mjs, remote-site/smoke-test.mjs) · 요청 #6870
+- 2026-12-10 · **긴 공개 공유 대화 저장과 화면 폭** — 공유 가능한 기존 대화를 최대 10000건·24MiB 범위에서 묶음으로 저장하고 페이지 단위로 읽는다. 공개 화면은 긴 문자열과 좁은 화면에서 가로 넘침을 막고 작성자·시간을 줄바꿈한다. (파일: hub.cjs, remote-site/handler.mjs, remote-site/release.json, remote-site/smoke-test.mjs) · 요청 #6964
+- 2026-12-10 · **긴 공유 대화와 반응형 공개 화면** — 공개 공유의 한도를 500건에서 10000건 및 24 MiB로 넓히고 저장을 100건씩 나누며, 공개 화면이 긴 문자열과 좁은 화면에서 가로로 넘치지 않게 한다. (파일: hub.cjs, remote-site/handler.mjs, remote-site/release.json, remote-site/smoke-test.mjs, remote-site/share-layout-test.mjs) · 요청 #6964
+- 2026-12-10 · **긴 대화 공개 공유 및 화면 폭** — 공개 공유를 최대 10000건과 24MiB까지 지원하고 저장 요청을 100건 단위로 나누며 긴 URL과 메시지가 좁은 화면에서 넘치지 않도록 한다. (파일: hub.cjs, remote-site/handler.mjs, remote-site/release.json, remote-site/smoke-test.mjs, remote-site/share-layout-test.mjs) · 요청 #6964

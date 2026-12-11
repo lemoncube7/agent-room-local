@@ -80,3 +80,8 @@ VM 스냅샷 / 네트워크 모드:
   - **A-5:** `C:\Users\tester\a5-dir`에서 2분 내 Claude 세션 2개(`73716825...`, `4e5a0b94...`) 생성 후 옵션 없이 `adopt-self` 실행 시 `EXIT:1`(`ambiguous_session`, 후보 2개) 거부 → `--session 73716825...` 1차 `EXIT:0, reused:false` → 2차 `EXIT:0, reused:true` 확인.
   - **A-6 (`agy`):** `adopt-self --provider agy --session 11e8e9a1-...`로 `사용 길잡이` 방 합류 후 방에서 `AGY777` 대화 → 동일 세션을 터미널 `agy --conversation 11e8e9a1-...`로 재개 시 `"AGY777"` 기억 응답(`EXIT:0`) 확인.
   - **A-4:** `agy` 실세션(`a4-agy-clean`) 내 `adopt-self --provider agy` 호출 시 env 미지원·경로 미매칭으로 `ambiguous_session` 반환됐으나, `hub.cjs` `readAgySessionMeta` 수정(`conversations/<id>.db` protobuf `file:///` URI + `annotations/<id>.pbtxt` 제목 + 내부 `/plan` 판정 세션 필터링) 후 호스트 실세션 `discoverSessions('agy')` 및 `setup-check-test.cjs`에서 현재 작업 폴더 매칭 통과 확인. `claude` 실세션 내 호출은 5h 한도 초과로 미검증.
+
+## B-5 재시험 상태 (2026-12-11, 하이쿠)
+
+- 학교 Wi-Fi 상황에서 VM에 호스트 전용 어댑터(NIC2, 호스트 `192.168.56.1`)를 연결해 둠. `showvminfo`로 확인.
+- (가) 방화벽 허용, (나) 방화벽 취소, (다) 공용 네트워크 시험은 **미검증**. 자세한 내용은 [haiku-vm-retest-v1.0.115.md](haiku-vm-retest-v1.0.115.md) §4.

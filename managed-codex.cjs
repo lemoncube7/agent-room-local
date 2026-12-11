@@ -35,7 +35,8 @@ function findWindowsStoreCodex() {
   return null;
 }
 function cliCommand(provider) {
-  const env=process.env['AGENT_ROOM_'+provider.toUpperCase()];
+  const rawEnv=process.env['AGENT_ROOM_'+provider.toUpperCase()];
+  const env=rawEnv&&(fs.existsSync(rawEnv)||!/[\\/]/.test(rawEnv))?rawEnv:null;
   const saved=cliSettings();
   const npm = process.env.APPDATA ? path.join(process.env.APPDATA,'npm','node_modules') : null;
   const winget = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA,'Microsoft','WinGet','Links') : null;
@@ -105,7 +106,7 @@ function diagnoseCliFailure(provider,error,diagnostic){
   const detail=summarizeDiagnostic(diagnostic);
   const failure=(code,message,action)=>Object.assign(new Error(name+' · '+message+' '+action),{cliCode:code});
   if(provider==='claude'&&/git-bash|claude_code_git_bash_path|requires git.{0,12}bash|git for windows|bash\.exe.{0,30}(?:not found|missing)/i.test(diagnostic))
-    return failure('git_bash_missing','Windows에서 Claude Code를 실행하려면 Git for Windows(Git Bash)가 필요해요.','터미널에서 winget install --id Git.Git --exact를 실행해 Git을 설치한 뒤 다시 시도하세요.');
+    return failure('git_bash_missing','Windows에서 Claude Code를 실행하려면 Git for Windows(Git Bash)가 필요해요.','터미널에서 winget install --id Git.Git --exact --accept-source-agreements --accept-package-agreements를 실행해 Git을 설치한 뒤 다시 시도하세요.');
   if(/app runtime provisioning service|failed to create unified exec process|appx.*provision/i.test(diagnostic))
     return failure('windows_runtime','Windows에서 작업 명령을 실행하는 환경이 시작되지 않았어요.','기존 데스크톱 대화를 연결하거나 독립 CLI 설치를 확인하세요.');
   // Antigravity sometimes stops every turn with just "Verification Required" until the Google account is
@@ -161,7 +162,19 @@ function findGitBash(){
 }
 const cliEnv=()=>{
   const env={...process.env,CLAUDE_AUTOCOMPACT_PCT_OVERRIDE:process.env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE||'50'};
-  if(process.platform==='win32'&&!env.CLAUDE_CODE_GIT_BASH_PATH){const bash=findGitBash();if(bash)env.CLAUDE_CODE_GIT_BASH_PATH=bash;}
+  if(process.platform==='win32'&&(!env.CLAUDE_CODE_GIT_BASH_PATH||!fs.existsSync(env.CLAUDE_CODE_GIT_BASH_PATH))){
+    const bash=findGitBash();
+    if(bash)env.CLAUDE_CODE_GIT_BASH_PATH=bash;
+    else delete env.CLAUDE_CODE_GIT_BASH_PATH;
+  }
+  if(env.HTTP_PROXY||env.HTTPS_PROXY||env.http_proxy||env.https_proxy){
+    const np=env.NO_PROXY||env.no_proxy||'';
+    if(!/(?:^|,)127\.0\.0\.1(?:,|$)/.test(np)){
+      const next=np?np+',127.0.0.1,localhost':'127.0.0.1,localhost';
+      env.NO_PROXY=next;
+      env.no_proxy=next;
+    }
+  }
   return env;
 };
 const devCommands=['git status','git diff','git log','git show','git add','git commit','git branch','git fetch','git remote','git rev-parse','git ls-files','git blame','ls','pwd','cat','head','tail','wc','grep'];
@@ -653,7 +666,15 @@ function createStreamHost(provider,file,prefix,args,project,session,persistent=f
             const fresh=data.subarray(turn.offset), end=fresh.lastIndexOf(10);
             if(end<0)return;
             turn.offset+=end+1;
-            for(const line of fresh.subarray(0,end).toString('utf8').split('\n'))if(line.trim()){turn.sent++;sendPayload(JSON.parse(line));}
+            for(const line of fresh.subarray(0,end).toString('utf8').split('\n'))if(line.trim()){
+              const message=JSON.parse(line);
+              // A streamed user message is otherwise queued behind a long-running Claude tool.
+              // Interrupt the active turn first; the following message starts the replacement turn.
+              if(provider==='claude'&&typeof message==='string'&&message.startsWith('[Agent Room live message, received while you are working]\nMessage from 나 in the room')){
+                child.stdin.write(JSON.stringify({type:'control_request',request_id:require('node:crypto').randomUUID(),request:{subtype:'interrupt'}})+'\n');
+              }
+              turn.sent++;sendPayload(message);
+            }
           },
           poll(){
             if(turn.closing||active!==turn)return;

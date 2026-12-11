@@ -146,10 +146,42 @@ async function main() {
     const fakeClaude = path.join(fakeAppData,'npm','node_modules','@anthropic-ai','claude-code','bin','claude.exe');
     fs.mkdirSync(path.dirname(fakeClaude),{recursive:true});
     fs.writeFileSync(fakeClaude,'');
-    const probe = spawn(process.execPath,['-e',"const m=require('./managed-codex.cjs');if(m.cliCommand('claude')[0]!==process.argv[1])process.exit(1);",fakeClaude],{cwd:__dirname,env:{...process.env,APPDATA:fakeAppData,LOCALAPPDATA:path.join(root,'empty-local'),USERPROFILE:path.join(root,'empty-home'),AGENT_ROOM_CLAUDE:''}});
-    await new Promise((resolve,reject)=>probe.on('close',code=>code===0?resolve():reject(new Error('npm claude.exe fallback failed: '+code))));
+    const probe = spawn(process.execPath,['-e',"const m=require('./managed-codex.cjs');if(m.cliCommand('claude')[0]!==process.argv[1])process.exit(1);",fakeClaude],{cwd:__dirname,env:{...process.env,APPDATA:fakeAppData,LOCALAPPDATA:path.join(root,'empty-local'),USERPROFILE:path.join(root,'empty-home'),AGENT_ROOM_CLAUDE:path.join(root,'dead-override','claude.exe')}});
+    await new Promise((resolve,reject)=>probe.on('close',code=>code===0?resolve():reject(new Error('npm claude.exe / dead override fallback failed: '+code))));
 
-    console.log('Passed: setup-check doctor, test message round trip, codex+agy session adoption, npm claude.exe detection.');
+    if (process.platform==='win32') {
+      const brokenDir = path.join(root,'broken-mcp-project');
+      fs.mkdirSync(path.join(brokenDir,'.codex'),{recursive:true});
+      fs.writeFileSync(path.join(brokenDir,'.mcp.json'),JSON.stringify({
+        mcpServers:{'other-tool':{command:'node',args:['other.js']},'agent-room':{command:'node',args:['C:\\OldMissing\\bridge.cjs','claude']}}
+      }));
+      fs.writeFileSync(path.join(brokenDir,'.codex','config.toml'),'[mcp_servers.keep_me]\ncommand = "node"\n\n[mcp_servers.agent-room]\ncommand = "node"\nargs = ["C:/OldMissing/bridge.cjs", "codex"]\n');
+      await new Promise((resolve,reject)=>{
+        const ps = spawn('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',path.join(root,'setup.ps1'),'-Project',brokenDir,'-Apply'],{cwd:root,env});
+        let out = ''; ps.stdout.on('data',d=>out+=d); ps.stderr.on('data',d=>out+=d);
+        ps.on('close',code=>code===0?resolve():reject(new Error('setup.ps1 broken bridge healing failed ('+code+'):\n'+out)));
+      });
+      const mcpAfter = JSON.parse(fs.readFileSync(path.join(brokenDir,'.mcp.json'),'utf8'));
+      assert.deepEqual(mcpAfter.mcpServers['other-tool'],{command:'node',args:['other.js']});
+      assert.equal(mcpAfter.mcpServers['agent-room'].args[0],path.join(root,'bridge.cjs'));
+      const tomlAfter = fs.readFileSync(path.join(brokenDir,'.codex','config.toml'),'utf8');
+      assert.ok(tomlAfter.includes('[mcp_servers.keep_me]'),'keep_me preserved');
+      assert.ok(tomlAfter.includes('# Agent Room setup begin'),'managed codex block written');
+      assert.ok(!tomlAfter.includes('OldMissing'),'broken bridge path removed');
+
+      const customDir = path.join(root,'custom-mcp-project');
+      fs.mkdirSync(customDir,{recursive:true});
+      fs.writeFileSync(path.join(customDir,'.mcp.json'),JSON.stringify({
+        mcpServers:{'agent-room':{command:'python',args:['custom_server.py']}}
+      }));
+      await new Promise((resolve,reject)=>{
+        const ps = spawn('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',path.join(root,'setup.ps1'),'-Project',customDir,'-Apply'],{cwd:root,env});
+        let out = ''; ps.stdout.on('data',d=>out+=d); ps.stderr.on('data',d=>out+=d);
+        ps.on('close',code=>code!==0&&out.includes('Existing Claude agent-room config differs')?resolve():reject(new Error('custom non-bridge config should still reject ('+code+'):\n'+out)));
+      });
+    }
+
+    console.log('Passed: setup-check doctor, test message round trip, codex+agy session adoption, npm claude.exe detection, broken bridge auto-heal.');
   } finally {
     hub?.kill();
     await new Promise(resolve=>setTimeout(resolve,500));

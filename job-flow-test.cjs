@@ -158,6 +158,8 @@ async function main(){
       assert.equal(running?.status,'running');
       assert.deepEqual(running.tasks.map(task=>task.status),['done','open']);
       assert.equal(summaries(seq).length,0);
+      const busySeq=addMessage(room,'Unrelated open task',{recipient:a});
+      run("INSERT INTO deliveries(seq,member,state,priority) VALUES(?,?,'working',1)",busySeq,a);
       run("UPDATE handoff_tasks SET status='done' WHERE id=?",second);
       const done=await until(async()=>{const job=await jobOf(seq);return job?.status==='done'&&job;},'job done');
       assert.equal(summaries(seq).length,1);
@@ -166,6 +168,7 @@ async function main(){
       assert.ok(done.doneAt);
       const writer=()=>all('SELECT member,state FROM deliveries WHERE seq=?',done.summarySeq);
       await until(()=>writer().length===1&&writer()[0].state==='answered','summary writer turn');
+      assert.equal(writer()[0].member,b,'an idle participant should write the summary while the first participant is busy');
       await stopHub();await startHub();
       await sleep(6500);
       assert.equal(summaries(seq).length,1);

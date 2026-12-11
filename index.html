@@ -343,7 +343,7 @@ button.task-board-card:hover{background:var(--hover)}
   if(!poll){
    poll=setInterval(async()=>{
     try{
-     const r=await fetch('/state',{cache:'no-store'});
+     const r=await fetch('/state?limit=1&logs=0',{cache:'no-store'}); // only uiStamp/version: the full state is ~14 MB on a busy PC
      if(!r.ok)return;
      const d=await r.json();
      if(baseStamp===null){baseStamp=d.uiStamp||'';baseVer=d.version||'';return;}
@@ -704,7 +704,7 @@ function jobModel(job,names){
   const itemState=item&&typeof item==='object'?String(item.state||(item.done?'done':item.dropped?'dropped':'open')):'open';
   const reason=item&&typeof item==='object'?String(item.reason||''):'';
   const missing=Boolean(item?.missing)||(itemState==='dropped'&&!reason)||(itemState==='open'&&state==='done');
-  return {text,state:missing?'missing':itemState,reason};
+  return {text,state:missing?'missing':itemState,reason,owner:typeof item?.owner==='string'?item.owner:''};
  });
  const total=items.length||tasks.length;
  const finished=items.length?items.filter(item=>item.state==='done').length:tasks.filter(task=>task.status==='done').length;
@@ -786,7 +786,7 @@ function fillJobDetail(model){
   const list=document.createElement('ul');
   for(const item of model.items){
    const line=document.createElement('li');line.dataset.state=item.state;
-   const text=jobNode('span','',item.text);if(item.reason)text.append(jobNode('small','',item.reason));
+   const text=jobNode('span','',item.text+(item.owner?' · 담당 '+item.owner:''));if(item.reason)text.append(jobNode('small','',item.reason));
    line.append(jobNode('b','',jobItemMarks[item.state]||'○'),text);list.append(line);
   }
   box.append(jobSection('체크리스트',list,true));
@@ -2201,7 +2201,7 @@ function renderActivity(members,messages,mainMember){
     const raw=w.resets_at??w.resetsAt, ms=typeof raw==='number'?(raw<1e12?raw*1000:raw):Date.parse(raw);
     const expired=Number.isFinite(ms)&&ms<=Date.now();
     const rem=expired?100:Math.max(0,Math.min(100,Math.round((100-(Number(w.utilization)||0)*100)*10)/10));
-    const reset=expired?'초기화됨':formatResetTime(raw).replace(/\s*초기화$/,'').replace(/^(\d+)\.\s*(\d+)\.\s*/,'$1/$2 ');
+    const reset=expired?'초기화됨':(formatResetTime(raw).replace(/\s*초기화$/,'').replace(/^(\d+)\.\s*(\d+)\.\s*/,'$1/$2 ')||(w.retry_at?'시각 미확인':''));
     const hoursLeft=!expired&&Number.isFinite(ms)?(ms-Date.now())/3600000:0;
     const isWeekly=/seven_day|secondary|weekly/i.test(key);
     const totalHours=isWeekly?168:5;

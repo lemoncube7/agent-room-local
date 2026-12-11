@@ -7,17 +7,30 @@ function readLimits(localDir) {
   for (const name of fs.readdirSync(localDir).filter(file => /^limits-[a-z]+\.json$/.test(file))) {
     try {
       const data = JSON.parse(fs.readFileSync(path.join(localDir, name), 'utf8'));
+      for (const window of Object.values(data.windows || {})) {
+        if (!window || typeof window !== 'object') continue;
+        const resetAt = parseQuotaResetAt(window.resets_at ?? window.resetsAt);
+        if (Number.isFinite(resetAt)) window.resets_at = resetAt;
+      }
       if (data.provider) limits[data.provider] = data;
     } catch {}
   }
   return limits;
 }
 
+function parseQuotaResetAt(raw) {
+  if (typeof raw === 'number' || (typeof raw === 'string' && /^\d+(?:\.\d+)?$/.test(raw.trim()))) {
+    const number = Number(raw);
+    return number > 0 && Number.isFinite(number) ? (number < 1e12 ? number * 1000 : number) : NaN;
+  }
+  return typeof raw === 'string' ? Date.parse(raw) : NaN;
+}
+
 function limitResetAt(localDir, provider) {
   const windows = Object.values(readLimits(localDir)[provider]?.windows || {});
   const times = windows.filter(w => Number(w?.utilization) >= 1).map(w => {
     const raw = w.resets_at ?? w.resetsAt;
-    return typeof raw === 'number' ? (raw < 1e12 ? raw * 1000 : raw) : Date.parse(raw);
+    return parseQuotaResetAt(raw);
   }).filter(ms => Number.isFinite(ms) && ms > Date.now());
   return times.length ? Math.max(...times) + 30000 : 0;
 }
@@ -40,7 +53,7 @@ function agentQuotaSummary(provider, model, limits) {
   for (const [k, w] of pairs) {
     if (!w || typeof w !== 'object') continue;
     const rawReset = w.resets_at ?? w.resetsAt;
-    const ms = typeof rawReset === 'number' ? (rawReset < 1e12 ? rawReset * 1000 : rawReset) : Date.parse(rawReset);
+    const ms = parseQuotaResetAt(rawReset);
     const expired = Number.isFinite(ms) && ms <= now;
     const rem = expired ? 100 : Math.max(0, Math.min(100, Math.round(100 - (Number(w.utilization) || 0) * 100)));
     let resetsIn;
@@ -67,7 +80,7 @@ function formatLimitsContext(localDir, limits = readLimits(localDir)) {
     for (const [k, w] of Object.entries(data.windows)) {
       if (!w || typeof w !== 'object') continue;
       const raw = w.resets_at ?? w.resetsAt;
-      const ms = typeof raw === 'number' ? (raw < 1e12 ? raw * 1000 : raw) : Date.parse(raw);
+    const ms = parseQuotaResetAt(raw);
       const expired = Number.isFinite(ms) && ms <= Date.now();
       const rem = expired ? 100 : Math.max(0, Math.min(100, Math.round(100 - (Number(w.utilization) || 0) * 100)));
       const resets = expired
@@ -182,6 +195,7 @@ async function refreshServiceStatus(localDir, options = {}) {
 
 module.exports = {
   readLimits,
+  parseQuotaResetAt,
   limitResetAt,
   agentQuotaSummary,
   formatLimitsContext,

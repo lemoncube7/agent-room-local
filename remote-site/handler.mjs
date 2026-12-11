@@ -40,7 +40,7 @@ function validShareMessage(message){
 }
 const shareDetails=(row,origin)=>({...row,url:origin+'/share/'+row.id});
 async function manageShare(request,env,origin,hosted=false){
-  let p;try{p=await readBody(request,hosted?4096:1024*1024);}catch(error){return json({error:'Invalid or oversized share request'},error.message==='Body too large.'?413:400);}
+  let p;try{p=await readBody(request,hosted?4096:25*1024*1024);}catch(error){return json({error:'Invalid or oversized share request'},error.message==='Body too large.'?413:400);}
   if(!p||!['create','list','revoke'].includes(p.action)||!isId(p.room))return json({error:'Invalid share request'},400);
   const db=env.DB;
   await ensureShareTables(db);
@@ -68,20 +68,21 @@ async function manageShare(request,env,origin,hosted=false){
     if(!shareSequence(through))return json({error:'Invalid share sequence'},400);
     const summary=await db.prepare('SELECT COUNT(*) AS count, MAX(seq) AS latest FROM public_share_candidates WHERE room=? AND seq<=?').bind(p.room,through).first();
     if(p.mode==='fixed'&&summary.latest!==through)return json({error:'Selected message is not ready for public sharing'},409);
-    if(summary.count>500)return json({error:'Shared conversation is too large'},413);
-  }else if(!shareSequence(through)||!Array.isArray(messages)||messages.length>500||
+    if(summary.count>10000)return json({error:'Shared conversation is too large'},413);
+  }else if(!shareSequence(through)||!Array.isArray(messages)||messages.length>10000||
            !messages.every(m=>validShareMessage(m)&&m.seq<=through)||
            new Set(messages.map(m=>m.seq)).size!==messages.length){
     return json({error:'Invalid share messages'},400);
   }
   const share={id:crypto.randomUUID(),room:p.room,mode:p.mode,through,created:Date.now()};
-  const storeMessages=hosted
-    ?db.prepare('INSERT INTO public_share_messages(share_id,seq,name,text,created) SELECT ?,seq,name,text,created FROM public_share_candidates WHERE room=? AND seq<=?').bind(share.id,share.room,share.through)
-    :db.prepare("INSERT INTO public_share_messages(share_id,seq,name,text,created) SELECT ?,json_extract(value,'$.seq'),json_extract(value,'$.name'),json_extract(value,'$.text'),json_extract(value,'$.created') FROM json_each(?)").bind(share.id,JSON.stringify(messages.map(m=>shareMessage(m,m.text))));
   const actions=[
-    db.prepare('INSERT INTO public_shares(id,room,mode,through,created) VALUES(?,?,?,?,?)').bind(share.id,share.room,share.mode,share.through,share.created),
-    storeMessages
+    db.prepare('INSERT INTO public_shares(id,room,mode,through,created) VALUES(?,?,?,?,?)').bind(share.id,share.room,share.mode,share.through,share.created)
   ];
+  if(hosted)actions.push(db.prepare('INSERT INTO public_share_messages(share_id,seq,name,text,created) SELECT ?,seq,name,text,created FROM public_share_candidates WHERE room=? AND seq<=?').bind(share.id,share.room,share.through));
+  else for(let offset=0;offset<messages.length;offset+=100){
+    const chunk=messages.slice(offset,offset+100).map(m=>shareMessage(m,m.text));
+    actions.push(db.prepare("INSERT INTO public_share_messages(share_id,seq,name,text,created) SELECT ?,json_extract(value,'$.seq'),json_extract(value,'$.name'),json_extract(value,'$.text'),json_extract(value,'$.created') FROM json_each(?)").bind(share.id,JSON.stringify(chunk)));
+  }
   if(share.mode==='live'){
     actions.push(db.prepare('INSERT OR IGNORE INTO public_share_messages(share_id,seq,name,text,created) SELECT ?,seq,name,text,created FROM public_share_candidates WHERE room=? AND seq>?').bind(share.id,share.room,share.through));
   }
@@ -110,8 +111,8 @@ export async function handlePublicShare(request,env){
   const earlier=rows.length>100?'<a href="?before='+messages[0].seq+'">이전 메시지</a>':'';
   const latest=before?'<a href="/share/'+id+'">최신 메시지</a>':'';
   const live=share.mode==='live';
-  const cards=messages.map(m=>'<article><h2>'+shareHtmlEscape(m.name)+'</h2><time>'+shareHtmlEscape(m.created)+'</time><p>'+shareHtmlEscape(m.text)+'</p></article>').join('');
-  return new Response(`<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${live&&!before?'<meta http-equiv="refresh" content="30">':''}<title>Agent Room 공유 대화</title><style>body{font:16px system-ui,sans-serif;margin:2rem auto;padding:0 1rem;max-width:50rem;color:#17253a;background:#f4f6fa}h1{font-size:1.6rem}article{margin:1rem 0;padding:1rem;border:1px solid #ced5df;border-radius:.75rem;background:#fff}h2,time{display:inline-block;margin:0 1rem 0 0;font-size:1rem}time{color:#475569}article p{white-space:pre-wrap;overflow-wrap:anywhere;margin:.6rem 0 0}nav{display:flex;gap:1rem}</style><main><h1>공유 대화</h1><p>${live?'실시간 공유 · 새 메시지는 동기화 후 표시돼요.':'고정된 대화 사본'} · 읽기 전용</p><nav>${latest}${earlier}</nav>${cards||'<p>표시할 메시지가 없어요.</p>'}</main></html>`,{headers:shareHeaders});
+  const cards=messages.map(m=>'<article><header><h2>'+shareHtmlEscape(m.name)+'</h2><time>'+shareHtmlEscape(m.created)+'</time></header><p>'+shareHtmlEscape(m.text)+'</p></article>').join('');
+  return new Response(`<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${live&&!before?'<meta http-equiv="refresh" content="30">':''}<title>Agent Room 공유 대화</title><style>body{font:16px system-ui,sans-serif;margin:2rem auto;padding:0 1rem;max-width:50rem;color:#17253a;background:#f4f6fa}h1{font-size:1.6rem}article{margin:1rem 0;padding:1rem;border:1px solid #ced5df;border-radius:.75rem;background:#fff}h2,time{display:inline-block;margin:0 1rem 0 0;font-size:1rem}time{color:#475569}article p{white-space:pre-wrap;overflow-wrap:anywhere;margin:.6rem 0 0}nav{display:flex;gap:1rem;flex-wrap:wrap}html{box-sizing:border-box}*,*:before,*:after{box-sizing:inherit}body{width:100%;min-width:0;margin:0 auto;padding:1rem}main,article{min-width:0;width:100%}article header{display:flex;align-items:baseline;gap:.5rem;flex-wrap:wrap}article header h2,article header time{margin:0}article p{line-height:1.55;word-break:normal}a{overflow-wrap:anywhere}@media(max-width:600px){body{padding:.75rem}article{padding:.8rem;margin:.7rem 0}h1{font-size:1.3rem}}</style><main><h1>공유 대화</h1><p>${live?'실시간 공유 · 새 메시지는 동기화 후 표시돼요.':'고정된 대화 사본'} · 읽기 전용</p><nav>${latest}${earlier}</nav>${cards||'<p>표시할 메시지가 없어요.</p>'}</main></html>`,{headers:shareHeaders});
 }
 export async function readBody(request,limit){
   const reader=request.body?.getReader();
@@ -269,9 +270,9 @@ export async function handleRoom(request,env){
     // node: 이 PC의 고정 ID(중계가 local/remote-node.json에 저장). 없으면 예전 단일 PC 방식.
     const node=typeof payload.node==='string'&&/^[0-9a-f-]{8,64}$/.test(payload.node)?payload.node:null;
     await ensureStateTable(env.DB);
-    let previousApprovals=[],previousQuestions=[],previousJobs=[];
-    if((env.onNewApproval||env.onNewQuestion||env.onJobDone)&&payload.snapshot){
-      try{const old=node?await env.DB.prepare('SELECT data FROM remote_node_state WHERE node=?').bind(node).first():await env.DB.prepare('SELECT data FROM remote_state WHERE id=1').first();const previous=JSON.parse(old?.data||'{}');previousApprovals=previous.approvals||[];previousQuestions=previous.questions||[];previousJobs=previous.jobs||[];}catch{}
+    let previousApprovals=[],previousQuestions=[],retryJobPush=false;
+    if((env.onNewApproval||env.onNewQuestion)&&payload.snapshot){
+      try{const old=node?await env.DB.prepare('SELECT data FROM remote_node_state WHERE node=?').bind(node).first():await env.DB.prepare('SELECT data FROM remote_state WHERE id=1').first();const previous=JSON.parse(old?.data||'{}');previousApprovals=previous.approvals||[];previousQuestions=previous.questions||[];}catch{}
     }
     const actions=[];
     if(!payload.heartbeat){
@@ -335,8 +336,16 @@ export async function handleRoom(request,env){
       for(const job of payload.snapshot.jobs){
         if(!job||!ids.has(job.room)||!job.summarySeq||job.id==null)continue;
         const inserted=await env.DB.prepare('INSERT OR IGNORE INTO remote_job_notifications(room,job_id) VALUES(?,?) RETURNING job_id').bind(job.room,String(job.id)).first();
-        const before=previousJobs.find(item=>item.room===job.room&&String(item.id)===String(job.id));
-        if(inserted&&(!before||!before.summarySeq))env.onJobDone(job);
+        if(inserted){
+          try{
+            const result=await env.onJobDone(job);
+            if(result?.failed>0&&result?.accepted===0)throw Error('all job notification deliveries failed');
+          }catch(error){
+            await env.DB.prepare('DELETE FROM remote_job_notifications WHERE room=? AND job_id=?').bind(job.room,String(job.id)).run();
+            retryJobPush=true;
+            console.warn('Agent Room job notification failed; a later sync can retry');
+          }
+        }
       }
     }
     const newestReply=env.onNewReply&&payload.events.findLast((event,index)=>{
@@ -348,7 +357,7 @@ export async function handleRoom(request,env){
     const pending=node
       ?await env.DB.prepare("SELECT id,text,room FROM remote_commands WHERE delivered=0 AND (room IN (SELECT id FROM remote_rooms WHERE node=?) OR text LIKE '{\"__control\":true,\"control\":\"create\"%') ORDER BY created,id LIMIT 20").bind(node).all()
       :await env.DB.prepare("SELECT id,text,room FROM remote_commands WHERE delivered=0 AND (room IN (SELECT id FROM remote_rooms) OR text LIKE '{\"__control\":true,\"control\":\"create\"%') ORDER BY created,id LIMIT 20").all();
-    return json({commands:pending.results,siteVersion});
+    return json({commands:pending.results,siteVersion,...(retryJobPush?{retryJobPush:true}:{})});
   }
   if(route==='/api/room/whoami'&&request.method==='GET')return owner?json({id:owner}):json({error:'Sign-in required'},403);
   if(!owner||(env.REMOTE_OWNER_ID&&owner!==env.REMOTE_OWNER_ID))return json({error:'Owner sign-in required'},403);

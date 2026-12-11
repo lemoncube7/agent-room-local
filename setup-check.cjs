@@ -28,7 +28,7 @@ function connection() {
     info = JSON.parse(fs.readFileSync(path.join(local,'hub.json'),'utf8'));
     key = fs.readFileSync(path.join(local,'browser-key'),'utf8').trim();
   } catch {
-    throw new Failure('Agent Room 허브 정보를 찾지 못했어요. 이 설치 폴더에서 Agent Room을 먼저 실행해 주세요.',{reason:'hub_not_running'});
+    throw new Failure('Agent Room 허브 정보를 찾지 못했어요. 이 설치 폴더에서 Agent Room.exe를 실행하거나 setup.ps1 -Apply -Connect(또는 node hub.cjs 데몬)로 허브를 켠 뒤 다시 실행해 주세요.',{reason:'hub_not_running'});
   }
   const url = new URL(info.url);
   if (url.protocol!=='http:' || url.hostname!=='127.0.0.1') throw new Failure('허브 주소가 이 PC의 주소가 아니에요.',{reason:'bad_hub_address'});
@@ -83,6 +83,14 @@ async function doctor() {
     warnings.push(text);
     say('[주의] '+text);
   }
+  if (process.env.HTTP_PROXY || process.env.HTTPS_PROXY || process.env.http_proxy || process.env.https_proxy) {
+    const np = process.env.NO_PROXY || process.env.no_proxy || '';
+    if (!/(?:^|,)127\.0\.0\.1(?:,|$)/.test(np)) {
+      const text = '프록시 환경 변수(HTTP_PROXY/HTTPS_PROXY)가 설정돼 있지만 NO_PROXY에 127.0.0.1,localhost가 빠져 있습니다. 로컬 허브 통신이 막히면 NO_PROXY에 추가해 주세요.';
+      warnings.push(text);
+      say('[주의] '+text);
+    }
+  }
   try {
     const {diagnosis} = await control('diagnose');
     add('hub',true,'로컬 허브','접속됨');
@@ -104,11 +112,11 @@ async function doctor() {
     if (setup.claude?.installed) {
       const git = state.gitBash || {};
       add('gitbash',Boolean(git.found),'Git Bash(Claude Code 필수)',git.found?git.path||'있음':git.installing?'설치 중':'없음',
-        'Git for Windows를 설치하세요: winget install --id Git.Git --exact');
+        'Git for Windows를 설치하세요: winget install --id Git.Git --exact --accept-source-agreements --accept-package-agreements');
     }
   } catch (error) {
     if (!(error instanceof Failure)) throw error;
-    add('hub',false,'로컬 허브',error.message,'Agent Room.exe 또는 "Start Agent Room.cmd"를 실행한 뒤 doctor를 다시 돌리세요.');
+    add('hub',false,'로컬 허브',error.message,'Agent Room.exe를 실행하거나 setup.ps1 -Apply -Connect(또는 node hub.cjs 데몬)로 허브를 켠 뒤 doctor를 다시 돌리세요.');
   }
   const ok = checks.every(item=>item.ok);
   if (ok) say('다음 단계: node setup-check.cjs test-message --provider <설치 확인된 CLI>');
@@ -203,7 +211,7 @@ async function pickSession(provider,requested) {
   const here = sessions.filter(session=>session.project && samePath(session.project,process.cwd()));
   const refuse = (message,candidates) => {
     candidates.forEach(session=>say('  - '+session.id+'  '+session.label));
-    throw new Failure(message+' --session <세션ID>로 지정해 주세요.',{reason:'ambiguous_session',candidates:candidates.map(({id,label})=>({id,label}))});
+    throw new Failure(message+' 본인 세션 ID를 --session <세션ID>로 지정해 주세요.',{reason:'ambiguous_session',candidates:candidates.map(({id,label})=>({id,label}))});
   };
   if (!here.length) refuse('현재 폴더('+process.cwd()+')에서 만든 '+providers[provider]+' 세션을 찾지 못했어요.',sessions.slice(0,5));
   // 목록은 최근 순이다. 이름표의 시각("MM/DD HH:mm")이 2분 안에 몰려 있으면 어느 것이 호출자인지 알 수 없다.
