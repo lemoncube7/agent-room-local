@@ -17,7 +17,10 @@ db.exec(`CREATE TABLE messages(seq INTEGER PRIMARY KEY, room TEXT, author TEXT, 
 const all = (sql, ...a) => db.prepare(sql).all(...a);
 const run = (sql, ...a) => db.prepare(sql).run(...a);
 let dispatched = 0;
-const fn = new Function('all', 'run', 'dispatchQueuedTurns', 'participant', 'room', body);
+const fn0 = new Function('all', 'run', 'dispatchQueuedTurns', 'supervise', 'participant', 'room', body);
+let supervisor = null;
+const supervise = {supervisor: () => supervisor, isSupervisor: (room, id) => id === supervisor};
+const fn = (all, run, dispatch, participant, room) => fn0(all, run, dispatch, supervise, participant, room);
 const now = new Date().toISOString(), old = new Date(Date.now() - 2 * 86400000).toISOString();
 const msg = (seq, author, extra = {}) => run('INSERT INTO messages VALUES(?,?,?,?,?,?)', seq, extra.room || 'r', author, extra.to || null, extra.retracted || 0, extra.created || now);
 const del = (seq, member, state) => run('INSERT INTO deliveries VALUES(?,?,?,NULL)', seq, member, state);
@@ -33,4 +36,9 @@ assert.equal(queuedA, 2);
 assert.deepEqual(all("SELECT seq FROM deliveries WHERE member='A' AND state='queued' ORDER BY seq").map(r => r.seq), [1, 7]);
 assert.equal(dispatched, 1);
 assert.equal(fn(all, run, () => dispatched++, 'B', 'r'), 0, 'resuming a second agent must not queue the same messages again');
+// In a supervised room only the supervisor picks up missed messages.
+msg(8, 'human:r'); del(8, 'W', 'context_only'); del(8, 'S', 'context_only');
+supervisor = 'S';
+assert.equal(fn(all, run, () => dispatched++, 'W', 'r'), 0, 'a worker does not take missed messages in a supervised room');
+assert.equal(fn(all, run, () => dispatched++, 'S', 'r'), 1, 'the supervisor does');
 console.log('Passed: user messages sent while every agent was paused become turns on resume (once, recent, public or addressed only).');
