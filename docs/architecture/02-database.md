@@ -15,6 +15,7 @@
 - `deliveries(seq, member, state, priority)`: 에이전트별 전달 상태(`queued`, `ranking`, `submitting`, `working`, `accepted`, `answered`, `context_only`, `context_seen`, `failed`, `coordination_wait`, `coordination_speaking`, `coordination_blocked`).
 - `room_ranking(room, enabled, mode, main_member, judge_provider, judge_model, judge_effort, judge_prompt)`: 응답 모드(`broadcast` | `ranking` | `hierarchy` | `supervised`) 및 판정 설정.
 - `supervise_questions(seq, room, worker, question, escalated, done)` · `supervise_trouble(key, room, fails, notified)`: 관리자 방의 일꾼 질문 전달과 막힘 알림(작업마다 한 번).
+- `supervise_attach(room, worker, reason, since)`: 사용자에게 직접 붙인 담당(방마다 하나).
 - `reply_plans.judge_note`: 대체 판정을 썼거나 기본 순서로 넘어간 이유.
 - `reply_plans`, `coordination_turns`: 조율(`opinions`, `coordinating`, `ready`) 상태 및 라운드 순서. 이의(`[CHANGE]`·`[BLOCKED]`)가 있으면 최대 `COORD_MAX_ROUNDS`(6)라운드까지 다시 돈다(`hub.cjs`에서 기존 DB 기본값 3보다 우선).
   - 조율 발언은 각 에이전트의 **메인 세션을 읽기 전용 턴으로 이어서** 돈다(`runCodex(project, prompt, thread, …, {permission:'chat'})`, 웜 세션은 먼저 정리). Codex는 `exec resume`이 `--sandbox`를 거부하므로 `-c sandbox_mode="read-only"`를 쓴다. 아직 세션이 없는 에이전트만 일회성 호출(`rank:true`)로 대신한다. 프롬프트에 원 요청과 직전 방 메시지 12개(`recentRoomMessages`)를 넣고, 조율 메시지는 `storeCoordinationMessage`로 방의 다른 에이전트에게 `context_only` 전달을 만들어 다음 메인 턴에 보이게 한다. 실행을 맡지 않은 참여자의 원 요청 전달도 `context_only`로 남긴다.

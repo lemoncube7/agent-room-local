@@ -29,6 +29,7 @@
 | 기본 모델 · 기본값 | `model=null` | `CLI 기본 모델` · `CLI 기본값` |
 | 답하는 방식: 모두 답함 · 알맞은 에이전트만 답함 · 메인 에이전트가 이끎 · 관리자가 맡겨 관리함 | `coordinate_mode` (구조 모드) | `구조 모드` · `순위 판정` · `계층형` |
 | 관리자 · 일꾼 (관리자가 맡겨 관리하는 방) | `mode=supervised` · `main_member` · `supervise-mode.cjs` | `감독자` · `슈퍼바이저` |
+| 직접 담당 · 관리자에게 돌아가기 (관리자가 사용자에게 붙인 일꾼) | `supervise_attach` · `attach_user` · `/관리자` | `핑퐁 담당` |
 | 원격 방식: 끄기 · 직접 연결만 · 원격 사이트만 · 둘 다 | `remoteMode`: `off` · `direct` · `hosted` · `both` | `원격 안함` · `직접 서버` · `원격 호스팅` |
 | 원격 사이트 비밀번호 | `siteAccess` | `PWA 자동 전환용` |
 | 기기 연결 키 | `REMOTE_DEVICE_KEY` · `deviceKey` | `REMOTE_DEVICE_KEY` |

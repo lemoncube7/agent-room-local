@@ -183,7 +183,7 @@ const devPowerShellCommands=['Get-ChildItem','Get-Content','Get-Location','Test-
 // @arch 03#room-mcp-도구
 // The Agent Room "room" MCP server is always allowed: it only acts on the agent's own room and turn.
 const ROOM_TOOLS_ALLOW='mcp__room';
-const ROOM_TOOL_NAMES=['ask_user','call_agent','delegate','finish','checklist','check_item','close_work','record_architecture','record_decision','read_room','room_status'];
+const ROOM_TOOL_NAMES=['ask_user','call_agent','delegate','revise_task','attach_user','release_user','finish','checklist','check_item','close_work','record_architecture','record_decision','read_room','room_status'];
 const isRoomToolTitle=title=>new RegExp('^(?:mcp_+room_+|room[/:._-]+)?(?:'+ROOM_TOOL_NAMES.join('|')+')\\b','i').test(String(title||'').trim());
 // Codex reads extra MCP servers from -c overrides (TOML values), so no ~/.codex/config.toml entry is needed.
 const codexRoomMcpArgs=options=>options.roomToolToken&&options.roomBridge?['-c','mcp_servers.room.command='+JSON.stringify(process.execPath),'-c','mcp_servers.room.args='+JSON.stringify([options.roomBridge,'room']),'-c','mcp_servers.room.env={AGENT_ROOM_TURN='+JSON.stringify(options.roomToolToken)+'}']:[];
