@@ -162,7 +162,7 @@ async function relayHubAddressRules(){
   try{
     const ok=await runRelay('http://127.0.0.1:'+port);
     await until(()=>seen.length>0,15000,'relay to call the fake hub on a non-default port');
-    assert.equal(seen[0].url,'/state?share=1');
+    assert.equal(seen[0].url,'/state?share=1&limit=1000');
     assert.equal(seen[0].auth,'Bearer relay-test-token');
     ok.child.kill();
     seen.length=0;
