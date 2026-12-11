@@ -968,6 +968,23 @@ function renderPanel(){
  mainSel.hidden=hideMain;
  const mainWrap=document.querySelector('#main-sel-wrap');
  if(mainWrap)mainWrap.hidden=hideMain;
+ // 관리자가 붙인 담당과 직접 말하는 중이면 누구인지 보이고 관리자에게 돌아갈 수 있게 한다.
+ const pair=managed?ranking.attached:null;
+ let backButton=document.querySelector('#manager-return');
+ if(!backButton){
+  backButton=el('button','');backButton.type='button';backButton.id='manager-return';backButton.hidden=true;
+  backButton.onclick=async()=>{
+   backButton.disabled=true;
+   try{
+    const r=await roomRequest('',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:crypto.randomUUID(),room:selected,text:'/관리자',attachments:[]})});
+    statusLine.textContent=r.ok?'관리자에게 돌아가기를 보냈어요.':'⚠ 보내지 못했어요.';
+   }catch(e){statusLine.textContent=formatNetError(e);}
+   finally{backButton.disabled=false;}
+  };
+  form.before(backButton);
+ }
+ backButton.hidden=!pair;
+ if(pair)backButton.textContent='직접 담당: '+pair.name+' · 관리자에게 돌아가기';
  const busyNow=members.filter(m=>m.busy);
  const workDockEl=document.querySelector('#remote-work-dock');
  if(workDockEl){

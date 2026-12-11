@@ -92,7 +92,7 @@ async function main(){
     await control({action:'user_message',room,text:'MCP-STEP1 가와 나를 해 줘'});
     const reply=await until(()=>db.prepare("SELECT body FROM messages WHERE room=? AND author=? AND body LIKE '%MCP 답-1%'").get(room,agent),'reply');
     const log=JSON.parse(fs.readFileSync(path.join(root,'mcp-log.json'),'utf8'));
-    assert.equal(log[0],'ask_user,call_agent,delegate,finish,checklist,check_item,close_work,record_architecture,record_decision,read_room,room_status');
+    assert.equal(log[0],'ask_user,call_agent,delegate,revise_task,attach_user,release_user,finish,checklist,check_item,close_work,record_architecture,record_decision,read_room,room_status');
     assert.match(log[1],/^checklist:OK /);
     assert.match(log[2],/^check_item:ERR .*evidence/,'done without evidence must be refused');
     assert.match(log[3],/^check_item:OK .*"done"/);

@@ -2059,8 +2059,21 @@ function runRoomTool({turn,name,args={}}){
         needTurn().tags.push((args.mode==='after'?'[[AFTER:':'[[CALL:')+peer.name+']]');
         return {ok:true,note:args.mode==='after'?peer.name+' will run first; you continue after their result.':peer.name+' is called after your reply.'};
       }
+      case 'revise_task':{
+        const field=(value,max)=>value===undefined?undefined:cleanToolText(value,max);
+        return {ok:true,...supervise.reviseTask(room,participant,{id:args.id,task:field(args.task,1500),files:field(args.files,300),doneWhen:field(args.done_when,400),to:field(args.to,120),cancel:args.cancel===true,reason:field(args.reason,300)},needTurn().seq)};
+      }
+      case 'attach_user':return {ok:true,...supervise.attach(room,participant,{name:args.name,reason:cleanToolText(args.task,1000)},needTurn().seq),note:'The user now talks to this worker. Finish your reply.'};
+      case 'release_user':supervise.release(room,participant,cleanToolText(args.summary,2000),needTurn().seq);return {ok:true};
       case 'delegate':{
-        const wanted=String(args.name||'').trim();
+        const group=Array.isArray(args.names)?args.names.map(n=>cleanToolText(n,120)).filter(Boolean):[];
+        if(group.length>1){
+          const task=cleanToolText(args.task,1500);
+          if(!task)return {ok:false,error:'task is required.'};
+          const failure=delegateGroup(room,participant,group,task,cleanToolText(args.files,300),cleanToolText(args.done_when,400));
+          return failure?{ok:false,error:failure}:{ok:true,note:'The group will discuss and then work on it. You are woken with their reports.'};
+        }
+        const wanted=String(args.name||group[0]||'').trim();
         const child=supervise.isSupervisor(room,participant)
           ?supervise.workers(room,participant).find(c=>c.id===wanted||c.name===wanted)
           :one("SELECT id,name FROM members WHERE parent=? AND state='approved' AND (name=? OR id=?)",participant,wanted,wanted);
@@ -2448,6 +2461,11 @@ function acceptDelegationLines(text,room,author,jobId,root){
     body=body.slice(tag[0].length).trimStart();
     const [target,next,files,doneWhen]=tag.slice(1).map(value=>value.trim());
     try{
+      if(target.includes('+')){
+        const failure=delegateGroup(room,author,target.split('+').map(s=>s.trim()).filter(Boolean),next,files,doneWhen);
+        if(failure)throw Error(failure);
+        continue;
+      }
       const child=supervise.isSupervisor(room,author)
         ?supervise.workers(room,author).find(c=>c.id===target||c.name===target)
         :one("SELECT m.id,m.name FROM members m JOIN cli_sessions c ON c.member=m.id WHERE m.room=? AND m.parent=? AND COALESCE(m.sub_kind,'resident')<>'task' AND m.state='approved' AND m.paused=0 AND (m.id=? OR m.name=?)",room,author,target,target);
@@ -2513,7 +2531,7 @@ function storeInterim(jobId,author,room,sender,text,index,root=null,delegationId
     run("INSERT OR IGNORE INTO members(id,room,name,state) VALUES(?,?,?,'human')",notice,room,'중간 보고 알림');
     storeMessage(room,notice,'⚠ '+(sender||'에이전트')+'의 중간 보고에 있는 '+collected.ignored.map(kind=>'[['+kind+']]').join('·')+'는 실행되지 않습니다. 최종 답변에 다시 써 주세요. ([[CALL]]·[[SPAWN]]만 턴 끝에 실행됩니다)',root);
   }
-  text=stripNoReplyLines(acceptDelegationLines(parseEndTag(placeAgentTags(asked.text,interimTags)).body,room,author,delegationId,root));
+  text=stripNoReplyLines(supervise.applyTags(acceptDelegationLines(parseEndTag(placeAgentTags(asked.text,interimTags)).body,room,author,delegationId,root),room,author,root));
   // CALL만 있는 중간 보고도 호출은 전달해야 하므로 본문이 비면 짧은 표시를 넣는다.
   if(!text&&collected.calls.length)text='→ '+collected.calls.map(id=>one('SELECT name FROM members WHERE id=?',id)?.name||id).join(', ')+' 호출';
   if(!text&&!collected.spawns.length)return;
@@ -3056,7 +3074,7 @@ async function cliTurn(participant, prompt, inputSeq){
     const roomCfg=one('SELECT enabled,mode,main_member FROM room_ranking WHERE room=?',row.room);
     const roomMode=roomCfg?.mode||(roomCfg?.enabled?'ranking':'broadcast');
     const mainMember=roomMode==='hierarchy'?(one("SELECT id,name FROM members WHERE id=? AND room=? AND state='approved'",roomCfg?.main_member||'',row.room)||one("SELECT members.id,members.name FROM members JOIN cli_sessions ON cli_sessions.member=members.id WHERE room=? AND state='approved' ORDER BY members.rowid LIMIT 1",row.room)):null;
-    const structurePolicy=roomMode==='supervised'?supervise.policy(row.room,participant):roomMode==='hierarchy'&&mainMember?(mainMember.id===participant
+    const structurePolicy=roomMode==='supervised'?supervise.policy(row.room,participant,input?.body||''):roomMode==='hierarchy'&&mainMember?(mainMember.id===participant
       ?' Room structure mode: hierarchy (User -> Main Agent -> Workers -> Subagents). You are the MAIN AGENT. User messages come to you first. Handle it yourself if appropriate, or if another agent should handle it, put [[FORWARD:participant-id]] on its own first line (alone to forward the user message directly without posting a reply, or followed by brief delegation instructions).'
       :' Room structure mode: hierarchy (User -> Main Agent -> Workers -> Subagents). The Main Agent is '+JSON.stringify(mainMember.name)+'. Focus on tasks forwarded or delegated to you by the Main Agent or directly addressed to you.'):'';
     // Interim lines of a turn that already posted its final answer are noise here: the final answer carries the result
@@ -3223,9 +3241,9 @@ async function cliTurn(participant, prompt, inputSeq){
     const questionResult=registerAgentQuestions(replyText,row.room,participant,!discussionReply&&!result.issue);
     replyText=applyUnitTags(questionResult.text,row.room,participant,input?.relay_root??inputSeq??null);
     if(discussionReply)replyText=splitAgentTagLines(replyText,line=>/^\s*\[\[[A-Z_]+(?::[^\r\n]*)?\]\]\s*$/i.test(line)).trim();
-    else replyText=acceptDelegationLines(replyText,row.room,participant,delegationId,input?.relay_root??inputSeq??null);
+    else replyText=supervise.applyTags(acceptDelegationLines(replyText,row.room,participant,delegationId,input?.relay_root??inputSeq??null),row.room,participant,input?.relay_root??inputSeq??null);
     let notCallParent=false;
-    {const stripped=stripParentTags(replyText);replyText=stripped.text;notCallParent=stripped.notCall&&Boolean(row.parent);}
+    {const stripped=stripParentTags(replyText);replyText=stripped.text;notCallParent=(stripped.notCall||supervise.isAttached(row.room,participant))&&Boolean(row.parent);}
     const initialEndTag=replyText.match(leadingEndTag);
     if(initialEndTag)replyText=replyText.slice(initialEndTag[0].length).trimStart();
     const called=new Set(), forwarded=new Set(), afterTargets=[], completedTaskIds=new Set();
@@ -3719,7 +3737,7 @@ function deleteRoom(room){
     for(const table of ['cli_sessions','approval_rules','desktop_bindings']){
       run('DELETE FROM '+table+' WHERE member IN (SELECT id FROM members WHERE room=?)',room);
     }
-    for(const table of ['handoff_tasks','approval_logs','reply_plans','room_ranking','supervise_questions','supervise_trouble','remote_rooms','invites','room_codes','messages','members']){
+    for(const table of ['handoff_tasks','approval_logs','reply_plans','room_ranking','supervise_questions','supervise_trouble','supervise_attach','remote_rooms','invites','room_codes','messages','members']){
       run('DELETE FROM '+table+' WHERE room=?',room);
     }
     if(link){
@@ -3756,17 +3774,31 @@ function parseFlowCommand(text){
   const m=String(text||'').match(/^\s*\/(조율|회의)(?:\s+|$)([\s\S]*)$/);
   return m?{flow:m[1]==='조율'?'work':'discuss',text:m[2].trim()}:null;
 }
-function startAgentFlow(room,author,command,root){
+// only: 관리자가 묶어 맡길 때의 참가자. 실패 이유는 돌려주고(only), 아니면 방에 남긴다.
+function startAgentFlow(room,author,command,root,only=null){
   const active=one("SELECT 1 FROM reply_plans WHERE room=? AND (state IN ('opinions','coordinating') OR (state='pending' AND seq IN (SELECT seq FROM messages WHERE room=? AND request LIKE 'agent-flow:%'))) LIMIT 1",room,room);
   const candidates=all(`SELECT m.id FROM members m JOIN cli_sessions c ON c.member=m.id
     WHERE m.room=? AND m.state='approved' AND m.paused=0 AND COALESCE(m.sub_kind,'resident')<>'task'
-    ORDER BY m.rowid`,room).filter(({id})=>!quotaExhausted(id));
+    ORDER BY m.rowid`,room).filter(({id})=>!quotaExhausted(id)&&(!only||only.includes(id)));
   const reason=!command.text?'회의 또는 조율 주제가 필요해요.':active?'이미 진행 중인 회의나 조율이 있어요.':candidates.length<2?'참여할 수 있는 에이전트가 두 명 이상 필요해요.':null;
-  if(reason){storeMessage(room,author,reason,root);return;}
+  if(reason){if(!only)storeMessage(room,author,reason,root);return reason;}
   const prefix=command.flow==='work'?'[의견 → 조율 → 동시 작업] ':'[의견 → 조율(회의)] ';
   const seq=storeMessage(room,author,prefix+command.text,null,null,'agent-flow:'+command.flow+':'+randomUUID());
   for(const {id} of candidates)run("INSERT INTO deliveries(seq,member,state,priority) VALUES(?,?,'ranking',NULL)",seq,id);
   run("INSERT INTO reply_plans(seq,room,state,max_rounds) VALUES(?,?,'pending',?)",seq,room,COORD_MAX_ROUNDS);
+  return null;
+}
+// 관리자가 한 작업을 여러 일꾼에게 함께 맡긴다: 그 일꾼들만 의견 → 조율 → 동시 작업(작업 묶음 카드)을 한다.
+// @arch 03#묶어-맡기기
+function delegateGroup(room,author,names,task,files,doneWhen){
+  if(!supervise.isSupervisor(room,author))return '여러 에이전트에게 함께 맡기는 것은 관리자만 할 수 있어요.';
+  const team=supervise.workers(room,author), picked=names.map(name=>team.find(c=>c.id===name||c.name===name));
+  const unknown=names.filter((_,i)=>!picked[i]);
+  if(unknown.length)return '맡길 에이전트를 찾지 못했어요: '+unknown.join(', ');
+  const text='[묶어 맡긴 작업] '+task+(files&&files!=='-'?'\n담당 범위: '+files:'')+(doneWhen&&doneWhen!=='-'?'\n완료 기준: '+doneWhen:'');
+  const failure=startAgentFlow(room,author,{flow:'work',text},null,[...new Set(picked.map(c=>c.id))]);
+  if(!failure)setImmediate(dispatchRankings);
+  return failure;
 }
 function meetingForStart(room,seq,text){
   if(!/^\s*(?:그대로\s*)?(?:시작해(?:\s*줘)?|진행해(?:\s*줘)?)[.!]?\s*$/.test(String(text||'')))return null;
@@ -3842,7 +3874,9 @@ function recordUserMessageInner(room,text,request=randomUUID(),attachments=[],re
     const roomCfg=one('SELECT enabled,mode,main_member FROM room_ranking WHERE room=?',room);
     const roomMode=roomCfg?.mode||(roomCfg?.enabled?'ranking':'broadcast');
     const approvedMeeting=meetingForStart(room,seq,body);
-    const mainRow=roomMode==='supervised'?supervise.supervisor(room):roomMode==='hierarchy'?(one("SELECT id FROM members WHERE id=? AND room=? AND state='approved' AND paused=0",roomCfg?.main_member||'',room)||one("SELECT members.id FROM members JOIN cli_sessions ON cli_sessions.member=members.id WHERE room=? AND state='approved' AND paused=0 ORDER BY members.rowid LIMIT 1",room)):null;
+    // '/관리자'는 붙은 담당을 떼고 관리자에게 보낸다. 담당이 붙어 있으면 그 담당이 관리자 대신 받는다.
+    if(roomMode==='supervised'&&/^\s*\/관리자(?:\s|$)/.test(body))supervise.release(room,null);
+    const mainRow=roomMode==='supervised'?supervise.attached(room)||supervise.supervisor(room):roomMode==='hierarchy'?(one("SELECT id FROM members WHERE id=? AND room=? AND state='approved' AND paused=0",roomCfg?.main_member||'',room)||one("SELECT members.id FROM members JOIN cli_sessions ON cli_sessions.member=members.id WHERE room=? AND state='approved' AND paused=0 ORDER BY members.rowid LIMIT 1",room)):null;
     if(approvedMeeting&&!(roomMode==='supervised'&&mainRow)){
       queueForRoom(room,human,seq);
       const participants=new Set(all("SELECT member FROM coordination_turns WHERE seq=? AND state='done'",approvedMeeting.seq).map(row=>row.member));
@@ -3889,7 +3923,11 @@ function assertMeshEditor(room,action){
   if(!m.enabled||m.room!==room||['handoff_list','handoff_history'].includes(action))return;
   if(m.role!=='hub'||!m.updatedAt||Date.now()>=m.leaseExpiresAt||!m.leaseExpiresAt)throw Error('작업 원장 변경은 현재 선출된 허브에서만 가능합니다.');
 }
-const supervise=createSuperviseMode({db,one,all,run,storeMessage:(...args)=>storeMessage(...args),quotaExhausted:id=>quotaExhausted(id),notify:()=>{notifyStateChange();setImmediate(dispatchQueuedTurns);}});
+const supervise=createSuperviseMode({db,one,all,run,storeMessage:(...args)=>storeMessage(...args),quotaExhausted:id=>quotaExhausted(id),notify:()=>{notifyStateChange();setImmediate(dispatchQueuedTurns);},splitTagLines:(text,drop)=>splitAgentTagLines(text,drop),
+  agentInfo:id=>{
+    const row=one('SELECT m.role,c.provider,c.model FROM members m JOIN cli_sessions c ON c.member=m.id WHERE m.id=?',id);
+    return row&&{role:row.role,model:row.model||row.provider,quotaPct:agentQuotaSummary(row.provider,row.model,readLimits())?.minRemainingPct??null,busy:cliBusy.has(id)};
+  }});
 const handoff=createHandoff({db,all,one,run,member,checkEditor:assertMeshEditor,forcedVerifier:(room,owner)=>supervise.verifierFor(room,owner),isLocalNode:id=>getMeshStatus().nodeId===id,nodesForRoom(room){const mesh=getMeshStatus();return mesh.enabled&&mesh.room===room?mesh.nodes:[];},startAccepted(task,target){
   if(!one('SELECT 1 FROM cli_sessions WHERE member=?',target))return null;
   const label=task.parent_task?'하위 작업 #'+task.id+' · 상위 #'+task.parent_task:'작업 #'+task.id+' 위임 수락';

@@ -101,7 +101,7 @@ async function main(){
         limits:state.limits||{},
         serviceStatus:state.serviceStatus||{},
         quotaNotices:(state.quotaNotices||[]).filter(n=>(n.rooms||[n.room]).some(room=>allowed.has(room))),
-        ranking:(state.ranking||[]).filter(r=>allowed.has(r.room)).map(({room,enabled,mode,main_member,supervisor,folded})=>({room,enabled,mode,main_member,...(mode==='supervised'?{supervisor,folded:(folded||[]).slice(-60)}:{})})),
+        ranking:(state.ranking||[]).filter(r=>allowed.has(r.room)).map(({room,enabled,mode,main_member,supervisor,folded,attached})=>({room,enabled,mode,main_member,...(mode==='supervised'?{supervisor,folded:(folded||[]).slice(-60),attached}:{})})),
         workModes:state.rooms.filter(room=>allowed.has(room.id)).map(({id,work_mode})=>({room:id,workMode:work_mode==='chat'?'chat':'dev'})),
         // Direct (LAN/tunnel) links so the signed-in phone page can switch to the PC path without manual pasting.
         directLinks:(state.remoteSync?.directUrls||[]).map(({label,url})=>({label,url})).slice(0,6),

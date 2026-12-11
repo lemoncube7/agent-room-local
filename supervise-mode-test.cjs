@@ -32,7 +32,12 @@ exports.runCodex=async(project,prompt,session)=>{
   fs.appendFileSync(${JSON.stringify(promptLog)},JSON.stringify({session,prompt:p})+'\\n');
   const rules=JSON.parse(fs.readFileSync(${JSON.stringify(rulesFile)},'utf8'));
   const i=rules.findIndex(r=>r.session===session&&p.includes(r.match));
-  if(i<0)return {id:session,reply:'[[AGENT_ROOM_NO_REPLY]]'};
+  if(i<0){
+    // 묶어 맡기기의 의견·조율 턴 기본 답.
+    if(p.includes('answer with the JSON only'))return {id:session,reply:'{"note":"각자 맡은 파일만 합니다","files":[],"work":true}'};
+    if(p.includes('Independent opinion phase'))return {id:session,reply:'의견: 나눠서 합니다.'};
+    return {id:session,reply:'[[AGENT_ROOM_NO_REPLY]]'};
+  }
   const [rule]=rules.splice(i,1);
   fs.writeFileSync(${JSON.stringify(rulesFile)},JSON.stringify(rules));
   if(rule.sleep)await new Promise(r=>setTimeout(r,rule.sleep));
@@ -210,6 +215,82 @@ async function main(){
   await until(()=>messageLike(room,'SLOW-DONE'),'slow turn ends');
   assert.equal(alerts().filter(m=>m.body.includes('진전이 없어요')).length,1);
   console.log('pass: stalled worker turn alerts the manager once');
+  // 9. 맡긴 작업 고치기·취소
+  const other=await (async()=>{const id=addAgent(room,'둘째','codex');return id;})();
+  rule({session:'thread-일꾼',match:'RV-TASK',reply:'[[AGENT_ROOM_NO_REPLY]]'});
+  run('UPDATE members SET paused=1 WHERE id=?',worker);
+  rule({session:'thread-관리',match:'RV-REQ',reply:'맡길게요.'});
+  const taskId=Number(run("INSERT INTO handoff_tasks(room,title,summary,next,owner,verifier,status,revision,updated,mesh_uid) VALUES(?,'RV-TASK','','RV-TASK 처음 지시',?,?,'open',1,?,lower(hex(randomblob(16))))",room,worker,boss,new Date().toISOString()).lastInsertRowid);
+  run('UPDATE members SET paused=0 WHERE id=?',worker);
+  rule({session:'thread-관리',match:'RV-GO',reply:'[[REVISE:'+taskId+'|RV-NEW 파란색으로|c.txt|-|둘째]]\n[[REVISE:999|x|-|-|-]]\n고쳤어요.'},
+    {session:'thread-둘째',match:'RV-NEW',reply:'RV-GOT'});
+  await control({action:'user_message',room,text:'RV-GO'});
+  await until(()=>messageLike(room,'RV-GOT'),'new owner receives the revised task');
+  const revised=one('SELECT * FROM handoff_tasks WHERE id=?',taskId);
+  assert.deepEqual([revised.owner,revised.files,revised.next,revised.status],[other,'c.txt','RV-NEW 파란색으로','open']);
+  assert.ok(messageLike(room,'작업 #'+taskId+' 회수'),'옛 담당에게 회수 알림');
+  assert.ok(messageLike(room,'REVISE 실패'),'없는 작업은 실패를 알린다');
+  rule({session:'thread-관리',match:'CANCEL-GO',reply:'[[CANCEL_TASK:'+taskId+'|필요 없어짐]]\n취소했어요.'});
+  await control({action:'user_message',room,text:'CANCEL-GO'});
+  await until(()=>one('SELECT status FROM handoff_tasks WHERE id=?',taskId).status==='done','cancelled');
+  assert.match(one('SELECT title FROM handoff_tasks WHERE id=?',taskId).title,/^\[취소\]/);
+  assert.ok(delivery(messageLike(room,'작업 #'+taskId+' 취소').seq,other),'담당에게 취소 전달');
+  console.log('pass: manager revises, reassigns and cancels a task');
+
+  // 10. 담당 추천: 맥락이 있는 일꾼이 위로
+  await until(async()=>!(await state()).members.some(m=>m.room===room&&m.busy),'everyone idle');
+  run("UPDATE handoff_tasks SET status='done' WHERE room=?",room);
+  run("INSERT INTO handoff_tasks(room,title,summary,next,owner,status,revision,updated,mesh_uid,files) VALUES(?,'결제 화면 정리','','결제 화면 버튼 정리',?,'done',1,?,lower(hex(randomblob(16))),'pay.html')",room,other,new Date().toISOString());
+  rule({session:'thread-관리',match:'REC-REQ',reply:'추천 확인'});
+  await control({action:'user_message',room,text:'REC-REQ 결제 화면 버튼을 pay.html에서 다시 고쳐'});
+  await until(()=>messageLike(room,'추천 확인'),'manager turn');
+  const advice=prompts('thread-관리').findLast(p=>p.prompt.includes('REC-REQ')).prompt;
+  assert.match(advice,/Assignee suggestions[^\n]*1\) 둘째 \d+점 — 비슷한 작업/);
+  console.log('pass: assignee suggestions favour prior context');
+
+  // 11. 담당 붙이기: 사용자 메시지가 담당에게 가고, 끝나면 관리자에게 돌아온다
+  rule({session:'thread-관리',match:'AT-REQ',reply:'[[ATTACH:둘째|AT-JOB 색 맞추며 확인]]\n붙였어요.'},
+    {session:'thread-둘째',match:'AT-JOB',reply:'AT-HELLO 어떤 색부터 볼까요?'});
+  await control({action:'user_message',room,text:'AT-REQ'});
+  await until(()=>messageLike(room,'AT-HELLO'),'attached worker greets');
+  assert.equal((await state()).ranking.find(r=>r.room===room).attached?.id,other);
+  const noWake=messageLike(room,'AT-HELLO');
+  assert.notEqual(delivery(noWake.seq,boss)?.state,'queued','붙은 담당의 답은 관리자를 깨우지 않는다');
+  rule({session:'thread-둘째',match:'PING-1',reply:'[[ASK_USER: {"question":"Q-ATT 더 진하게?","type":"ox"}]]'});
+  await control({action:'user_message',room,text:'PING-1 파란색'});
+  const ping=messageLike(room,'PING-1');
+  assert.ok(delivery(ping.seq,other).priority>=1);
+  assert.equal(delivery(ping.seq,boss).state,'context_only');
+  await until(()=>one("SELECT 1 FROM agent_questions WHERE room=? AND member=? AND question='Q-ATT 더 진하게?'",room,other),'attached worker asks the user directly');
+  rule({session:'thread-둘째',match:'PING-2',reply:'[[DETACH:AT-SUMMARY 파란색 진하게로 확정]]\n마칠게요.'},
+    {session:'thread-관리',match:'AT-SUMMARY',reply:'AT-BACK 확인했어요.'});
+  await control({action:'user_message',room,text:'PING-2 끝'});
+  await until(()=>messageLike(room,'AT-BACK'),'manager takes over again');
+  assert.equal((await state()).ranking.find(r=>r.room===room).attached,null);
+  rule({session:'thread-관리',match:'AT2-REQ',reply:'[[ATTACH:둘째|AT2-JOB]]\n다시 붙였어요.'},{session:'thread-둘째',match:'AT2-JOB',reply:'AT2-HELLO'},{session:'thread-관리',match:'/관리자 이제',reply:'AT2-BACK'});
+  await control({action:'user_message',room,text:'AT2-REQ'});
+  await until(()=>messageLike(room,'AT2-HELLO'),'attached again');
+  await control({action:'user_message',room,text:'/관리자 이제 돌아와'});
+  await until(()=>messageLike(room,'AT2-BACK'),'user returns to manager');
+  assert.equal((await state()).ranking.find(r=>r.room===room).attached,null);
+  console.log('pass: attach a worker to the user and hand back');
+
+  // 12. 묶어 맡기기: 고른 일꾼들만 조율하고 각자 작업을 맡는다
+  run('UPDATE members SET paused=0 WHERE id IN (?,?)',worker,other);
+  run("UPDATE handoff_tasks SET status='done' WHERE room=?",room);
+  const extra=addAgent(room,'셋째','codex');
+  rule({session:'thread-관리',match:'GR-REQ',reply:'[[DELEGATE:일꾼+둘째|GR-TASK 함께 정리|d.txt|정리됨]]\n묶어 맡겼어요.'});
+  rule({session:'thread-일꾼',match:'Coordination is complete',reply:'GR-REPORT 맡은 부분을 끝냈어요.'});
+  await control({action:'user_message',room,text:'GR-REQ'});
+  const flow=await until(()=>one("SELECT seq FROM messages WHERE room=? AND request LIKE 'agent-flow:work:%'",room),'group flow started');
+  await until(()=>all('SELECT owner,verifier FROM handoff_tasks WHERE job_seq=?',flow.seq).length===2,'both workers get their part',90000);
+  const parts=all('SELECT owner,verifier FROM handoff_tasks WHERE job_seq=?',flow.seq);
+  assert.deepEqual(parts.map(t=>t.owner).sort(),[worker,other].sort());
+  assert.ok(parts.every(t=>t.verifier===boss));
+  assert.equal(delivery(flow.seq,extra),undefined,'고르지 않은 일꾼은 참여하지 않는다');
+  const report=await until(()=>messageLike(room,'GR-REPORT'),'worker reports');
+  await until(()=>delivery(report.seq,boss)?.priority>=1,'the report wakes the manager');
+  console.log('pass: group delegation runs a coordinated job with only the chosen workers');
   console.log('Passed: supervise mode scenarios.');
 }
 main().catch(error=>{console.error(error);process.exitCode=1;}).finally(async()=>{
