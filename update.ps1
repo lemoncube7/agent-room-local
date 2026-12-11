@@ -55,13 +55,13 @@ function Start-RoomHub {
 }
 
 function Wait-RoomHub($process, [string]$expectedVersion) {
-    $deadline = (Get-Date).AddSeconds(20)
+    $deadline = (Get-Date).AddSeconds(40)
     while ((Get-Date) -lt $deadline -and -not $process.HasExited) {
         try {
             $hubUrl = if ($hubConfig -and $hubConfig.url) { $hubConfig.url } else { 'http://127.0.0.1:4317' }
-            $headers = if ($hubConfig -and $hubConfig.token) { @{Authorization='Bearer ' + $hubConfig.token} } else { @{} }
-            $state = Invoke-RestMethod -Uri ($hubUrl + '/state') -Headers $headers -TimeoutSec 2
-            if ($state.version -eq $expectedVersion -and $state.PSObject.Properties['rooms'] -and -not $process.HasExited) { return $true }
+            # /health answers at once even on a large DB; the full /state took 13 s and the 2 s wait failed (seq 7206).
+            $health = Invoke-RestMethod -Uri ($hubUrl + '/health') -TimeoutSec 5
+            if ($health.app -eq 'agent-room' -and $health.version -eq $expectedVersion -and -not $process.HasExited) { return $true }
         } catch { }
         Start-Sleep -Milliseconds 500
     }
