@@ -206,3 +206,4 @@ sequenceDiagram
 - 2026-12-10 · **긴 공개 공유 대화 저장과 화면 폭** — 공유 가능한 기존 대화를 최대 10000건·24MiB 범위에서 묶음으로 저장하고 페이지 단위로 읽는다. 공개 화면은 긴 문자열과 좁은 화면에서 가로 넘침을 막고 작성자·시간을 줄바꿈한다. (파일: hub.cjs, remote-site/handler.mjs, remote-site/release.json, remote-site/smoke-test.mjs) · 요청 #6964
 - 2026-12-10 · **긴 공유 대화와 반응형 공개 화면** — 공개 공유의 한도를 500건에서 10000건 및 24 MiB로 넓히고 저장을 100건씩 나누며, 공개 화면이 긴 문자열과 좁은 화면에서 가로로 넘치지 않게 한다. (파일: hub.cjs, remote-site/handler.mjs, remote-site/release.json, remote-site/smoke-test.mjs, remote-site/share-layout-test.mjs) · 요청 #6964
 - 2026-12-10 · **긴 대화 공개 공유 및 화면 폭** — 공개 공유를 최대 10000건과 24MiB까지 지원하고 저장 요청을 100건 단위로 나누며 긴 URL과 메시지가 좁은 화면에서 넘치지 않도록 한다. (파일: hub.cjs, remote-site/handler.mjs, remote-site/release.json, remote-site/smoke-test.mjs, remote-site/share-layout-test.mjs) · 요청 #6964
+<!-- 공유 방 삭제: 진행 중인 동기화를 최대 15초 기다리고 그동안 새 동기화와 공유 방 조작을 차단한다. 시간 초과 시 방을 보존한다. -->

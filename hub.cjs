@@ -52,6 +52,7 @@ BEGIN DELETE FROM remote_rooms WHERE room=NEW.room; END;`);
 const sharedJobs=new Map();
 const sharedHealth=new Map();
 const sharedCreating=new Set();
+const sharedDeleting=new Set();
 const sharedAccessDenied=new Set();
 const {createRoutes:createSharedRoutes,packFiles:packSharedFiles}=require('./shared-route.cjs');
 const sharedRoutes=createSharedRoutes({db,local,uploads,prepareTunnel:!noBackgroundWork,mesh:true,
@@ -114,6 +115,7 @@ function projectSharedEvents(link){
 
 function syncSharedRoom(room){
   if(sharedJobs.has(room))return sharedJobs.get(room);
+  if(sharedDeleting.has(room))return Promise.resolve();
   const link=one("SELECT * FROM shared_room_links WHERE room=? AND device_key<>''",room);
   if(!link)return Promise.resolve();
   let changed=false;
@@ -163,6 +165,7 @@ function syncSharedRoom(room){
 
 async function controlSharedRoom(args){
   const {action,room}=args;
+  if(sharedDeleting.has(room))throw Error('공유 방을 삭제하는 중이에요.');
   const link=one('SELECT * FROM shared_room_links WHERE room=?',room??'');
   const names=()=>({displayName:str(args.displayName,70),deviceName:str(args.deviceName||'이 PC',70)});
   if(action==='shared_room_create'){
@@ -3725,6 +3728,22 @@ function prepareRoom(sourceId,name){
   }catch(error){db.exec('ROLLBACK');throw error;}
   return room;
 }
+async function deleteRoomAfterSync(room){
+  if(sharedCreating.has(room)||sharedDeleting.has(room))throw Error('공유 방의 연결 처리가 끝난 뒤 삭제해 주세요.');
+  const pending=sharedJobs.get(room);
+  if(!pending)return deleteRoom(room);
+  sharedDeleting.add(room);
+  let timeout;
+  try{
+    await Promise.race([pending,new Promise((_,reject)=>{
+      timeout=setTimeout(()=>reject(Error('공유 방 동기화가 끝나지 않아 삭제하지 못했어요.')),15000);
+    })]);
+    return deleteRoom(room);
+  }finally{
+    clearTimeout(timeout);
+    sharedDeleting.delete(room);
+  }
+}
 function deleteRoom(room){
   if(draining)throw Error('업데이트 중이에요. 잠시 후 다시 시도하세요.');
   if(!one('SELECT id FROM rooms WHERE id=?',room))throw Error('삭제할 방을 찾을 수 없어요.');
@@ -5815,7 +5834,7 @@ const server=http.createServer(async(req,res)=>{
         const room=prepareRoom(args.source,args.name);
         result={...state(room),createdRoom:room};
       }
-      else if(args.action==='delete_room'){deleteRoom(args.room);result=state();}
+      else if(args.action==='delete_room'){await deleteRoomAfterSync(args.room);result=state();}
       else if(args.action==='set_project'){
         const roomOnly=args.roomOnly===true&&Boolean(args.room)&&Boolean(one('SELECT id FROM rooms WHERE id=?',args.room));
         let resolved='';
