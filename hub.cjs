@@ -2776,6 +2776,8 @@ function runDetached(id,data,onInterim,launch=null){
 const interruptedTurns=new Set();
 // Turns whose process vanished (update restart, crash) are run once more instead of posting an error to the room.
 const lostTurnRetried=new Set();
+// Turns the user stopped to open the CLI themselves: end quietly, do not retry or post an error.
+const stoppedForCli=new Set();
 // Turns cut off by the last restart (update or crash) and re-queued; shown in the update banner with live status.
 const restartRecovery={at:0,items:[]};
 const autoNudged=new Set();
@@ -3398,6 +3400,11 @@ async function cliTurn(participant, prompt, inputSeq){
     if(draining&&useWarm)return;
     if(inputSeq&&one('SELECT retracted FROM messages WHERE seq=?',inputSeq)?.retracted){
       run("UPDATE deliveries SET state='retracted' WHERE seq=? AND member=?",inputSeq,participant);
+      return;
+    }
+    if(stoppedForCli.delete(participant)){
+      if(inputSeq)run("UPDATE deliveries SET state='no_reply' WHERE seq=? AND member=? AND state NOT IN ('answered','retracted')",inputSeq,participant);
+      storeMessage(row.room,participant,'사용자가 CLI를 직접 열어 이 작업을 멈췄어요.',input?.relay_root??inputSeq??null,null,'cli-stop:'+randomUUID());
       return;
     }
     if(error.cliCode==='turn_lost'&&inputSeq&&jobId&&!lostTurnRetried.has(jobId)){
@@ -5952,10 +5959,18 @@ const server=http.createServer(async(req,res)=>{
         // Opening an interactive Claude resume while its resident turn is running lets
         // both processes append competing branches to the same session transcript.
         const target=one("SELECT c.provider FROM cli_sessions c JOIN members m ON m.id=c.member WHERE c.member=? AND m.room=? AND m.state='approved'",args.participant,args.room);
-        if(target?.provider==='claude'&&cliBusy.has(args.participant))throw Error('Claude가 작업 중이라 같은 세션의 CLI를 열 수 없어요. 대화가 갈라져 지시가 누락되는 것을 막기 위해서예요. 지금 지시는 방에 보내고, CLI는 작업이 끝난 뒤 열어 주세요.');
+        // The user opens a busy agent's CLI mostly because the turn looks stuck (seq 7206: "꼬인 것 같아서 들어가려는 건데").
+        // With force the running turn is stopped (not retried) and the CLI opens on the same session; without it the
+        // screen asks first. Never both at once: two processes would write competing branches into one transcript.
+        if(target?.provider==='claude'&&cliBusy.has(args.participant)&&args.force===true){
+          stoppedForCli.add(args.participant);
+          invalidateAgentHost(args.participant);
+          await new Promise(resolve=>setTimeout(resolve,800));
+        }
+        else if(target?.provider==='claude'&&cliBusy.has(args.participant))throw Error('Claude가 작업 중이라 같은 세션의 CLI를 열 수 없어요. 대화가 갈라져 지시가 누락되는 것을 막기 위해서예요. 지금 지시는 방에 보내고, CLI는 작업이 끝난 뒤 열어 주세요.');
         // A turn running in the resident host must not be killed just because the user opened the CLI to look
         // (seq 6165: opening the CLI cut the agent's turn and the release it had started). Busy → retire after the turn.
-        if(cliBusy.has(args.participant)&&readHost(args.participant).alive){
+        if(cliBusy.has(args.participant)&&!stoppedForCli.has(args.participant)&&readHost(args.participant).alive){
           try{fs.writeFileSync(path.join(readHost(args.participant).dir,'retire'),'open_cli');}catch{}
         }else invalidateAgentHost(args.participant);
         if(process.platform!=='win32')throw Error('CLI 바로 열기는 Windows에서 사용할 수 있어요.');
