@@ -114,6 +114,8 @@
 
 ## 함께 쓰는 방의 PC 간 연결
 
+- **공유 방 삭제 (seq 7306):** 동기화 작업이 사라진 상대 PC를 기다리며 오래 멈추면, 그 방은 늘 "동기화 중"이라 "공유 방의 연결 처리가 끝난 뒤 삭제해 주세요"로 몇 시간째 지워지지 않았다("B5 127 TEMP"). `deleteRoomAfterSync`는 새 동기화를 막고 진행 중인 작업을 15초 기다린 뒤, 끝나지 않아도 `deleteRoom(room,{force:true})`로 지운다. 늦게 끝난 작업은 `projectSharedEvents`에서 방이 없으면 아무것도 쓰지 않는다. 검사: `shared-delete-test.cjs`(연결만 받고 답하지 않는 서버).
+
 - 공유 방에 참여한 PC는 방장의 주소를 Site에서 받은 뒤 LAN, Cloudflare 임시 터널 순으로 연결한다. 이미 접속한 방은 마지막으로 검증한 주소와 인증서 지문을 보관한다. 방장에게 계속 닿는 동안에는 Site가 중단돼도 새 메시지를 주고받을 수 있다. 새 기기 가입과 새 주소 탐색에는 Site가 필요하다.
 - 방장 PC는 방 전용 HTTPS 리스너를 열고, 방·기기 키로 인증된 메시지와 첨부 요청만 받는다. 일반 허브는 루프백을 사용한다. LAN에서는 자체 서명 인증서의 SHA-256 지문을 먼저 확인하고, 임시 터널은 WebSocket 안에 동일한 TLS 연결을 유지한다. 터널에는 기존 `cloudflared`가 필요하며 바이너리를 자동으로 내려받지 않는다.
 - **원격 터널 같이 쓰기 (v1.0.114):** 허브가 원격용 빠른 터널(`activeTunnelUrl`, 4317)을 이미 띄워 두었으면 함께 쓰는 방은 자기 임시 터널을 따로 만들지 않고 그 주소를 터널 후보로 쓴다(`borrowedTunnel`). 4317의 `upgrade`가 `/shared-tls/v1` WebSocket만 방 전용 TLS 리스너로 이어 준다(`acceptTunnelUpgrade`, 내부 TLS·기기 키 인증은 그대로). 학교·기숙사 Wi-Fi는 같은 망 PC끼리 막혀 있는 경우가 많고(클라이언트 격리), 여러 사람이 공인 IP 하나를 같이 쓰면 trycloudflare가 새 임시 터널을 429로 거절한다(2026-12-11 `CNU WiFi`에서 실제 확인). 그러면 LAN과 터널이 모두 막혀 방장에 닿지 못했다. 원격 터널이 없으면 전처럼 자기 임시 터널을 만들고, 실패하면 60초 뒤 다시 시도한다. 검사: `shared-tunnel-borrow-test.cjs`.
@@ -206,4 +208,4 @@ sequenceDiagram
 - 2026-12-10 · **긴 공개 공유 대화 저장과 화면 폭** — 공유 가능한 기존 대화를 최대 10000건·24MiB 범위에서 묶음으로 저장하고 페이지 단위로 읽는다. 공개 화면은 긴 문자열과 좁은 화면에서 가로 넘침을 막고 작성자·시간을 줄바꿈한다. (파일: hub.cjs, remote-site/handler.mjs, remote-site/release.json, remote-site/smoke-test.mjs) · 요청 #6964
 - 2026-12-10 · **긴 공유 대화와 반응형 공개 화면** — 공개 공유의 한도를 500건에서 10000건 및 24 MiB로 넓히고 저장을 100건씩 나누며, 공개 화면이 긴 문자열과 좁은 화면에서 가로로 넘치지 않게 한다. (파일: hub.cjs, remote-site/handler.mjs, remote-site/release.json, remote-site/smoke-test.mjs, remote-site/share-layout-test.mjs) · 요청 #6964
 - 2026-12-10 · **긴 대화 공개 공유 및 화면 폭** — 공개 공유를 최대 10000건과 24MiB까지 지원하고 저장 요청을 100건 단위로 나누며 긴 URL과 메시지가 좁은 화면에서 넘치지 않도록 한다. (파일: hub.cjs, remote-site/handler.mjs, remote-site/release.json, remote-site/smoke-test.mjs, remote-site/share-layout-test.mjs) · 요청 #6964
-<!-- 공유 방 삭제: 진행 중인 동기화를 최대 15초 기다리고 그동안 새 동기화와 공유 방 조작을 차단한다. 시간 초과 시 방을 보존한다. -->
+<!-- 공유 방 삭제: 진행 중인 동기화를 최대 15초 기다리고 그동안 새 동기화와 공유 방 조작을 차단한다. 시간이 넘으면 그래도 지운다(seq 7306). -->

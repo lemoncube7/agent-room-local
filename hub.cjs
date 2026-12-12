@@ -91,6 +91,8 @@ function sharedRoomState(){
 }
 
 function projectSharedEvents(link){
+  // A sync job that outlived a forced delete must not write messages for a room that no longer exists.
+  if(!one('SELECT 1 FROM rooms WHERE id=?',link.room)||!one('SELECT 1 FROM shared_room_links WHERE room=?',link.room))return;
   db.exec('BEGIN IMMEDIATE');
   try{
     let applied=link.applied;
@@ -3728,26 +3730,30 @@ function prepareRoom(sourceId,name){
   }catch(error){db.exec('ROLLBACK');throw error;}
   return room;
 }
+// @arch 05#함께-쓰는-방의-pc-간-연결
+// A shared room's sync job can wait a long time on a peer PC that is gone (12-12: "B5 127 TEMP" could not be deleted
+// for hours because a job for it was always in flight). Deleting waits for the running job up to 15 s, then deletes
+// anyway: new jobs are blocked while deleting, and a late job finds the room gone and writes nothing.
+const SHARED_DELETE_WAIT_MS=Number(process.env.AGENT_ROOM_SHARED_DELETE_WAIT_MS)||15000;
 async function deleteRoomAfterSync(room){
-  if(sharedCreating.has(room)||sharedDeleting.has(room))throw Error('공유 방의 연결 처리가 끝난 뒤 삭제해 주세요.');
+  if(sharedCreating.has(room))throw Error('공유 방의 연결 처리가 끝난 뒤 삭제해 주세요.');
+  if(sharedDeleting.has(room))throw Error('이 방을 삭제하는 중이에요. 잠시 후 목록에서 사라져요.');
   const pending=sharedJobs.get(room);
   if(!pending)return deleteRoom(room);
   sharedDeleting.add(room);
   let timeout;
   try{
-    await Promise.race([pending,new Promise((_,reject)=>{
-      timeout=setTimeout(()=>reject(Error('공유 방 동기화가 끝나지 않아 삭제하지 못했어요.')),15000);
-    })]);
-    return deleteRoom(room);
+    await Promise.race([pending.catch(()=>{}),new Promise(resolve=>{timeout=setTimeout(resolve,SHARED_DELETE_WAIT_MS);})]);
+    return deleteRoom(room,{force:true});
   }finally{
     clearTimeout(timeout);
     sharedDeleting.delete(room);
   }
 }
-function deleteRoom(room){
+function deleteRoom(room,{force=false}={}){
   if(draining)throw Error('업데이트 중이에요. 잠시 후 다시 시도하세요.');
   if(!one('SELECT id FROM rooms WHERE id=?',room))throw Error('삭제할 방을 찾을 수 없어요.');
-  if(sharedJobs.has(room)||sharedCreating.has(room))throw Error('공유 방의 연결 처리가 끝난 뒤 삭제해 주세요.');
+  if(sharedCreating.has(room)||(!force&&sharedJobs.has(room)))throw Error('공유 방의 연결 처리가 끝난 뒤 삭제해 주세요.');
   const link=one('SELECT server_room FROM shared_room_links WHERE room=?',room);
   const participants=all('SELECT id FROM members WHERE room=?',room);
   if(rankingRooms.has(room)||participants.some(({id})=>cliBusy.has(id)||desktopBusy.has(id))||
