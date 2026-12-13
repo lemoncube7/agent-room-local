@@ -17,7 +17,7 @@ const {clipText,clipContext,DEFAULT_TOOL_LIMIT,FULL_TOOL_LIMIT}=require('./conte
 const {readVersions,looksLikeVersionMismatch}=require('./cli-versions.cjs');
 const {updaterLaunchCommand:buildUpdaterLaunchCommand,checkUpdate:checkReleaseUpdate,readUpdateLog,readUpdateStatus,checkSiteUpdate}=require('./updater.cjs');
 const {runCodex,runWarmTurn=((_p,project,prompt,session,provider,model,effort,options)=>runCodex(project,prompt,session,provider,model,effort,options)),prewarmJudge=(()=>{}),runWarmJudge=((_r,project,prompt,provider,model,effort)=>runCodex(project,prompt,null,provider,model,effort,{rank:true})),invalidateWarm=(()=>{}),invalidateWarmJudge=(()=>{}),closeAllWarm=(()=>{}),refreshCodexLimits=(async()=>false),refreshAgyLimits=(async()=>false),discoverModels,cliCommand} = require('./managed-codex.cjs');
-const {spawn,execFile}=require('node:child_process');
+const {spawn,execFile,spawnSync}=require('node:child_process');
 const version=fs.readFileSync(path.join(__dirname,'VERSION'),'utf8').trim();
 const {randomUUID, randomBytes, randomInt, timingSafeEqual, createHash, createHmac} = require('node:crypto');
 const startupDbErrorFile=path.join(__dirname,'local','startup-db-error.txt');
@@ -617,9 +617,9 @@ function writeAssistantConfig(args){
 }
 // App-wide settings (local/app-settings.json). archDocs: keep per-project architecture docs (index + area files).
 const appSettingsFile=()=>path.join(local,'app-settings.json');
-function readAppSettings(){let c={};try{c=JSON.parse(fs.readFileSync(appSettingsFile(),'utf8'))||{};}catch{}return {archDocs:c.archDocs!==false,devLocalTools:c.devLocalTools===true};}
+function readAppSettings(){let c={};try{c=JSON.parse(fs.readFileSync(appSettingsFile(),'utf8'))||{};}catch{}return {archDocs:c.archDocs!==false,devLocalTools:c.devLocalTools===true,crossReview:c.crossReview!==false};}
 function writeAppSetting(key,value){
-  if(!['archDocs','devLocalTools'].includes(key))throw Error('Unknown setting.');
+  if(!['archDocs','devLocalTools','crossReview'].includes(key))throw Error('Unknown setting.');
   const cur=readAppSettings();cur[key]=Boolean(value);
   const tmp=appSettingsFile()+'.tmp';fs.writeFileSync(tmp,JSON.stringify(cur));fs.renameSync(tmp,appSettingsFile());
   if(key==='devLocalTools'){
@@ -2032,8 +2032,23 @@ function runRoomTool({turn,name,args={}}){
         if(!report)return {ok:false,error:'report is required: what was done / not done / reduced and why.'};
         const seq=unitSeq(), open=unitItems(one('SELECT checklist FROM work_units WHERE seq=?',unitRootSeq(seq))).map((i,n)=>i.state==='open'?(n+1)+'. '+i.text:null).filter(Boolean);
         if(open.length)return {ok:false,error:'Items still open: '+open.join(' | ')+'. Mark each done (with evidence) or dropped (with the reason) first.'};
+        const unit=one('SELECT * FROM work_units WHERE seq=?',unitRootSeq(seq)), review=readReview(unit);
+        if(review?.state==='pending'&&review.reviewer===participant)return {ok:false,error:'You are the cross reviewer of this unit. Use review_verdict instead of close_work.'};
+        if(review?.state==='pending')return {ok:true,review:'pending',note:review.reviewerName+' is still reviewing. The unit closes when the verdict arrives. Finish your reply now.'};
+        const reviewer=unitReviewGate(unit,participant,report);
+        if(reviewer){notifyStateChange();return {ok:true,review:'requested',reviewer:reviewer.name,note:'Cross review requested from '+reviewer.name+' (another model family). The unit closes when it passes; if it is rejected you get the notes in a new turn. Finish your reply now and tell the user the review is under way.'};}
         closeUnit(seq,report);notifyStateChange();
         return {ok:true};
+      }
+      case 'review_verdict':{
+        if(typeof args.pass!=='boolean')return {ok:false,error:'pass must be true (통과) or false (반려).'};
+        const notes=cleanToolText(args.notes,1500);
+        if(!args.pass&&!notes)return {ok:false,error:'Give notes when rejecting: what must be fixed and why.'};
+        const unit=all("SELECT seq,review FROM work_units WHERE room=? AND closed_at IS NULL AND review IS NOT NULL",room).find(u=>{const r=readReview(u);return r?.state==='pending'&&r.reviewer===participant;});
+        if(!unit)return {ok:false,error:'No cross review is waiting for you.'};
+        const outcome=settleUnitReview(unit.seq,args.pass,notes);
+        notifyStateChange();
+        return {ok:true,outcome,note:outcome==='rejected'?'The author gets your notes and fixes them.':'Done. Finish your reply with a short summary of the verdict.'};
       }
       case 'record_architecture':{
         const title=cleanToolText(args.title,200);
@@ -4803,6 +4818,121 @@ function closeUnit(seq,report){
   run('UPDATE work_units SET closing=?,closed_at=COALESCE(closed_at,?) WHERE seq=?',String(report||'').trim().slice(0,2000)||null,new Date().toISOString(),unit.seq);
   jobCache.delete(unit.seq);
 }
+// @arch 03#교차-검토
+// Conditional cross review (seq 7349·7352, decision "협업 전략은 조건부 교차 검토 → …"): agents agreed that a reviewer of
+// another model family catches what the author's family misses, that the verdict must rest on evidence, and that rounds
+// must be capped. So close_work on a coding/deploy unit with a big diff, an unverified item or a deploy does not close at
+// once: the hub sends the diff + checklist evidence to an idle agent of another family and closes on its verdict.
+// Small changes, meetings and rooms without another family close as before.
+if(!all('PRAGMA table_info(work_units)').some(c=>c.name==='review'))db.exec('ALTER TABLE work_units ADD COLUMN review TEXT');
+const REVIEW_MIN_LINES=Number(process.env.AGENT_ROOM_REVIEW_MIN_LINES)||30, REVIEW_MAX_ROUNDS=2;
+const REVIEW_WAIT_MS=Number(process.env.AGENT_ROOM_REVIEW_WAIT_MS)||30*60*1000;
+const readReview=unit=>{try{const v=JSON.parse(unit?.review||'null');return v&&typeof v==='object'?v:null;}catch{return null;}};
+const writeReview=(seq,review)=>{run('UPDATE work_units SET review=? WHERE seq=?',JSON.stringify(review),seq);jobCache.delete(seq);};
+// Family by model name first: an Antigravity agent can run a Claude model, which shares Claude's blind spots.
+function modelFamily(provider,model){
+  const m=String(model||'').toLowerCase();
+  if(/claude|opus|sonnet|haiku/.test(m))return 'claude';
+  if(/gemini/.test(m))return 'gemini';
+  if(/gpt|codex/.test(m))return 'gpt';
+  return provider==='claude'?'claude':provider==='agy'?'gemini':'gpt';
+}
+function unitChange(unit,project){
+  const repo=project&&fs.existsSync(project)?archRootFor(project):null;
+  if(!repo||!fs.existsSync(path.join(repo,'.git')))return null;
+  const git=args=>{try{const r=spawnSync('git',args,{cwd:repo,encoding:'utf8',timeout:8000,windowsHide:true,maxBuffer:16*1024*1024});return r.status===0?String(r.stdout||''):null;}catch{return null;}};
+  const base=(git(['rev-list','-1','--before='+unit.created,'HEAD'])||'').trim()||'HEAD';
+  const stat=(git(['diff','--shortstat',base])||'').trim();
+  const lines=[...stat.matchAll(/(\d+) (?:insertion|deletion)/g)].reduce((sum,m)=>sum+Number(m[1]),0);
+  return {repo,base,stat,lines,files:(git(['diff','--stat=100',base])||'').trim().slice(-2500),diff:(git(['diff','--unified=2',base])||'').slice(0,12000)};
+}
+function unitReviewReasons(items,change){
+  const has=(kind,done)=>items.some(i=>new RegExp('(?:^|\\s)'+kind+':').test(String(i.text||''))&&(!done||i.state==='done'||i.state==='unverified'));
+  const coding=has('코딩'), deploy=has('배포',true);
+  if(!coding&&!deploy)return [];
+  const reasons=[];
+  if(deploy)reasons.push('deploy');
+  if(coding&&items.some(i=>i.state==='unverified'))reasons.push('unverified');
+  if(change&&change.lines>=REVIEW_MIN_LINES)reasons.push('big');
+  return reasons;
+}
+function pickReviewer(room,author){
+  const me=one('SELECT provider,model FROM cli_sessions WHERE member=?',author);
+  const family=me?modelFamily(me.provider,me.model):null;
+  const rows=all("SELECT m.id,m.name,c.provider,c.model FROM members m JOIN cli_sessions c ON c.member=m.id WHERE m.room=? AND m.state='approved' AND COALESCE(m.paused,0)=0 AND m.id<>? AND COALESCE(m.sub_kind,'resident')<>'task' ORDER BY COALESCE(m.position,9999),m.rowid",room,author)
+    .filter(r=>modelFamily(r.provider,r.model)!==family&&!quotaExhausted(r.id));
+  return rows.find(r=>!cliBusy.has(r.id))||rows[0]||null;
+}
+function ensureReviewAuthor(room){
+  const id='system:review:'+room;
+  run("INSERT OR IGNORE INTO members(id,room,name,state) VALUES(?,?,?,'human')",id,room,'교차 검토');
+  return id;
+}
+const REVIEW_REASON_TEXT={deploy:'배포가 들어간 작업',unverified:'확인 못 한 항목이 있음',big:'변경이 큼'};
+function unitReviewGate(unit,author,report){
+  if(!unit||unit.kind==='meeting'||!readAppSettings().crossReview)return null;
+  const prev=readReview(unit);
+  if(prev&&prev.state!=='rejected')return null;
+  if((prev?.round||0)>=REVIEW_MAX_ROUNDS)return null;
+  const project=one('SELECT project FROM cli_sessions WHERE member=?',author)?.project;
+  const change=unitChange(unit,project);
+  const reasons=unitReviewReasons(unitItems(unit),change);
+  if(!reasons.length)return null;
+  const reviewer=pickReviewer(unit.room,author);
+  if(!reviewer)return null;
+  const round=(prev?.round||0)+1;
+  const authorName=one('SELECT name FROM members WHERE id=?',author)?.name||author;
+  const items=unitItems(unit).map((i,n)=>(n+1)+'. ['+i.state+'] '+i.text+(i.evidence?' / 근거: '+i.evidence:'')+(i.reason?' / 사유: '+i.reason:'')).join('\n');
+  const request=String(one('SELECT body FROM messages WHERE seq=?',unit.seq)?.body||'').slice(0,1500);
+  const body=['[교차 검토 요청 · 작업 #'+unit.seq+' · '+round+'/'+REVIEW_MAX_ROUNDS+'회차]',
+    authorName+'의 작업이 끝났다는 보고가 왔어요. 다른 계열 모델로서 변경과 증거를 검토해 주세요. 검토 이유: '+reasons.map(r=>REVIEW_REASON_TEXT[r]).join(', ')+'.',
+    '','원래 요청:',request,'','체크리스트:',items,'','종료 보고:',String(report||''),
+    ...(change?['','변경 ('+change.repo+', 기준 커밋 '+change.base.slice(0,10)+' 이후'+(change.stat?' · '+change.stat:'')+'). 다른 사람의 변경이 섞여 있을 수 있어요. 전체는 git diff '+change.base.slice(0,10)+' 로 보세요.',change.files,'\x60\x60\x60diff',change.diff||'(변경 없음)','\x60\x60\x60']:[]),
+    '','검토 방법: 코드는 고치지 말고 읽기와 테스트 실행만 하세요. 끝나면 room 도구 review_verdict를 한 번 호출하세요. 통과면 pass:true, 반려면 pass:false와 notes에 고칠 점을 구체적으로 적어요. 근거 없이 통과시키지 말고, 취향 차이로 반려하지 마세요.'].join('\n');
+  const seq=storeMessage(unit.room,ensureReviewAuthor(unit.room),body,null,reviewer.id,'unit-review:'+unit.seq+':'+round);
+  run("INSERT OR IGNORE INTO deliveries(seq,member,state,priority) VALUES(?,?,'queued',1)",seq,reviewer.id);
+  writeReview(unit.seq,{state:'pending',round,reviewer:reviewer.id,reviewerName:reviewer.name,author,report:String(report||''),reasons,msg:seq,at:new Date().toISOString(),history:prev?.history||[]});
+  setImmediate(dispatchQueuedTurns);
+  return reviewer;
+}
+function settleUnitReview(seq,pass,notes){
+  const unit=one('SELECT * FROM work_units WHERE seq=?',seq), r=readReview(unit);
+  if(!r||r.state!=='pending')return null;
+  const history=[...(r.history||[]),{round:r.round,reviewer:r.reviewerName,pass,notes,at:new Date().toISOString()}];
+  if(pass){
+    writeReview(seq,{...r,state:'passed',history});
+    closeUnit(seq,r.report+'\n\n교차 검토 통과 ('+r.reviewerName+')'+(notes?': '+notes:''));
+    return 'passed';
+  }
+  if(r.round>=REVIEW_MAX_ROUNDS){
+    writeReview(seq,{...r,state:'rejected_final',history});
+    closeUnit(seq,r.report+'\n\n교차 검토 '+r.round+'회 반려 ('+r.reviewerName+'): '+notes+' · 사용자 확인 필요');
+    return 'rejected_final';
+  }
+  writeReview(seq,{...r,state:'rejected',history});
+  if(one("SELECT 1 FROM members WHERE id=? AND state='approved'",r.author)){
+    const body='[교차 검토 반려 · '+r.round+'/'+REVIEW_MAX_ROUNDS+'회차] '+r.reviewerName+'의 검토 결과예요. 고칠 점을 반영하고 다시 확인한 뒤 close_work를 다시 호출하세요. 동의하지 않는 지적은 그 이유를 종료 보고에 적으세요.\n\n'+notes;
+    const back=storeMessage(unit.room,ensureReviewAuthor(unit.room),body,seq,r.author,'unit-review-back:'+seq+':'+r.round);
+    run("INSERT OR IGNORE INTO deliveries(seq,member,state,priority) VALUES(?,?,'queued',1)",back,r.author);
+    setImmediate(dispatchQueuedTurns);
+  }
+  return 'rejected';
+}
+// A reviewer whose turn ended without a verdict, or who never answers, must not keep the unit open forever.
+function checkStalledReviews(){
+  for(const u of all("SELECT seq,review FROM work_units WHERE closed_at IS NULL AND review IS NOT NULL")){
+    const r=readReview(u);
+    if(r?.state!=='pending')continue;
+    const d=one('SELECT state FROM deliveries WHERE seq=? AND member=?',r.msg,r.reviewer);
+    const ended=!d||['answered','context_only','retracted'].includes(d.state);
+    const late=Date.now()-Date.parse(r.at)>REVIEW_WAIT_MS;
+    if(!ended&&!late)continue;
+    writeReview(u.seq,{...r,state:'no_verdict'});
+    closeUnit(u.seq,r.report+'\n\n교차 검토 응답 없음 ('+r.reviewerName+': '+(ended?'판정 없이 턴이 끝남':Math.round(REVIEW_WAIT_MS/60000)+'분 넘게 응답 없음')+')');
+    notifyStateChange();
+  }
+}
+setInterval(()=>{try{checkStalledReviews();}catch(error){console.error('cross review check failed',error.message);}},Number(process.env.AGENT_ROOM_REVIEW_CHECK_MS)||60000).unref();
 // A room's project is often the folder that holds the repo (E:\agentroomfolder → agent-room-release). Docs live in
 // the repo, so when the project itself has no docs/architecture, use the one child folder that does.
 function archRootFor(project){
@@ -4957,7 +5087,11 @@ function unitCardFields(seq,job=null){
   if(closed&&!unit?.closing&&items.length)warnings.push('종료 보고 없음');
   const kind=unit?.kind||unitKind(seq);
   if(closed&&kind!=='meeting'&&!architecture.length&&unit&&roomArchDocs(unit.room))warnings.push('아키텍처 기록 없음');
-  return {kind,originalRequest:msg?.body||'',checklist,closingReport:unit?.closing||null,architecture,warnings};
+  const review=readReview(unit);
+  const reviewText={pending:'교차 검토 중: '+review?.reviewerName,rejected:'교차 검토 반려: 고치는 중',rejected_final:'교차 검토 '+review?.round+'회 반려: 확인 필요',no_verdict:'교차 검토 응답 없음'}[review?.state];
+  if(reviewText)warnings.push(reviewText);
+  return {kind,originalRequest:msg?.body||'',checklist,closingReport:unit?.closing||null,architecture,warnings,
+    ...(review?{review:{state:review.state,reviewer:review.reviewerName,round:review.round}}:{})};
 }
 // @arch 03#작업-단위-흐름
 // A unit card is "running" only while something is actually still happening for that request: a delivery of the
@@ -4981,7 +5115,8 @@ function unitOnlyCard(seq){
   add(all('SELECT DISTINCT m.id,m.name FROM handoff_tasks t JOIN members m ON m.id=t.owner WHERE t.job_seq=?',seq));
   const active=unitActivity(seq);
   if(active.size)add(all('SELECT id,name FROM members WHERE id IN ('+[...active].map(()=>'?').join(',')+')',...active));
-  const status=unit.closed_at?'done':active.size?'running':'done';
+  const reviewOpen=['pending','rejected'].includes(readReview(unit)?.state);
+  const status=unit.closed_at?'done':active.size||reviewOpen?'running':'done';
   const fields=unitCardFields(seq,{status});
   const last=one("SELECT MAX(m.created) AS at FROM messages m WHERE m.relay_root=? AND m.author NOT LIKE 'human:%'",seq)?.at;
   return {id:seq,room:unit.room,title:String(msg.body||'').replace(/\s+/g,' ').trim().slice(0,60),status,startedAt:unit.created||msg.created,

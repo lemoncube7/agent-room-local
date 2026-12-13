@@ -67,7 +67,28 @@ stateDiagram-v2
 - **후속 지시는 항목 추가:** 작업 중에 들어온 지시(`deliverLive`)에는 "요구가 늘거나 바뀌면 checklist로 추가(이어 붙음)" 안내가 붙는다. `checklist`는 원래 목록을 바꾸지 않고 덧붙인다.
 - **완료에는 증거:** `check_item` done은 `evidence`(돌린 시험, 본 화면, 또는 "확인 못 함")가 있어야 한다. "확인 못 함"류는 `unverified` 상태로 저장되고 카드에 `?`와 "미확인 n건"으로 보인다(`setUnitItem`, `UNVERIFIED_EVIDENCE`).
 - **닫기 검사:** 열린 항목이 남아 있으면 `close_work`를 거절하고 남은 항목을 돌려준다. 다음 턴 안내에는 "Open items still to do"가 붙는다.
-- 남은 것(다음 단계): 담당 정하는 AI가 "새 지시 / 기존 #N 수정 / 단순 대화"를 골라 단위를 자동으로 여는 것, 닫기 전 다른 에이전트의 대조 검증, 항목별 담당자.
+- 남은 것(다음 단계): 담당 정하는 AI가 "새 지시 / 기존 #N 수정 / 단순 대화"를 골라 단위를 자동으로 여는 것, 항목별 담당자. 닫기 전 대조 검증은 아래 "교차 검토"로 들어갔다.
+
+## 교차 검토
+
+협업 전략 1단계(요청 #7349·#7352, 08 방향 "협업 전략은 조건부 교차 검토 → …"). 에이전트 7명의 공통 의견은 이랬다. 같은 계열 모델끼리 검토하면 같은 실수를 놓친다. 통과는 증거로 판정한다. 라운드에는 상한이 있어야 한다. 그래서 `close_work`가 조건에 맞으면 바로 닫지 않고, **다른 계열** 에이전트에게 변경과 근거를 보내 판정을 받은 뒤 닫는다.
+
+- **언제 (`unitReviewReasons`):** 체크리스트에 `코딩:` 또는 끝낸 `배포:` 항목이 있는 작업 중에서 아래 셋 중 하나일 때다. 회의 단위, 답변·조사만 있는 단위, 작은 변경은 그대로 닫힌다.
+  - 배포가 들어갔다.
+  - 확인 못 한(`unverified`) 항목이 있다.
+  - 단위가 열린 뒤 바뀐 줄이 `REVIEW_MIN_LINES`(30) 이상이다.
+- **변경 (`unitChange`):** 닫는 에이전트의 프로젝트 저장소(`archRootFor`)에서 단위가 열리기 전 마지막 커밋을 기준으로 잡고 `git diff` 통계와 앞부분 12,000자를 싣는다. 같은 저장소의 다른 변경이 섞일 수 있다고 검토 요청에 적는다.
+- **검토자 (`pickReviewer`):** 같은 방에서 일시정지·한도 소진·임시 보조가 아닌 에이전트 중, **모델 이름으로 본 계열**(`modelFamily`: claude / gemini / gpt)이 다른 사람을 고른다. Antigravity에서 Claude 모델을 쓰면 claude 계열로 본다. 쉬는 사람이 먼저고 그다음은 방 순서다. 다른 계열이 없으면 검토 없이 닫힌다.
+- **요청:** `교차 검토` 이름의 시스템 메시지를 검토자에게만 보낸다(`unit-review:<단위>:<회차>`). 원래 요청, 체크리스트와 근거, 종료 보고, 변경을 담고, 코드를 고치지 말고 `review_verdict`를 한 번 부르라고 안내한다.
+- **판정 (`review_verdict`, `settleUnitReview`):**
+  - 통과: 종료 보고 끝에 "교차 검토 통과 (검토자): 메모"를 붙여 닫는다.
+  - 반려: `notes`가 필요하다. 작성자에게 `unit-review-back:<단위>:<회차>` 메시지(같은 단위에 묶임)로 고칠 점을 보내고, 작성자는 고친 뒤 `close_work`를 다시 부른다.
+  - 2회째 반려(`REVIEW_MAX_ROUNDS`)이면 "사용자 확인 필요"를 붙여 닫는다.
+- **막힘 방지 (`checkStalledReviews`, 1분마다):** 검토자의 턴이 판정 없이 끝났거나 30분(`AGENT_ROOM_REVIEW_WAIT_MS`) 넘게 답이 없으면 "교차 검토 응답 없음"을 붙여 닫는다.
+- **카드:** 검토 중이거나 반려된 단위는 "진행 중"으로 보인다. 경고에는 "교차 검토 중: 이름", "교차 검토 반려: 고치는 중", "교차 검토 2회 반려: 확인 필요", "교차 검토 응답 없음" 중 하나가 붙는다. 카드 데이터에 `review{state,reviewer,round}`가 있다.
+- **끄기:** 앱 설정 "교차 검토"(`appSettings.crossReview`, 기본 켜짐).
+- 저장: `work_units.review`(JSON: state, round, reviewer, author, report, reasons, history).
+- 검증: `cross-review-test.cjs`. 큰 변경 → 반려 → 고침 → 통과(2회차), 검토자는 닫기 불가, 답변 단위와 꺼진 설정은 건너뜀, 판정 없이 끝난 검토.
 
 ## 협업 작업 흐름
 
@@ -150,7 +171,7 @@ flowchart LR
   - Codex: `-c mcp_servers.room.*` 덮어쓰기(`exec`·`app-server` 둘 다).
   - Antigravity: ACP `session/new`·`session/resume`의 `mcpServers`. 도구 승인 요청은 묻지 않고 허용한다.
 - **묶인 토큰:** `AGENT_ROOM_TURN=<참여자>.<HMAC>`. 키는 `local/room-tool-key`에 있어서 허브가 다시 켜져도 상주 호스트의 토큰이 그대로 통한다. 위조 토큰은 거절한다.
-- **바로 실행되는 도구:** `checklist`·`check_item`·`close_work`(작업 단위), `record_architecture`, `record_decision`, `read_room`·`room_status`(읽기), `delegate`(진행 중 위임처럼 바로 시작).
+- **바로 실행되는 도구:** `checklist`·`check_item`·`close_work`(작업 단위), `review_verdict`(교차 검토 판정), `record_architecture`, `record_decision`, `read_room`·`room_status`(읽기), `delegate`(진행 중 위임처럼 바로 시작).
 - **턴 끝에 반영되는 도구:** `ask_user`·`call_agent`·`finish`는 해당 태그(`[[ASK_USER]]`, `[[CALL]]`/`[[AFTER]]`, `[[DONE]]`/`[[CONTINUE]]`/`[[WAIT]]`/`[[AGENT_ROOM_NO_REPLY]]`)로 답 끝에 붙는다. 그래서 기존 답 처리 코드가 그대로 유일한 기준이다.
 - `[[SPAWN]]`과 `[[WORK]]`는 도구로 옮기지 않았다(SPAWN은 사용자 지시로 유지).
 

@@ -14,6 +14,7 @@
 |---|---|---|
 | 방 · 새 방 · 방을 선택하세요 | `rooms` | `새 룸` · `채팅방` |
 | 위임 (에이전트끼리 일 넘기기 · 작업 위임 창) | `handoff_tasks` · `handoff_*` · `[[DELEGATE]]` | `인계` |
+| 교차 검토 (끝내기 전 다른 계열 모델의 검토) | `work_units.review` · `review_verdict` · `crossReview` | `상호 리뷰` · `크로스 리뷰` |
 | 원격 사이트 (한글 문장 안의 Site도 사이트로) | `remote-site/` · `cfg.site` | `원격 Site` · `원격 서버 업데이트` · `Site` |
 | 사이트 경유 | `remote_source='site'` | `Site 경유` |
 | 직접 연결 (짧게: 직결) | `/api/room/direct` · `remote_source='direct'` | `PC 직접 연결` |
