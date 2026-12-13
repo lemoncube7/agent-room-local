@@ -92,6 +92,19 @@ stateDiagram-v2
 - 저장: `work_units.review`(JSON: state, round, reviewer, author, report, reasons, history).
 - 검증: `cross-review-test.cjs`. 큰 변경 → 반려 → 고침 → 통과(2회차), 검토자는 닫기 불가, 답변 단위와 꺼진 설정은 건너뜀, 판정 없이 끝난 검토.
 
+## 한도 인식형 캐스케이드
+
+협업 전략 2단계(요청 #7335·#7457). Claude 등 주간 한도가 빨리 소진되는 풀을 보호하면서, 객관적인 실패나 검토 반려가 실제로 일어났을 때만 상위·다른 한도 풀 모델로 **정확히 1회** 승급한다.
+
+- **한도 풀과 티어 (`quotaPoolKey`, `modelTier`):** Claude 모델 전체는 `'claude'`, Codex 모델 전체는 `'codex'`, Antigravity Gemini는 `'agy:gemini'`, Antigravity 3p는 `'agy:3p'` 풀로 묶고, 경량(`haiku`/`mini`/`flash`/`hydrogen`/`low` = 0)·중간(1)·상위(`opus`/`pro`/`max` = 2) 티어로 구분한다.
+- **초기 배정 (`rankAndQueue`):** 앱 설정 `quotaCascade`(기본 켜짐)가 켜져 있으면 판정 로스터에 각 에이전트의 `pool/tier`를 함께 주고, 이름이 지정되지 않은 새 작업은 한도 여유가 있는 풀·가벼운 티어를 우선 배정하도록 안내한다.
+- **동일 한도 풀 재배정 금지 (`reassignJobTask`):** 협업 작업에서 한도 소진(`quota`)으로 재배정할 때는 원래 담당과 같은 한도 풀의 에이전트를 제외하고, 다른 풀·잔여 한도가 높은 에이전트를 우선 선택한다.
+- **1회 자동 승급 (`escalateCascade`, `cascade_escalations`):**
+  - 단독 공개 사용자 요청 턴이 `cli_error`·`timeout`·`empty_response`·`usage_limit`로 실패하거나(`auth_expired`·병렬 동시 응답·서브에이전트 제외), 교차 검토 2회 반려 시 검토자와 작성자 외 다른 한도 풀의 가용 에이전트가 있으면 `unit-cascade:<원요청>:1` 보호 턴으로 **최대 1회** 승급한다(상위 티어·유휴·잔여 한도 우선).
+  - 요청당 1회 상한을 `cascade_escalations(root PRIMARY KEY)` 테이블로 강제하고, 승급 턴 토큰은 `turn_usage`에 `phase='cascade'`로 원 요청에 합산된다.
+- **화면 및 끄기:** 고급 설정 "한도 인식형 캐스케이드"(`appSettings.quotaCascade`, 기본 켜짐)와 `토큰·전략` 창에서 전략별 예상 소모 배수를 표시한다.
+- 검증: `cascade-strategy-test.cjs`.
+
 ## 협업 작업 흐름
 
 한 요청에서 작업 카드가 2개 이상 생기면 협업 작업이다. 허브가 담당자 상태를 보고, 한도 소진·실패 시 한 번 재배정하고, 모두 끝나면 요약을 올린다.

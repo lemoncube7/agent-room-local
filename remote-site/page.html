@@ -1572,12 +1572,15 @@ async function syncRemoteNotifications(roomId,approvalsList){
   const reg=await navigator.serviceWorker.getRegistration();
   if(!reg?.getNotifications)return;
   const activeIds=new Set((approvalsList||[]).map(a=>String(a.id)));
+  const activeTags=new Set((approvalsList||[]).map(a=>'agent-room-approval-'+a.room+'-'+a.id));
   for(const n of await reg.getNotifications()){
    const tag=String(n.tag||'');
    if(!document.hidden&&roomId&&tag==='agent-room-'+roomId){n.close();continue;}
-   if(tag.startsWith('agent-room-approval-')){
-    const id=tag.slice('agent-room-approval-'.length);
-    if(!activeIds.has(id))n.close();
+   if(n.data?.kind==='approval'||tag.startsWith('agent-room-approval-')){
+    const dataId=n.data?.id?String(n.data.id):'';
+    const suffix=tag.startsWith('agent-room-approval-')?tag.slice('agent-room-approval-'.length):'';
+    const stillActive=(dataId&&activeIds.has(dataId))||activeTags.has(tag)||(suffix&&activeIds.has(suffix));
+    if(!stillActive)n.close();
    }
   }
  }catch{}

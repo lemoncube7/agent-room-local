@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.0.134
+- **협업 전략 2단계 — 한도 인식형 캐스케이드 (`hub.cjs`, `index.html`, `cascade-strategy-test.cjs`, `03-agents-tags-coordination.md`):**
+  - 새 일반 요청은 남은 한도가 넉넉한 풀·가벼운 등급 모델을 먼저 고려하고, 한도 소진으로 재배정할 때는 같은 한도 풀(`claude` / `codex` / `agy:gemini` / `agy:3p`) 재선택을 막습니다.
+  - 실행 오류·시간 초과·빈 응답·한도 소진 또는 교차 검토 2회 반려 시 다른 한도 풀의 상위/유휴 에이전트로 요청당 최대 1회 자동 승급(`unit-cascade:<root>:1`)하며, `토큰·전략` 통계에 `자동 승급` 단계와 예상 소모 비교 안내를 표시합니다.
+  - 설정 화면에서 `한도 인식형 캐스케이드` 토글(기본 켜짐)로 켜고 끌 수 있습니다.
+- **휴대폰 승인 요청 푸시 누락 수정 (`remote-site/page.html`, `remote-site/cloudflare/push.mjs`, `remote-site/smoke-test.mjs`, 원격 사이트 `1.0.43`):**
+  - `syncRemoteNotifications`가 `agent-room-approval-<roomId>-<approvalId>` 태그에서 `<roomId>-`를 남긴 채 `activeIds`와 비교해 진행 중인 승인 푸시 알림을 2~5초 만에 스스로 닫아 버리던 버그를 고쳤습니다.
+  - 승인·질문 푸시(`approval`, `question`)에 Web Push `Urgency: high` 헤더를 지정해 안드로이드 절전(Doze) 지연을 줄였습니다.
+- **작업 단위(`v1.0.112`~) 실측 통계 점검 (`08-decisions.md`):** 2단계 이후 생성률 83.0%·체크리스트 95.9% 확인에 따라 `판정 AI의 작업 단위 자동 열기`는 보류로 옮기고 `작업 단위 닫기 검증 보완`을 예정 항목으로 정리했습니다.
+
 ## v1.0.133
 - **방·메시지·작업별 토큰 사용량 집계 및 협업 전략 비교 (`hub.cjs`, `codex-app-server.cjs`, `index.html`, `usage-metrics-test.cjs`):** 현황 → `토큰·전략` 탭과 메시지 `토큰` 버튼·작업 카드에서 판정·회의·실행·교차 검토별 토큰 사용량(미계측 표시 포함)과 전략별 평균 종료 시간·평균 토큰·검토 통과/반려/미판정 지표를 비교할 수 있습니다.
 - **바쁜 에이전트 `/회의` 병행 응답 & 회의 종료 정리 전달 버그 수정 (`hub.cjs`, `smoke-test.cjs`, `setup-check-test.cjs`):**

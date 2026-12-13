@@ -479,5 +479,23 @@ console.log('Passed: two PCs on one Site keep rooms, same-seq events, snapshots 
  await wait(listeners.get('push'))({data:{json:()=>({title:'답변2',body:'실패시열기',room:'r1',tag:'agent-room-r1',item:{kind:'message',id:'11'}})}});
  await wait(listeners.get('notificationclick'))({action:'reply',reply:'테스트',notification:shown[3]});
  assert.equal(opened[0],'/?pushRoom=r1');
- console.log('Passed: remote PWA push vibration, auto-close, and inline action handling.');
+ // AND-5 regression: syncRemoteNotifications must keep active agent-room-approval-<room>-<id> notifications open and close resolved ones.
+ const pageSrc=readFileSync(new URL('./page.html',import.meta.url),'utf8');
+ const syncStart=pageSrc.indexOf('async function syncRemoteNotifications(');
+ const syncEnd=pageSrc.indexOf("if('serviceWorker' in navigator)",syncStart);
+ assert(syncStart>=0&&syncEnd>syncStart,'syncRemoteNotifications found in page.html');
+ const syncNotifs=[
+  {tag:'agent-room-approval-room1-app-active',data:{room:'room1',kind:'approval',id:'app-active'},closed:false,close(){this.closed=true;}},
+  {tag:'agent-room-approval-room1-app-done',data:{room:'room1',kind:'approval',id:'app-done'},closed:false,close(){this.closed=true;}},
+  {tag:'agent-room-approval-room1-app-tagonly',data:null,closed:false,close(){this.closed=true;}}
+ ];
+ const syncCtx={document:{hidden:false},navigator:{serviceWorker:{getRegistration:async()=>({getNotifications:async()=>syncNotifs})}},Set,String};
+ vm.runInNewContext(pageSrc.slice(syncStart,syncEnd),syncCtx);
+ await syncCtx.syncRemoteNotifications('room1',[{id:'app-active',room:'room1'},{id:'app-tagonly',room:'room1'}]);
+ assert.equal(syncNotifs[0].closed,false,'active approval notification with room-prefixed tag must NOT be closed');
+ assert.equal(syncNotifs[1].closed,true,'resolved approval notification must be closed');
+ assert.equal(syncNotifs[2].closed,false,'active tag-only approval notification with room prefix must NOT be closed');
+ // Urgent approval/question pushes must use Urgency: high so Android Doze does not delay them past the approval timeout.
+ assert(pushSrc.includes("const urgency=['approval','question'].includes(item?.kind)?'high':'normal'")&&pushSrc.includes('Urgency:urgency'));
+ console.log('Passed: remote PWA push vibration, auto-close, inline action handling, AND-5 approval tag sync, and high urgency.');
 }

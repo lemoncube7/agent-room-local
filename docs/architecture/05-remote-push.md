@@ -52,7 +52,8 @@
 - **로그인 창은 사용자가 눌러야 열린다(`phase:'login'`):** Wrangler 로그인 토큰이 없으면 `cloudflare-setup.cjs`는 브라우저(`wrangler login`)를 바로 열지 않고 `login` 단계에서 멈춘다. 메시지는 (1) 아래 버튼을 누르면 브라우저에 로그인 창이 열린다, (2) 로그인(없으면 무료 가입), (3) Allow로 권한 승인, (4) 승인하면 앱이 나머지를 자동으로 이어 한다는 순서를 안내한다. 사용자가 `Cloudflare 로그인 창 열기`를 누르면(`cloudflare_setup_login` → `createSetup().login()`) 다음 한 번의 `provision`에서만 로그인을 허용하고 이어서 진행한다(허용은 한 번만 쓰이며, 토큰이 다시 없어지면 또 안내에서 멈춘다). 이유: 사용자가 [실행]을 눌렀더니 아무 설명 없이 로그인 창이 열려 무엇을 해야 하는지 몰라 당황했다. 화면은 원격 설정 창의 `#cf-start` 버튼(문구가 `Cloudflare 로그인 창 열기`로 바뀜)과 길잡이 카드(`cfCardRun`)에서 같은 안내와 버튼을 보여 준다. `cloudflare-setup-test.cjs`가 "토큰이 없으면 login에서 멈추고 cli login을 부르지 않는다 / login 호출 뒤에는 불리고 이어서 진행한다"를 검증한다.
 
 ## 5.3 백그라운드 Web Push (`remote-site/cloudflare/push.mjs`, `push-payload.mjs`)
-- 승인 요청 목록이 변하면 PC 직결 중에도 Site에 다음 중계 주기에 바로 동기화한다. 새 승인 요청은 이전 스냅샷과 ID를 비교해 백그라운드 푸시를 보내며, 도구 입력 내용은 푸시에 포함하지 않는다. 실제 휴대폰에서 승인 알림과 승인 후 카드가 사라지는지는 별도로 확인해야 한다.
+- 승인 요청 목록이 변하면 PC 직결 중에도 Site에 다음 중계 주기에 바로 동기화한다. 새 승인 요청은 이전 스냅샷과 ID를 비교해 백그라운드 푸시를 보내며, 도구 입력 내용은 푸시에 포함하지 않는다. 승인·질문 푸시는 Android Doze 지연을 피하기 위해 `Urgency: high`로 발송한다(`remote-site` `1.0.43`, AND-5 수정).
+- **승인 알림 자동 닫기 일치 (`remote-site/page.html` `syncRemoteNotifications`, AND-5):** 발송 태그가 `agent-room-approval-<roomId>-<approvalId>` 형식인데 기존 코드가 접두어만 잘라 `<roomId>-`가 붙은 문자열을 `a.id`와 비교해 활성 승인 알림을 즉시 닫아 버리던 버그를 고쳤다. 이제 `n.data.id`·`agent-room-approval-<room>-<id>` 전체 태그를 기준으로 활성 승인 요청을 유지하고, 처리된 알림만 닫는다.
 - **설계 의도:** 사용자가 앱을 열어 두지 않아도 새 답변을 알 수 있고, 알림에서 누가 답했는지와 답변 앞부분을 확인할 수 있어야 한다. 이를 위해 Worker가 브라우저의 푸시 구독으로 제목과 미리보기를 보내며, 내용은 구독별 키로 암호화한다. 암호화는 푸시 전달 경로에 평문 답변을 싣지 않기 위한 것이며, 사용자 기기의 알림 화면에는 미리보기가 표시된다.
 - `0005_web_push.sql`, `0007_web_push_payload.sql`로 브라우저 구독(`endpoint`, `p256dh`, `auth`)을 D1에 저장합니다.
 - **발송 대상:** 새로 저장된 에이전트 답변과 새 승인 요청. 중간 출력·시스템 메시지·중복 수신은 제외한다. VAPID 서명 키는 구독과 별개로 D1 `remote_push_key`에 저장된다.

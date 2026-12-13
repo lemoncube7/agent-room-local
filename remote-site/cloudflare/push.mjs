@@ -108,9 +108,10 @@ export async function sendReplyPush(db,ownerHash,subject,event,send=fetch,onlyEn
     if(!url)return;
     if(!tokens.has(url.origin))tokens.set(url.origin,token(url.origin));
     const body=p256dh&&auth?await encryptPushPayload(payload,p256dh,auth):undefined;
+    const urgency=['approval','question'].includes(item?.kind)?'high':'normal';
     const response=await send(url,{method:'POST',body,redirect:'manual',signal:AbortSignal.timeout(8000),headers:{
       Authorization:'vapid t='+await tokens.get(url.origin)+', k='+public_key,
-      TTL:'300',Urgency:'normal',Topic:topic,...(body?{'Content-Encoding':'aes128gcm','Content-Type':'application/octet-stream'}:{})
+      TTL:'300',Urgency:urgency,Topic:topic,...(body?{'Content-Encoding':'aes128gcm','Content-Type':'application/octet-stream'}:{})
     }});
     if(response.status===404||response.status===410){
       await db.prepare('DELETE FROM remote_push_subscriptions WHERE endpoint=? AND owner_hash=?').bind(endpoint,ownerHash).run();
