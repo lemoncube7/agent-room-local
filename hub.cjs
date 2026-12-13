@@ -5852,6 +5852,62 @@ for(const sig of ['SIGTERM','SIGINT','SIGBREAK']){
     process.exit(0);
   });
 }
+// @arch 05#원격-파일-다운로드
+const FILE_DOWNLOAD_WARN_BYTES=10*1024*1024;
+function sendRoomFile(res,query,room,headers={}){
+  const json=(status,data)=>res.writeHead(status,{...headers,'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'}).end(JSON.stringify(data));
+  const raw=query.get('path')||'';
+  const entry=room&&one('SELECT project FROM rooms WHERE id=?',room);
+  if(!entry)return json(404,{error:'방을 찾을 수 없어요.'});
+  if(!/^[A-Za-z]:[\\/][^:\x00]*$/.test(raw))return json(400,{error:'PC 파일 경로를 확인해 주세요.'});
+  let file,stat;
+  try{
+    const project=entry.project?.trim();
+    if(!project)return json(403,{error:'방의 작업 폴더를 확인해 주세요.'});
+    const root=fs.realpathSync.native(project);
+    const candidate=path.resolve(raw);
+    const within=target=>{
+      const relative=path.relative(root,target);
+      return Boolean(relative)&&relative!=='..'&&!relative.startsWith('..'+path.sep)&&!path.isAbsolute(relative);
+    };
+    // Compare canonical paths as well: a Windows junction or symlink can point out of the room's folder.
+    const relativeCandidate=path.relative(path.resolve(project),candidate);
+    if(!relativeCandidate||relativeCandidate==='..'||relativeCandidate.startsWith('..'+path.sep)||path.isAbsolute(relativeCandidate))
+      return json(403,{error:'이 방의 작업 폴더 안에 있는 파일만 받을 수 있어요.'});
+    file=fs.realpathSync.native(candidate);
+    if(!within(file))return json(403,{error:'이 방의 작업 폴더 안에 있는 파일만 받을 수 있어요.'});
+    stat=fs.statSync(file);
+    if(!stat.isFile())return json(404,{error:'다운로드할 파일을 찾을 수 없어요.'});
+  }catch{return json(404,{error:'다운로드할 파일을 찾을 수 없어요.'});}
+  let fd;
+  if(query.get('preview')!=='1'){
+    try{
+      fd=fs.openSync(file,'r');
+      const opened=fs.fstatSync(fd);
+      if(!opened.isFile()||opened.dev!==stat.dev||opened.ino!==stat.ino)throw Error('File changed');
+      stat=opened;
+    }catch{
+      if(fd!==undefined)fs.closeSync(fd);
+      return json(404,{error:'파일을 읽을 수 없어요.'});
+    }
+  }
+  const name=path.basename(file);
+  const info={name,size:stat.size,large:stat.size>=FILE_DOWNLOAD_WARN_BYTES};
+  if(query.get('preview')==='1')return json(200,info);
+  if(info.large&&query.get('confirmedSize')!==String(stat.size)){
+    fs.closeSync(fd);
+    return json(409,{...info,error:'큰 파일이에요. 크기를 확인한 뒤 받아 주세요.'});
+  }
+  const asciiName=name.replace(/[^\x20-\x7E]|["\\]/g,'_');
+  res.writeHead(200,{...headers,'Content-Type':'application/octet-stream','Content-Length':stat.size,
+    'Content-Disposition':`attachment; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(name).replace(/'/g,'%27')}`,
+    'X-Content-Type-Options':'nosniff','Content-Security-Policy':'sandbox','Cache-Control':'no-store'});
+  if(stat.size===0){fs.closeSync(fd);return res.end();}
+  const stream=fs.createReadStream(file,{fd,end:stat.size-1});
+  stream.once('error',()=>res.destroy());
+  res.once('close',()=>stream.destroy());
+  stream.pipe(res);
+}
 const server=http.createServer(async(req,res)=>{
   const port=server.address().port;
   const cfg=readRemoteConfig();
@@ -5888,6 +5944,10 @@ const server=http.createServer(async(req,res)=>{
       }
       if(req.method!=='GET')return respond(405,{error:'Unsupported method'});
       if(room&&!shares.has(room))return respond(404,{error:'Room is not shared'});
+      if(parsedUrl.searchParams.has('path')){
+        if(!shares.has(room))return respond(404,{error:'Room is not shared'});
+        return sendRoomFile(res,parsedUrl.searchParams,room,headers);
+      }
       const current=state(room);
       const since=Number(parsedUrl.searchParams.get('since'))||0;
       const sharedMessages=room?current.messages.filter(m=>!m.recipient&&m.seq>shares.get(room)):[];
@@ -6000,25 +6060,7 @@ const server=http.createServer(async(req,res)=>{
   }
   if(req.method==='GET'&&parsedUrl.pathname==='/local-file'){
     if(!readAuthorized(req,isLocal))return res.writeHead(403).end();
-    const rawPath=parsedUrl.searchParams.get('path')||'';
-    if(!rawPath)return res.writeHead(400).end();
-    let resolved;
-    try{resolved=path.resolve(rawPath);}catch{return res.writeHead(400).end();}
-    const roots=new Set([defaultProject,...all('SELECT DISTINCT project FROM rooms WHERE project IS NOT NULL').map(r=>r.project),...all('SELECT DISTINCT project FROM cli_sessions WHERE project IS NOT NULL').map(r=>r.project)].filter(Boolean).map(p=>path.resolve(p).toLowerCase()));
-    const norm=resolved.toLowerCase();
-    const allowed=[...roots].some(root=>norm===root||norm.startsWith(root+path.sep));
-    if(!allowed)return res.writeHead(403).end('Outside project folder');
-    let stat;try{stat=fs.statSync(resolved);}catch{return res.writeHead(404).end();}
-    if(!stat.isFile())return res.writeHead(404).end();
-    const baseName=path.basename(resolved);
-    const asciiName=baseName.replace(/[^\x20-\x7E]/g,'_').replace(/["\\]/g,'_');
-    return res.writeHead(200,{
-      'Content-Type':'application/octet-stream',
-      'Content-Disposition':`attachment; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(baseName)}`,
-      'X-Content-Type-Options':'nosniff',
-      'Content-Security-Policy':'sandbox',
-      'Cache-Control':'no-store'
-    }).end(fs.readFileSync(resolved));
+    return sendRoomFile(res,parsedUrl.searchParams,parsedUrl.searchParams.get('room'));
   }
   if(req.method==='POST'&&(parsedUrl.pathname==='/api/node/sync'||parsedUrl.pathname==='/api/node/reply')){
     const cfg=readRemoteConfig();

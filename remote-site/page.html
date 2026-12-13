@@ -564,7 +564,24 @@ function inlineMd(target,text){
  for(const match of text.matchAll(pattern)){
   target.append(document.createTextNode(text.slice(start,match.index)));
   if(match[5]){
-   try{const href=match[5].startsWith('<')?match[5].slice(1,-1):match[5];const url=new URL(/^\/?[A-Za-z]:[\\/]/.test(href)?'file:///'+href.replace(/^\//,'').replace(/\\/g,'/'):href);const a=el('a',match[4]);a.href=url.href;a.title=url.href;if(url.protocol==='file:'){const lp=decodeURIComponent(url.pathname).replace(/^\/([A-Za-z]:)/,'$1').replace(/\//g,'\\');a.title='이 문서는 PC에서 열 수 있습니다';a.onclick=async e=>{e.preventDefault();try{if(!navigator.clipboard?.writeText)throw Error();await navigator.clipboard.writeText(lp);statusLine.textContent='이 문서는 PC에서 열 수 있어요. 경로를 복사했습니다: '+lp;}catch{statusLine.textContent='이 문서는 PC에서 열 수 있어요: '+lp;}};}else{a.target='_blank';a.rel='noopener noreferrer';}target.append(a);}
+   try{
+    const href=match[5].startsWith('<')?match[5].slice(1,-1):match[5];
+    const local=/^\/?[A-Za-z]:[\\/]/.test(href)||/^file:\/\//i.test(href);
+    const a=el('a',match[4]);
+    if(local){
+     const pcPath=(/^file:/i.test(href)?decodeURIComponent(new URL(href).pathname):href)
+      .replace(/^\/([A-Za-z]:)/,'$1').replace(/:\d+(?:-\d+)?$/,'').replace(/\//g,'\\');
+     if(!/^[A-Za-z]:\\/.test(pcPath))throw Error('Unsupported local path');
+     const room=selected;
+     a.href='#';a.title='PC 파일 다운로드';
+     a.onclick=e=>{e.preventDefault();return downloadPcFile(room,pcPath);};
+    }else{
+     const url=new URL(href);
+     if(!['https:','http:'].includes(url.protocol))throw Error('Unsupported link');
+     a.href=url.href;a.title=url.href;a.target='_blank';a.rel='noopener noreferrer';
+    }
+    target.append(a);
+   }
    catch{target.append(document.createTextNode(match[0]));}
    }else if(match[1]){target.append(el('code',match[1]));if(/^#(?=[\da-fA-F]*[a-fA-F])(?:[\da-fA-F]{8}|[\da-fA-F]{6}|[\da-fA-F]{4}|[\da-fA-F]{3})$/.test(match[1]))addSwatch(match[1]);}
   else if(match[6]){target.append(document.createTextNode(match[6]));addSwatch(match[6]);}
@@ -1729,6 +1746,40 @@ const currentDirect=()=>{
  const list=allDirectCandidates();
  return list.length?list[autoIdx%list.length]:null;
 };
+async function downloadPcFile(room,pcPath){
+ const preferred=currentDirect();
+ const links=[...new Set([preferred,...allDirectCandidates()].filter(Boolean))];
+ let failure;
+ for(const link of links){
+  const url=new URL('/api/room/direct',link.origin);
+  url.search=new URLSearchParams({room,path:pcPath,preview:'1'});
+  const options={headers:{Authorization:'Bearer '+link.searchParams.get('key')},credentials:'omit',redirect:'error',
+   ...(link.protocol==='http:'?{targetAddressSpace:'local'}:{})};
+  let preview;
+  try{preview=await fetch(url,{...options,signal:AbortSignal.timeout(5000)});}catch{continue;}
+  const info=await preview.json().catch(()=>({}));
+  if(!preview.ok||typeof info.name!=='string'||!Number.isSafeInteger(info.size)){
+   failure=info.error||failure;
+   continue;
+  }
+  if(info.large&&!confirm(info.name+' · '+(info.size/1048576).toFixed(1)+' MiB\n데이터 사용량이 많을 수 있어요. 다운로드할까요?'))return;
+  try{
+   statusLine.textContent='PC에서 파일을 받는 중이에요…';
+   url.searchParams.delete('preview');url.searchParams.set('confirmedSize',String(info.size));
+   const response=await fetch(url,options);
+   if(!response.ok){
+    const error=await response.json().catch(()=>({}));
+    throw Error(error.error||'PC에서 파일을 보내지 못했어요.');
+   }
+   const blob=URL.createObjectURL(await response.blob());
+   const a=el('a');a.href=blob;a.download=info.name;document.body.append(a);a.click();a.remove();
+   setTimeout(()=>URL.revokeObjectURL(blob),30000);
+   statusLine.textContent='파일을 받았어요.';
+  }catch(error){statusLine.textContent=error.message;}
+  return;
+ }
+ statusLine.textContent=failure||'PC 직결이 필요해요. 이 방의 PC가 켜져 있고 직결이 연결됐는지 확인해 주세요.';
+}
 
 // 연결 기록: 인터넷이 바뀌거나 직결 성공/실패 상태가 달라질 때만 남긴다(최근 100건, 이 기기에만 저장, 접속 키는 기록하지 않음).
 const netLogKey='agentRoomRemoteNetLog';

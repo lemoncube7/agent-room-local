@@ -1,5 +1,8 @@
 # Changelog
 
+## v1.0.136
+- **원격 채팅에서 PC 파일 다운로드:** 작업 폴더 안의 파일 링크를 누르면 PC에서 파일을 받습니다. 10 MiB 이상은 파일 이름과 크기를 확인한 뒤 다운로드합니다. 원격 Site 1.0.44는 기존 PC 직결 연결을 사용합니다.
+
 ## v1.0.135
 - **매 턴 프롬프트 고정 헤더 압축 (`hub.cjs`, `work-unit-test.cjs`, `03-agents-tags-coordination.md`):**
   - 같은 세션의 이어진(`compact`) 턴에서 직전 턴과 동일한 결정 문서(`08-decisions.md` `decisionsBlock`) 반복 주입을 생략하고, 고정 정책(`coreRules`+`questionPolicy`)과 작업 단위 도구 안내(`unitBlock`)를 1줄 요약으로 압축합니다(`workMode`·`08-decisions.md`·정책 변경, 새 세션, 허브 재시작, 턴 실패 시 자동 복원).

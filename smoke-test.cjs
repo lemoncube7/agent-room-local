@@ -205,6 +205,38 @@ async function main(){
   assert.equal((await fetch(url+'/control',{method:'POST',headers:{'Content-Type':'application/json',Origin:url},body:'{"action":"create","name":"x"}'})).status,403);
   assert.equal((await fetch(url+'/state',{headers:{Authorization:'Bearer '+token}})).ok&&!!(await (await fetch(url+'/state',{headers:{Authorization:'Bearer '+token}})).json()).messages,true);
   const {rooms:[room]}=await rpc('/control',{action:'create',name:'Test room'});
+  if(process.platform==='win32'){
+    const project=fs.mkdtempSync(path.join(root,'download-project-'));
+    await rpc('/control',{action:'set_project',room:room.id,project,roomOnly:true,applyMcp:false});
+    const file=path.join(project,'아키텍처.md');
+    const contents=Buffer.from('# Agent Room');
+    fs.writeFileSync(file,contents);
+    const route=(file,options={})=>'/local-file?'+new URLSearchParams({room:room.id,path:file,...options});
+    assert.equal((await fetch(url+route(file))).status,403);
+    const preview=await get(route(file,{preview:1}));
+    assert.deepEqual(await preview.json(),{name:'아키텍처.md',size:contents.length,large:false});
+    const download=await get(route(file));
+    assert.match(download.headers.get('content-disposition'),/attachment;.*filename\*=UTF-8''/);
+    assert.deepEqual(Buffer.from(await download.arrayBuffer()),contents);
+
+    const large=path.join(project,'large.bin');
+    const size=10*1024*1024;
+    fs.closeSync(fs.openSync(large,'w'));
+    fs.truncateSync(large,size);
+    assert.deepEqual(await (await get(route(large,{preview:1}))).json(),{name:'large.bin',size,large:true});
+    assert.equal((await get(route(large))).status,409);
+    assert.equal((await get(route(large,{confirmedSize:size-1}))).status,409);
+    assert.equal((await (await get(route(large,{confirmedSize:size}))).arrayBuffer()).byteLength,size);
+
+    const outside=fs.mkdtempSync(path.join(root,'download-outside-'));
+    fs.writeFileSync(path.join(outside,'outside.txt'),'outside room');
+    const junction=path.join(project,'outside-link');
+    fs.symlinkSync(outside,junction,'junction');
+    assert.equal((await get(route(path.join(outside,'outside.txt')))).status,403);
+    assert.equal((await get(route(path.join(junction,'outside.txt')))).status,403);
+    assert.equal((await get(route(file,{room:'missing'}))).status,404);
+    await rpc('/control',{action:'set_project',room:room.id,project:root,roomOnly:true,applyMcp:false});
+  }
   const sender=await rpc('/tool',{action:'request_join',room:room.id,name:'Codex mock'});
   await rpc('/control',{action:'approve',participant:sender.participant});
   // 새 방은 기본으로 원격에 공유된다. 공유를 끈(제외한) 방은 원격 메시지를 거부해야 한다.

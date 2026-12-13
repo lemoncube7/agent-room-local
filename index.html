@@ -961,7 +961,21 @@ function inlineMarkdown(target,text,allowLinks=true){
       .replace(/^\/([A-Za-z]:)/,'$1').replace(/:\d+(?:-\d+)?$/,'').replace(/\//g,'\\');
      if(!/^[A-Za-z]:\\/.test(localPath))throw Error('Unsupported local path');
      const isRemoteDirect=!/^(127\.0\.0\.1|localhost|\[::1\])$/.test(location.hostname);
-     if(isRemoteDirect){link.href='/local-file?path='+encodeURIComponent(localPath);link.download='';}
+     if(isRemoteDirect){
+      const params=new URLSearchParams({room:selected,path:localPath});
+      link.href='#';
+      link.onclick=async e=>{
+       e.preventDefault();
+       try{
+        const res=await fetch('/local-file?'+params+'&preview=1');
+        const info=await res.json().catch(()=>({}));
+        if(!res.ok)throw Error(info.error||'파일에 접근할 수 없어요.');
+        if(info.large&&!confirm(info.name+' · '+(info.size/1048576).toFixed(1)+' MiB\n데이터 사용량이 많을 수 있어요. 다운로드할까요?'))return;
+        const download=el('a');download.href='/local-file?'+params+'&confirmedSize='+info.size;download.download=info.name;
+        document.body.append(download);download.click();download.remove();
+       }catch(error){showLocalToast('파일을 받을 수 없어요',error.message);}
+      };
+     }
      else{link.href='#';link.onclick=async e=>{
       e.preventDefault();
       if(!await control({action:'open_file',path:localPath}))showLocalToast('문서를 열 수 없어요',byId('error').textContent||localPath);

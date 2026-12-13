@@ -499,3 +499,42 @@ console.log('Passed: two PCs on one Site keep rooms, same-seq events, snapshots 
  assert(pushSrc.includes("const urgency=['approval','question'].includes(item?.kind)?'high':'normal'")&&pushSrc.includes('Urgency:urgency'));
  console.log('Passed: remote PWA push vibration, auto-close, inline action handling, AND-5 approval tag sync, and high urgency.');
 }
+
+// A remote file click must fetch only metadata until the user confirms the transfer.
+{
+ const page=readFileSync(new URL('./page.html',import.meta.url),'utf8');
+ const start=page.indexOf('async function downloadPcFile(');
+ const end=page.indexOf('const netLogKey=',start);
+ assert(start>=0&&end>start);
+ const link=new URL('https://pc.example/?key=test-key');
+ const requests=[];
+ const name='아키텍처.md';
+ const size=10*1024*1024;
+ let approved=false,downloads=0;
+ const context={URL,URLSearchParams,AbortSignal,selected:A,statusLine:{},currentDirect:()=>link,allDirectCandidates:()=>[link],
+  confirm:message=>{assert.match(message,/10\.0 MiB/);return approved;},
+  fetch:async(url,options)=>{
+   requests.push(new URL(url));
+   assert.equal(options.headers.Authorization,'Bearer test-key');
+   return url.searchParams.has('preview')?Response.json({name,size,large:true}):new Response('file');
+  },
+  el:()=>({click(){assert.equal(this.download,name);downloads++;},remove(){URL.revokeObjectURL(this.href);}}),
+  document:{createTextNode:text=>text,body:{append(){}}},setTimeout(){}
+ };
+ vm.runInNewContext(page.slice(start,end),context);
+ vm.runInNewContext(page.slice(page.indexOf('function inlineMd('),page.indexOf('function appendCodeLine(')),context);
+ const rendered=[];
+ context.inlineMd({append:item=>rendered.push(item)},'[문서](</E:/my project/아키텍처.md:12>)');
+ const anchor=rendered.find(item=>item?.onclick);
+ assert(anchor,'A local Markdown path must render a clickable link');
+ await anchor.onclick({preventDefault(){}});
+ assert.equal(requests.length,1);
+ assert.equal(requests[0].searchParams.get('path'),'E:\\my project\\아키텍처.md');
+ assert.equal(downloads,0);
+ approved=true;
+ await anchor.onclick({preventDefault(){}});
+ assert.equal(requests[2].searchParams.get('room'),A);
+ assert.equal(requests[2].searchParams.get('confirmedSize'),String(size));
+ assert.equal(downloads,1);
+ console.log('Passed: remote file preview, confirmation, cancellation, and download.');
+}
