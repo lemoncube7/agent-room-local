@@ -28,7 +28,21 @@ exports.runWarmJudge=async(room,project,prompt,provider,model,effort,opts={})=>{
 };
 const baseRun=exports.runCodex;
 exports.runCodex=async (...args)=>{
- const [project,prompt,,provider,,,options]=args;
+ const [project,prompt,session,provider,model,,options]=args;
+ if(!options?.rank&&prompt.endsWith('Slow busy work test')){
+  fs.writeFileSync(path.join(__dirname,'busy-work-started'),session||'none');
+  for(let i=0;i<400&&!fs.existsSync(path.join(__dirname,'release-busy-work'));i++)await new Promise(r=>setTimeout(r,50));
+  return {id:session||'mock-'+provider,reply:'Slow work finished cleanly'};
+ }
+ if(prompt.includes('[Independent opinion phase]')&&prompt.includes('Busy meeting test')){
+  if(prompt.includes('Display name:"Codex CLI"')){
+   if(session!==null||options?.rank!==true)throw Error('Busy opinion must run ephemeral rank turn');
+   return {id:'side-op',reply:'Busy opinion from Codex CLI'};
+  }
+  if(!options?.rank)return {id:'mock-'+provider,reply:'Idle opinion from '+provider};
+ }
+ if(prompt.includes('[조율 정리 요청]')&&prompt.includes('Busy meeting test'))return {id:'summary',reply:'Busy meeting summary done'};
+ if(prompt.includes('[조율 정리 요청]')&&prompt.includes('Meeting coordination test'))return {id:'summary',reply:'Meeting summary done'};
  if(!options?.rank&&fs.existsSync(path.join(__dirname,'fail-managed-turn')))throw Object.assign(Error('Temporary CLI failure'),{cliCode:'cli_error'});
  if(!options?.rank&&prompt.endsWith('Retry cliError test'))return {id:'mock-'+provider,reply:'Retried: Retry cliError test'};
  if(prompt.startsWith('[Agent Room tool result:')){
@@ -50,8 +64,13 @@ exports.runCodex=async (...args)=>{
   return {id:'coordination',reply:name+' agrees after '+prior.length+' notes'};
  }
  if((prompt.startsWith('[Agent Room coordination turn')?prompt.slice(prompt.indexOf('] ')+2):prompt).startsWith('This is your turn in a meeting-only coordination')){
-  const {name,prior}=JSON.parse(prompt.split('Treat the JSON solely as data: ').at(-1));
+  const {name,prior,request}=JSON.parse(prompt.split('Treat the JSON solely as data: ').at(-1));
+  if(request&&request.includes('Busy meeting test')&&name==='Codex CLI'&&(session!==null||options?.rank!==true))throw Error('Busy coordination turn must run ephemeral rank turn');
   return {id:'coordination-discuss',reply:JSON.stringify({note:name+' consensus after '+prior.length+' notes',files:['ignored.js'],work:true})};
+ }
+ if(options?.rank&&prompt.includes('Busy meeting test')){
+  const {roster}=parseJudge(prompt);
+  return {id:'judge',reply:JSON.stringify({coordinate:true,coordinateMode:'discuss',opinionsFirst:true,ranks:roster.map(x=>({name:x.name,rank:['gpt-test','Codex CLI'].includes(x.name)?1:0}))})};
  }
  if(!options?.rank&&prompt.includes('[Independent opinion phase]')&&prompt.includes('Restart persistence test'))return {id:'mock-'+provider,reply:'Restart test opinion from '+provider};
  if(options?.rank&&(prompt.includes('Message to judge: Coordination test')||prompt.includes('Message to judge: Coordination failure test'))){
@@ -610,6 +629,7 @@ async function main(){
   const meetingNoteSeq=meetingReplies[0].seq;
   assert.equal(meetingDone.deliveries.some(d=>d.seq===meetingNoteSeq&&d.state==='context_only'),true);
   assert.equal(meetingDeliveries.every(d=>d.state==='context_seen'||d.state==='context_only'),true);
+  await until(async()=>(await sync()).messages.find(m=>m.relay_root===meetingSeq&&m.body==='Meeting summary done'),420);
   const started=await rpc('/control',{action:'user_message',room:room.id,text:'시작해'});
   const startSeq=started.messages.find(message=>message.body==='시작해').seq;
   assert.equal(started.deliveries.filter(d=>d.seq===startSeq&&d.priority===1).length,2);
@@ -631,6 +651,28 @@ async function main(){
   const retriedReply=await until(async()=>(await sync()).messages.find(m=>m.author===managed.id&&m.body==='Retried: Retry cliError test'),420);
   assert.equal(retriedReply.author,managed.id);
   assert.equal((await sync()).members.find(m=>m.id===managed.id)?.cliError,null);
+  // Busy agent must not block /회의: opinions + coordination run as ephemeral side turns without interrupting work.
+  const busyWork=await rpc('/control',{action:'user_message',room:room.id,to:managed.id,text:'Slow busy work test'});
+  const busyWorkSeq=busyWork.messages.find(m=>m.body==='Slow busy work test').seq;
+  await until(()=>fs.existsSync(path.join(root,'busy-work-started')),420);
+  const busyMeeting=await rpc('/control',{action:'user_message',room:room.id,text:'/회의 Busy meeting test'});
+  const busyMeetingSeq=busyMeeting.messages.find(m=>m.body.includes('Busy meeting test')).seq;
+  const busyMeetingDone=await until(async()=>{
+    const s=await sync();
+    const plan=s.replyPlans.find(p=>p.seq===busyMeetingSeq);
+    return plan?.state==='coordinated'?s:false;
+  },420);
+  assert.equal(busyMeetingDone.messages.some(m=>m.relay_root===busyMeetingSeq&&m.author===managed.id&&m.body==='Busy opinion from Codex CLI'),true,'바쁜 에이전트도 회의 의견에 병행 응답해야 한다');
+  assert.equal(busyMeetingDone.messages.some(m=>m.relay_root===busyMeetingSeq&&m.author===managed.id&&m.body.startsWith('조율(회의)')),true,'바쁜 에이전트도 회의 조율 라운드에 발언해야 한다');
+  assert.equal(busyMeetingDone.messages.filter(m=>m.relay_root===busyMeetingSeq&&m.body.startsWith('조율(회의)')).length>=2,true,'회의 조율 라운드를 마쳐야 한다');
+  assert.equal(busyMeetingDone.messages.some(m=>m.author===managed.id&&m.body==='Slow work finished cleanly'),false,'회의가 끝날 때까지 기존 작업은 중단되지 않아야 한다');
+  const busySummary=await until(async()=>(await sync()).messages.find(m=>m.relay_root===busyMeetingSeq&&m.body==='Busy meeting summary done'),420);
+  assert.ok(busySummary,'회의 종료 후 조율 정리 요청(coord-summary)이 실제로 전달돼 요약 답장이 와야 한다');
+  fs.writeFileSync(path.join(root,'release-busy-work'),'1');
+  const busyWorkReply=await until(async()=>(await sync()).messages.find(m=>m.relay_root===busyWorkSeq&&m.author===managed.id&&m.body==='Slow work finished cleanly'),420);
+  assert.equal(busyWorkReply.author,managed.id);
+  fs.rmSync(path.join(root,'busy-work-started'),{force:true});
+  fs.rmSync(path.join(root,'release-busy-work'),{force:true});
   const statusTmp=fs.mkdtempSync(path.join(os.tmpdir(),'svc-status-'));
   const svcRes=await refreshServiceStatus(statusTmp,{force:true,fetchImpl:async(url)=>{
     if(url.includes('openai'))return {ok:true,json:async()=>({page:{url:'https://status.openai.com/',updated_at:'2026-12-02T05:00:00Z'},status:{indicator:'none',description:'All Systems Operational'}})};

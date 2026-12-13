@@ -125,6 +125,31 @@ process.stdin.on('data',c=>{buf+=c;let i;while((i=buf.indexOf('\\n'))>=0){const 
   await assert.rejects(()=>codexServer.runAppServer({file:process.execPath,args:[fakeCodex,'dead'],project:dir,env:process.env,prompt:'stuck',inbox:inboxC2,onItem:()=>{},idleTimeoutMs:220,idleGraceMs:260}),/wake-up grace/);
   assert.ok(Date.now()-cxDeadStart>=400,'Codex app-server waited for nudge + grace before killing');
 
-  console.log('Passed: Antigravity ACP live-steer and 15m inactivity wake-up nudge + 5m grace across ACP, Stream, and Codex.');
+  // 3) Codex archived session auto-unarchive (RPC fallback to CLI `codex unarchive <session>`)
+  const fakeCodexArchived=path.join(dir,'fake-codex-archived.cjs');
+  const archivedFlag=path.join(dir,'archived.flag');
+  fs.writeFileSync(archivedFlag,'1');
+  fs.writeFileSync(fakeCodexArchived,`
+const fs=require('fs'),flag=${JSON.stringify(archivedFlag)};
+if(process.argv[2]==='unarchive'&&process.argv[3]==='th-arch'){fs.rmSync(flag,{force:true});process.exit(0);}
+let buf='';const out=o=>process.stdout.write(JSON.stringify(o)+'\\n');
+process.stdin.on('data',c=>{buf+=c;let i;while((i=buf.indexOf('\\n'))>=0){const line=buf.slice(0,i);buf=buf.slice(i+1);if(!line.trim())continue;const m=JSON.parse(line);
+ if(m.method==='initialize')out({id:m.id,result:{}});
+ else if(m.method==='thread/unarchive')out({id:m.id,error:{code:-32601,message:'Method not found'}});
+ else if(m.method==='thread/resume'){
+  if(fs.existsSync(flag))out({id:m.id,error:{code:-32600,message:'session th-arch is archived. Run codex unarchive th-arch'}});
+  else out({id:m.id,result:{thread:{id:'th-arch'}}});
+ }else if(m.method==='turn/start'){
+  out({id:m.id,result:{turn:{id:'tu-arch'}}});
+  out({method:'item/completed',params:{threadId:'th-arch',turnId:'tu-arch',item:{type:'agentMessage',text:'아카이브 자동 해제 완료'}}});
+  out({method:'turn/completed',params:{threadId:'th-arch',turn:{id:'tu-arch',status:'completed'}}});
+ }
+}});`);
+  const inboxC3=path.join(dir,'c3.inbox');fs.writeFileSync(inboxC3,'');
+  const cxArch=await codexServer.runAppServer({file:process.execPath,args:[fakeCodexArchived],project:dir,env:process.env,session:'th-arch',prompt:'resume archived',inbox:inboxC3,onItem:()=>{}});
+  assert.equal(cxArch.reply,'아카이브 자동 해제 완료','Codex app-server auto-unarchived and resumed session');
+  assert.equal(fs.existsSync(archivedFlag),false,'unarchive CLI fallback ran');
+
+  console.log('Passed: Antigravity ACP live-steer, 15m inactivity wake-up nudge + 5m grace, and Codex auto-unarchive.');
   process.exit(0);
 })().catch(e=>{console.error(e);process.exit(1);});

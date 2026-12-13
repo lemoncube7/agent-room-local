@@ -157,7 +157,7 @@ async function main() {
       }));
       fs.writeFileSync(path.join(brokenDir,'.codex','config.toml'),'[mcp_servers.keep_me]\ncommand = "node"\n\n[mcp_servers.agent-room]\ncommand = "node"\nargs = ["C:/OldMissing/bridge.cjs", "codex"]\n');
       await new Promise((resolve,reject)=>{
-        const ps = spawn('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',path.join(root,'setup.ps1'),'-Project',brokenDir,'-Apply'],{cwd:root,env});
+        const ps = spawn('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',path.join(root,'setup.ps1'),'-Project',brokenDir,'-Apply'],{cwd:root,env,windowsHide:true});
         let out = ''; ps.stdout.on('data',d=>out+=d); ps.stderr.on('data',d=>out+=d);
         ps.on('close',code=>code===0?resolve():reject(new Error('setup.ps1 broken bridge healing failed ('+code+'):\n'+out)));
       });
@@ -175,7 +175,7 @@ async function main() {
         mcpServers:{'agent-room':{command:'python',args:['custom_server.py']}}
       }));
       await new Promise((resolve,reject)=>{
-        const ps = spawn('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',path.join(root,'setup.ps1'),'-Project',customDir,'-Apply'],{cwd:root,env});
+        const ps = spawn('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',path.join(root,'setup.ps1'),'-Project',customDir,'-Apply'],{cwd:root,env,windowsHide:true});
         let out = ''; ps.stdout.on('data',d=>out+=d); ps.stderr.on('data',d=>out+=d);
         ps.on('close',code=>code!==0&&out.includes('Existing Claude agent-room config differs')?resolve():reject(new Error('custom non-bridge config should still reject ('+code+'):\n'+out)));
       });

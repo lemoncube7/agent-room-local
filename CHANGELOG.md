@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.0.133
+- **방·메시지·작업별 토큰 사용량 집계 및 협업 전략 비교 (`hub.cjs`, `codex-app-server.cjs`, `index.html`, `usage-metrics-test.cjs`):** 현황 → `토큰·전략` 탭과 메시지 `토큰` 버튼·작업 카드에서 판정·회의·실행·교차 검토별 토큰 사용량(미계측 표시 포함)과 전략별 평균 종료 시간·평균 토큰·검토 통과/반려/미판정 지표를 비교할 수 있습니다.
+- **바쁜 에이전트 `/회의` 병행 응답 & 회의 종료 정리 전달 버그 수정 (`hub.cjs`, `smoke-test.cjs`, `setup-check-test.cjs`):**
+  - 작업 중인(`cliBusy`) 에이전트가 `/회의` 진행을 막지 않도록 별도 읽기 전용 일회성 턴(`coordBusy`)으로 의견·조율 라운드·요약에 병행 응답하게 했습니다.
+  - `endCoordination`의 `coord-summary:` 정리 요청이 `dispatchQueuedTurns`·`deliver`의 `INNER JOIN` 때문에 `system:coord:*` 작성자가 누락되어 한 번도 전달되지 않던 버그를 `LEFT JOIN`과 유휴·자격 발언자 우선 선정으로 고쳤습니다.
+  - `setup-check-test.cjs`의 `powershell.exe` 호출 2곳에 `windowsHide: true`를 보강했습니다.
+- **Codex 아카이브 세션 자동 해제 후 재개 (`codex-app-server.cjs`, `live-steer-test.cjs`):** 오래된 Codex 세션이 자동 보관(`archived`)돼 `thread/resume`이 실패하면 `thread/unarchive` RPC 또는 `codex unarchive <session>`으로 자동 해제한 뒤 한 번 재시도합니다.
+
 ## v1.0.132
 - **교차 검토가 실제 변경을 찾도록(솔의 검토):** 프로젝트 폴더와 그 안의 하위 저장소가 둘 다 git 저장소일 때 변경이 없는 상위 저장소를 가리키던 문제를 고쳤습니다. 이제 변경이 있는 저장소를 모두 찾아 저장소마다 기준 커밋을 붙이고, 새로 만든 파일도 셉니다. 기준 시각은 사용자 요청 시각입니다.
 

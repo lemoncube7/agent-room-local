@@ -3,10 +3,41 @@
 // 새 콘솔이 생기고 Windows Terminal 창이 잠깐 보인다(v1.0.86). 허브 프로세스 안에서는 예전처럼 windowsHide를 쓴다.
 const HIDE_CONSOLE=process.env.AGENT_ROOM_HIDDEN_CONSOLE!=='1';
 const fs=require('node:fs');
-const {spawn}=require('node:child_process');
+const {spawn,execFile}=require('node:child_process');
 const {createInterface}=require('node:readline');
 
 const IDLE_NUDGE_PROMPT='[Agent Room 무응답 점검] 15분 동안 응답이나 진행 이벤트가 없었습니다. 작업이 아직 진행 중이라면 현재 진행 상황을 짧은 중간출력으로 방에 알리고 작업을 계속 이어가세요. 5분 안에 응답이 없으면 이 턴이 자동 종료됩니다.';
+
+function createTurnUsage(){
+  let baseline=null, latest=null, recent=null;
+  const fields=['inputTokens','cachedInputTokens','outputTokens'];
+  const read=(value,key)=>key==='cachedInputTokens'?(value?.[key]??value?.cached_input_tokens):value?.[key];
+  const valid=value=>Number.isSafeInteger(value)&&value>=0;
+  return {
+    update(event){
+      if(!event?.last)return;
+      recent=event.last;
+      if(!event.total)return;
+      if(!baseline){
+        baseline={};
+        for(const k of fields){
+          const overall=read(event.total,k), delta=read(event.last,k);
+          if(valid(overall)&&valid(delta)&&overall>=delta)baseline[k]=overall-delta;
+        }
+      }
+      latest=event.total;
+    },
+    read(){
+      const result={turns:1,costUsd:0};
+      for(const k of fields){
+        const total=read(latest,k),start=baseline?.[k];
+        if(valid(total)&&valid(start)&&total>=start)result[k]=total-start;
+      }
+      return result;
+    },
+    lastInput(){return read(recent,'inputTokens')||0;}
+  };
+}
 
 async function runAppServer(options){
   const {file,args,project,env,session,prompt,model,effort,inbox,onItem,sandbox,approvalPolicy,idleTimeoutMs,idleGraceMs,maxTurnMs}=options;
@@ -14,7 +45,8 @@ async function runAppServer(options){
     cwd:project,env,windowsHide:HIDE_CONSOLE,stdio:['pipe','pipe','pipe']
   });
   let nextId=0,stderr='',started=false,threadId,turnId,closing=false;
-  let offset=0,poll,reply='',usage;
+  let offset=0,poll,reply='';
+  const usage=createTurnUsage();
   const startedWall=Date.now();
   let lastActivity=startedWall, nudgeSentAt=null;
   const pending=new Map();
@@ -64,7 +96,7 @@ async function runAppServer(options){
       if(event.method==='item/completed'&&data.item.type==='agentMessage')reply=data.item.text;
       try{onItem(event.method,data.item);}catch(error){stop(error);}
     }
-    if(event.method==='thread/tokenUsage/updated')usage=data.tokenUsage?.last;
+    if(event.method==='thread/tokenUsage/updated')usage.update(data.tokenUsage);
     if(event.method==='turn/completed'){
       if(data.turn.status==='completed')finish();
       else stop(Error(data.turn.error?.message||'Codex turn '+data.turn.status));
@@ -110,13 +142,27 @@ async function runAppServer(options){
   try{
     await call('initialize',{clientInfo:{name:'agent_room',title:'Agent Room',version:'1.0.0'}});
     send({method:'initialized'});
-    const thread=await call(session?'thread/resume':'thread/start',{
+    const threadParams={
       ...(session?{threadId:session}:{}),cwd:project,...(model?{model}:{}),
       // Set the sandbox and approval policy on every resume: a resumed thread otherwise keeps the mode of its last turn
       // (a read-only coordination turn left Codex agents stuck read-only).
       ...(sandbox?{sandbox}:{}),
       ...(approvalPolicy?{approvalPolicy}:{})
-    });
+    };
+    let thread;
+    try{
+      thread=await call(session?'thread/resume':'thread/start',threadParams);
+    }catch(error){
+      if(!session||!/is archived/i.test(String(error?.message||'')))throw error;
+      // Codex CLI archives old rollouts automatically; unarchive once (RPC first, CLI fallback) before failing the turn.
+      let unarchived=false;
+      try{await call('thread/unarchive',{threadId:session});unarchived=true;}catch{}
+      if(!unarchived){
+        const prefix=args.length&&/\.(?:cjs|mjs|js)$/i.test(args[0])?[args[0]]:[];
+        await new Promise((resolve,reject)=>execFile(file,[...prefix,'unarchive',session],{cwd:project,env,windowsHide:HIDE_CONSOLE,timeout:15000},err=>err?reject(err):resolve())).catch(()=>{});
+      }
+      thread=await call('thread/resume',threadParams);
+    }
     threadId=thread.thread.id;
     started=true;
     const turn=await call('turn/start',{
@@ -128,7 +174,7 @@ async function runAppServer(options){
     fs.writeFileSync(inbox+'.steer','',{mode:0o600});
     poll=setInterval(pull,180);
     await finished;
-    return {id:threadId,reply,usage:{turns:1,inputTokens:usage?.inputTokens||0,cachedInputTokens:usage?.cachedInputTokens??usage?.cached_input_tokens??0,outputTokens:usage?.outputTokens||0,costUsd:0}};
+    return {id:threadId,reply,usage:usage.read()};
   }catch(error){
     error.beforeTurn=!started;
     throw error;
@@ -212,12 +258,12 @@ function createWarmJudgeHost({file,args,project,env,model,effort,onClosed}){
     const eventTurn=data.turnId??data.turn?.id;
     if(active.turnId&&eventTurn&&eventTurn!==active.turnId)return;
     if(event.method==='item/completed'&&data.item?.type==='agentMessage')active.reply=data.item.text;
-    if(event.method==='thread/tokenUsage/updated')active.usage=data.tokenUsage?.last;
+    if(event.method==='thread/tokenUsage/updated')active.usage.update(data.tokenUsage);
     if(event.method==='turn/completed'){
       const cur=active;
       active=null;
       clearTimeout(cur.timer);
-      if(data.turn?.status==='completed')cur.resolve({id:cur.threadId,reply:cur.reply,usage:{turns:1,inputTokens:cur.usage?.inputTokens||0,cachedInputTokens:cur.usage?.cachedInputTokens??cur.usage?.cached_input_tokens??0,outputTokens:cur.usage?.outputTokens||0,costUsd:0}});
+      if(data.turn?.status==='completed')cur.resolve({id:cur.threadId,reply:cur.reply,usage:cur.usage.read(),lastInputTokens:cur.usage.lastInput()});
       else cur.reject(Error(data.turn?.error?.message||'Codex turn '+(data.turn?.status||'failed')));
     }
   });
@@ -248,7 +294,7 @@ function createWarmJudgeHost({file,args,project,env,model,effort,onClosed}){
       }
       const turnThread=threadId;
       const result=await new Promise((resolve,reject)=>{
-        const cur={threadId:turnThread,turnId:null,reply:'',usage:null,resolve,reject,timer:null};
+        const cur={threadId:turnThread,turnId:null,reply:'',usage:createTurnUsage(),resolve,reject,timer:null};
         cur.timer=setTimeout(()=>{
           if(active===cur){active=null;reject(Error('Codex judge turn timed out.'));}
         },25000);
@@ -264,11 +310,12 @@ function createWarmJudgeHost({file,args,project,env,model,effort,onClosed}){
         });
       }).catch(error=>{resetThread();throw error;});
       turnsOnThread+=1;
-      lastInputTokens=result.usage?.inputTokens||0;
-      return {...result,mode:reused?'delta':'full'};
+      const {lastInputTokens:recentInput,...reply}=result;
+      lastInputTokens=recentInput;
+      return {...reply,mode:reused?'delta':'full'};
     },
     close
   };
 }
 
-module.exports={runAppServer,createWarmJudgeHost};
+module.exports={runAppServer,createWarmJudgeHost,createTurnUsage};
