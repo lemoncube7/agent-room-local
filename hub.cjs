@@ -4847,7 +4847,7 @@ function unitChange(unit,project){
   const base=(git(['rev-list','-1','--before='+unit.created,'HEAD'])||'').trim()||'HEAD';
   const stat=(git(['diff','--shortstat',base])||'').trim();
   const lines=[...stat.matchAll(/(\d+) (?:insertion|deletion)/g)].reduce((sum,m)=>sum+Number(m[1]),0);
-  return {repo,base,stat,lines,files:(git(['diff','--stat=100',base])||'').trim().slice(-2500),diff:(git(['diff','--unified=2',base])||'').slice(0,12000)};
+  return {repo,base,stat,lines,files:(git(['diff','--stat=100',base])||'').trim().slice(-2500)};
 }
 function unitReviewReasons(items,change){
   const has=(kind,done)=>items.some(i=>new RegExp('(?:^|\\s)'+kind+':').test(String(i.text||''))&&(!done||i.state==='done'||i.state==='unverified'));
@@ -4886,12 +4886,16 @@ function unitReviewGate(unit,author,report){
   const round=(prev?.round||0)+1;
   const authorName=one('SELECT name FROM members WHERE id=?',author)?.name||author;
   const items=unitItems(unit).map((i,n)=>(n+1)+'. ['+i.state+'] '+i.text+(i.evidence?' / 근거: '+i.evidence:'')+(i.reason?' / 사유: '+i.reason:'')).join('\n');
-  const request=String(one('SELECT body FROM messages WHERE seq=?',unit.seq)?.body||'').slice(0,1500);
-  const body=['[교차 검토 요청 · 작업 #'+unit.seq+' · '+round+'/'+REVIEW_MAX_ROUNDS+'회차]',
-    authorName+'의 작업이 끝났다는 보고가 왔어요. 다른 계열 모델로서 변경과 증거를 검토해 주세요. 검토 이유: '+reasons.map(r=>REVIEW_REASON_TEXT[r]).join(', ')+'.',
-    '','원래 요청:',request,'','체크리스트:',items,'','종료 보고:',String(report||''),
-    ...(change?['','변경 ('+change.repo+', 기준 커밋 '+change.base.slice(0,10)+' 이후'+(change.stat?' · '+change.stat:'')+'). 다른 사람의 변경이 섞여 있을 수 있어요. 전체는 git diff '+change.base.slice(0,10)+' 로 보세요.',change.files,'\x60\x60\x60diff',change.diff||'(변경 없음)','\x60\x60\x60']:[]),
-    '','검토 방법: 코드는 고치지 말고 읽기와 테스트 실행만 하세요. 끝나면 room 도구 review_verdict를 한 번 호출하세요. 통과면 pass:true, 반려면 pass:false와 notes에 고칠 점을 구체적으로 적어요. 근거 없이 통과시키지 말고, 취향 차이로 반려하지 마세요.'].join('\n');
+  // Short on purpose (user seq 7385: the diff made the room message very long). The reviewer reads the diff with git
+  // itself; the room shows only what changed in numbers, and the original request is one seq away.
+  const request=String(one('SELECT body FROM messages WHERE seq=?',unit.seq)?.body||'').replace(/\s+/g,' ').trim();
+  const changed=change?.files?change.files.split('\n').slice(0,-1).map(l=>l.split('|')[0].trim()).filter(Boolean):[];
+  const body=['[교차 검토 요청 · 작업 #'+unit.seq+' · '+round+'/'+REVIEW_MAX_ROUNDS+'회차] '+authorName+'의 작업 · 검토 이유: '+reasons.map(r=>REVIEW_REASON_TEXT[r]).join(', '),
+    '요청: '+(request.length>200?request.slice(0,200)+'… (전문은 read_room seq '+unit.seq+')':request),
+    '체크리스트:',items,'종료 보고: '+String(report||'').replace(/\s+/g,' ').slice(0,400),
+    ...(change?['변경: '+(change.stat||'없음')+(changed.length?' · '+changed.slice(0,6).join(', ')+(changed.length>6?' 외 '+(changed.length-6)+'개':''):''),
+      '보는 법: '+change.repo+' 에서 git diff '+change.base.slice(0,10)+' (다른 사람의 변경이 섞여 있을 수 있어요)']:[]),
+    '코드는 고치지 말고 읽기와 테스트만 하세요. 끝나면 review_verdict를 한 번: 통과 pass:true, 반려 pass:false와 notes(고칠 점). 근거 없이 통과시키지 말고 취향 차이로 반려하지 마세요.'].join('\n');
   const seq=storeMessage(unit.room,ensureReviewAuthor(unit.room),body,null,reviewer.id,'unit-review:'+unit.seq+':'+round);
   run("INSERT OR IGNORE INTO deliveries(seq,member,state,priority) VALUES(?,?,'queued',1)",seq,reviewer.id);
   writeReview(unit.seq,{state:'pending',round,reviewer:reviewer.id,reviewerName:reviewer.name,author,report:String(report||''),reasons,msg:seq,at:new Date().toISOString(),history:prev?.history||[]});

@@ -112,7 +112,7 @@ async function main(){
     assert.match(r1.out[3],/^review_verdict:OK .*"rejected"/);
     const req1=db.prepare("SELECT body,recipient FROM messages WHERE request LIKE ?").get('unit-review:'+a.seq+':1');
     assert.equal(req1.recipient,reviewer);
-    assert.match(req1.body,/변경이 큼/);assert.match(req1.body,/line 39/,'diff is in the request');assert.match(req1.body,/단위 시험 통과/);
+    assert.match(req1.body,/변경이 큼/);assert.doesNotMatch(req1.body,/line 39/,'no diff text in the room');assert.match(req1.body,/git diff [0-9a-f]+/);assert.match(req1.body,/a\.txt/);assert.ok(req1.body.length<1200,'short request: '+req1.body.length);assert.match(req1.body,/단위 시험 통과/);
     const back=t.find(x=>x.provider==='claude'&&/교차 검토 반려/.test(x.cur));
     assert.match(back.out.at(-1),/^close_work:OK .*"requested"/);
     assert.match(a.closing,/경계값 고침[\s\S]*교차 검토 통과 \(코덱스\): 테스트 통과 확인/);
@@ -149,10 +149,15 @@ async function main(){
     db.prepare("INSERT INTO work_units(seq,room,kind,checklist,created,review) VALUES(?,?,'task','[]',?,?)").run(xSeq,room,now,JSON.stringify({state:'pending',round:1,reviewer,reviewerName:'코덱스',author,report:'X 보고',reasons:['big'],msg:xMsg,at:now,history:[]}));
     await control({action:'user_message',room,text:'@코덱스 SLOW 오래 걸리는 일'});
     await until(()=>turns().length&&fs.existsSync(path.join(root,'turns.jsonl'))&&db.prepare("SELECT 1 FROM deliveries d JOIN messages m ON m.seq=d.seq WHERE m.body LIKE '%SLOW%' AND d.member=? AND d.state IN ('submitting','working','accepted')").get(reviewer),'reviewer busy');
+    await until(()=>turns().some(x=>x.provider==='claude'&&/SLOW/.test(x.cur)),'author skipped SLOW');
     await control({action:'user_message',room,text:'@클로드 REVIEW-Y 만들어 줘'});
     await until(()=>db.prepare("SELECT 1 FROM messages WHERE request LIKE 'unit-review:%' AND body LIKE '%REVIEW-Y%'").get(),'Y review queued');
+    await until(()=>turns().some(x=>x.provider==='claude'&&/REVIEW-Y/.test(x.cur)),'author closed Y');
+    await control({action:'pause_agent',room,participant:author,paused:true}); // NEWER goes to the busy reviewer only
     await control({action:'user_message',room,text:'@코덱스 NEWER 새 이야기'});
-    const y=await until(()=>{const u=unitOf('REVIEW-Y');return u?.closed_at?u:null;},'unit Y closed',60000);
+    const y=await until(()=>{const u=unitOf('REVIEW-Y');return u?.closed_at?u:null;},'unit Y closed',60000).catch(error=>{
+      console.error(JSON.stringify(db.prepare('SELECT m.seq,m.request,substr(m.body,1,50) AS body,d.member,d.state FROM messages m LEFT JOIN deliveries d ON d.seq=m.seq WHERE m.seq>?').all(xMsg)));throw error;});
+    await control({action:'pause_agent',room,participant:author,paused:false});
     assert.equal(JSON.parse(y.review).state,'passed','review ran as its own turn: '+y.closing);
     assert.match(y.closing,/교차 검토 통과 \(코덱스\): Y 확인/);
     const x=db.prepare('SELECT * FROM work_units WHERE seq=?').get(xSeq);
