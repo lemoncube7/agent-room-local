@@ -84,7 +84,9 @@ stateDiagram-v2
   - 통과: 종료 보고 끝에 "교차 검토 통과 (검토자): 메모"를 붙여 닫는다.
   - 반려: `notes`가 필요하다. 작성자에게 `unit-review-back:<단위>:<회차>` 메시지(같은 단위에 묶임)로 고칠 점을 보내고, 작성자는 고친 뒤 `close_work`를 다시 부른다.
   - 2회째 반려(`REVIEW_MAX_ROUNDS`)이면 "사용자 확인 필요"를 붙여 닫는다.
-- **막힘 방지 (`checkStalledReviews`, 1분마다):** 검토자의 턴이 판정 없이 끝났거나 30분(`AGENT_ROOM_REVIEW_WAIT_MS`) 넘게 답이 없으면 "교차 검토 응답 없음"을 붙여 닫는다.
+- **판정 대상 (v1.0.130, 솔의 교차 검토 반려):** `review_verdict`는 지금 턴이 답하는 검토 요청(`review.msg` = 턴 seq)의 단위에만 적용된다. 같은 검토자에게 두 건이 대기 중이어도 다른 단위를 닫지 않는다.
+- **별도 턴 보장 (v1.0.130):** `unit-review:`·`unit-review-back:` 전달은 `dispatchQueuedTurns`의 보호 대상(`isReview`)이다. 일하는 중 실시간 끼어들기나 더 최신 메시지에 밀려 `context_only`가 되지 않고, 따로 한 턴으로 실행된다.
+- **막힘 방지 (`checkStalledReviews`, 1분마다):** 검토자의 턴이 판정 없이 끝났거나 30분(`AGENT_ROOM_REVIEW_WAIT_MS`) 넘게 답이 없으면 "교차 검토 응답 없음"을 붙여 닫는다. 반려 뒤 작성자가 고침 턴을 끝내고도 30분 넘게 다시 닫지 않으면 "반려 후 다시 닫지 않음 · 사용자 확인 필요"로 닫는다.
 - **카드:** 검토 중이거나 반려된 단위는 "진행 중"으로 보인다. 경고에는 "교차 검토 중: 이름", "교차 검토 반려: 고치는 중", "교차 검토 2회 반려: 확인 필요", "교차 검토 응답 없음" 중 하나가 붙는다. 카드 데이터에 `review{state,reviewer,round}`가 있다.
 - **끄기:** 앱 설정 "교차 검토"(`appSettings.crossReview`, 기본 켜짐).
 - 저장: `work_units.review`(JSON: state, round, reviewer, author, report, reasons, history).

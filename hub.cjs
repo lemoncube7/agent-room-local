@@ -2044,8 +2044,11 @@ function runRoomTool({turn,name,args={}}){
         if(typeof args.pass!=='boolean')return {ok:false,error:'pass must be true (통과) or false (반려).'};
         const notes=cleanToolText(args.notes,1500);
         if(!args.pass&&!notes)return {ok:false,error:'Give notes when rejecting: what must be fixed and why.'};
-        const unit=all("SELECT seq,review FROM work_units WHERE room=? AND closed_at IS NULL AND review IS NOT NULL",room).find(u=>{const r=readReview(u);return r?.state==='pending'&&r.reviewer===participant;});
-        if(!unit)return {ok:false,error:'No cross review is waiting for you.'};
+        // The verdict belongs to the review request this turn is answering, never to "the first pending one" (솔's review:
+        // a pass in the turn for unit #102 closed #101 when the same reviewer had two pending).
+        const turnSeq=needTurn().seq;
+        const unit=all("SELECT seq,review FROM work_units WHERE room=? AND closed_at IS NULL AND review IS NOT NULL",room).find(u=>{const r=readReview(u);return r?.state==='pending'&&r.reviewer===participant&&r.msg===turnSeq;});
+        if(!unit)return {ok:false,error:'This turn is not a cross review request waiting for your verdict.'};
         const outcome=settleUnitReview(unit.seq,args.pass,notes);
         notifyStateChange();
         return {ok:true,outcome,note:outcome==='rejected'?'The author gets your notes and fixes them.':'Done. Finish your reply with a short summary of the verdict.'};
@@ -4914,6 +4917,7 @@ function settleUnitReview(seq,pass,notes){
     const body='[교차 검토 반려 · '+r.round+'/'+REVIEW_MAX_ROUNDS+'회차] '+r.reviewerName+'의 검토 결과예요. 고칠 점을 반영하고 다시 확인한 뒤 close_work를 다시 호출하세요. 동의하지 않는 지적은 그 이유를 종료 보고에 적으세요.\n\n'+notes;
     const back=storeMessage(unit.room,ensureReviewAuthor(unit.room),body,seq,r.author,'unit-review-back:'+seq+':'+r.round);
     run("INSERT OR IGNORE INTO deliveries(seq,member,state,priority) VALUES(?,?,'queued',1)",back,r.author);
+    writeReview(seq,{...r,state:'rejected',history,back,rejectedAt:new Date().toISOString()});
     setImmediate(dispatchQueuedTurns);
   }
   return 'rejected';
@@ -4922,6 +4926,17 @@ function settleUnitReview(seq,pass,notes){
 function checkStalledReviews(){
   for(const u of all("SELECT seq,review FROM work_units WHERE closed_at IS NULL AND review IS NOT NULL")){
     const r=readReview(u);
+    // A rejected unit whose author ended the fix turn without closing again (or is gone) must not stay open either.
+    if(r?.state==='rejected'){
+      const d=r.back?one('SELECT state FROM deliveries WHERE seq=? AND member=?',r.back,r.author):null;
+      const ended=!d||['answered','context_only','retracted'].includes(d.state);
+      if(ended&&Date.now()-Date.parse(r.rejectedAt||r.at)>REVIEW_WAIT_MS){
+        writeReview(u.seq,{...r,state:'rejected_final'});
+        closeUnit(u.seq,r.report+'\n\n교차 검토 반려 후 다시 닫지 않음 ('+r.reviewerName+'): '+(r.history?.at(-1)?.notes||'')+' · 사용자 확인 필요');
+        notifyStateChange();
+      }
+      continue;
+    }
     if(r?.state!=='pending')continue;
     const d=one('SELECT state FROM deliveries WHERE seq=? AND member=?',r.msg,r.reviewer);
     const ended=!d||['answered','context_only','retracted'].includes(d.state);
@@ -5269,7 +5284,10 @@ function dispatchQueuedTurns(){
   const isCoordinated=row=>Boolean(one("SELECT 1 FROM reply_plans WHERE seq=? AND state='coordinated'",row.seq));
   const isQuestionAnswer=row=>row.request.startsWith('answer-question:');
   const isWake=row=>row.request.startsWith('wait-wake:');
-  const isProtected=row=>isAlert(row)||isQuestionAnswer(row)||isCoordinated(row)||isWake(row);
+  // Cross review requests and their notes back must run as their own turn: merged into chat or pushed aside by a newer
+  // message they became context_only and the unit closed with "no verdict" (솔's review of v1.0.129).
+  const isReview=row=>/^unit-review(?:-back)?:/.test(row.request);
+  const isProtected=row=>isAlert(row)||isQuestionAnswer(row)||isCoordinated(row)||isWake(row)||isReview(row);
   for(const [participant,queued] of byMember){
     if(hasActiveWatcher(participant))continue;
     if(!cliBusy.has(participant)&&quotaExhausted(participant)){markQuotaPaused(participant,queued[0].room);continue;}
@@ -5295,7 +5313,7 @@ function dispatchQueuedTurns(){
       continue;
     }
     if(!runnable.length||(cliCooldown.get(participant)||0)>Date.now())continue;
-    const row=runnable.find(isAlert)??runnable.find(isQuestionAnswer)??runnable.find(isCoordinated)??runnable.find(isWake)??runnable.at(-1);
+    const row=runnable.find(isAlert)??runnable.find(isQuestionAnswer)??runnable.find(isCoordinated)??runnable.find(isWake)??runnable.find(isReview)??runnable.at(-1);
     if(!isProtected(row))for(const older of runnable)if(older.seq<row.seq&&!isProtected(older))run("UPDATE deliveries SET state='context_only' WHERE seq=? AND member=? AND state='queued'",older.seq,participant);
     run("UPDATE deliveries SET state='submitting' WHERE seq=? AND member=?",row.seq,participant);
     const routeLabel=remoteSourceLabel(row.remote_source);

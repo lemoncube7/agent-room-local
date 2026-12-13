@@ -50,13 +50,19 @@ exports.runCodex=async(project,prompt,session,provider,model,effort,options={})=
   const p=String(prompt), cur=p.slice(p.lastIndexOf('Current request (seq'));
   let calls=[];
   if(provider==='codex'){
-    if(/STALL/.test(cur))calls=[];
+    if(/SLOW/.test(cur)){await new Promise(r=>setTimeout(r,6000));calls=[];}
+    else if(/REVIEW-Y/.test(cur)&&/회차/.test(cur))calls=[['review_verdict',{pass:true,notes:'Y 확인'}]];
+    else if(/STALL|REVIEW-Y|NEWER/.test(cur))calls=[];
     else if(/2\\/2회차/.test(cur))calls=[['review_verdict',{pass:true,notes:'테스트 통과 확인'}]];
     else if(/1\\/2회차/.test(cur))calls=[['close_work',{report:'x'}],['review_verdict',{pass:false}],['review_verdict',{pass:false,notes:'경계값 처리 빠짐'}]];
   }else if(/교차 검토 반려/.test(cur))calls=[['close_work',{report:'경계값 고침'}]];
   else if(/REVIEW-A/.test(cur)){
     fs.writeFileSync(path.join(${JSON.stringify(proj)},'a.txt'),Array.from({length:40},(_,i)=>'line '+i).join('\\n')+'\\n');
     calls=[['checklist',{items:['코딩: 기능 만들기']}],['check_item',{n:1,state:'done',evidence:'단위 시험 통과'}],['close_work',{report:'기능 완료'}]];
+  }
+  else if(/REVIEW-Y/.test(cur)){
+    fs.writeFileSync(path.join(${JSON.stringify(proj)},'a.txt'),Array.from({length:40},(_,i)=>'y '+i).join('\\n')+'\\n');
+    calls=[['checklist',{items:['코딩: Y 만들기']}],['check_item',{n:1,state:'done',evidence:'시험 통과'}],['close_work',{report:'Y 완료'}]];
   }
   else if(/REVIEW-B/.test(cur))calls=[['checklist',{items:['답변: 설명하기']}],['check_item',{n:1,state:'done',evidence:'답변함'}],['close_work',{report:'답변 완료'}]];
   else if(/REVIEW-C|STALL/.test(cur))calls=[['checklist',{items:['코딩: 작은 수정']}],['check_item',{n:1,state:'done',evidence:'확인 못 함'}],['close_work',{report:'작은 수정 완료'}]];
@@ -131,7 +137,27 @@ async function main(){
     assert.equal(JSON.parse(d.review).state,'no_verdict');assert.match(d.closing,/교차 검토 응답 없음 \(코덱스: 판정 없이 턴이 끝남\)/);
     const card=(await state()).jobs.find(j=>j.id===d.seq);
     assert.ok(card.warnings.includes('교차 검토 응답 없음'),JSON.stringify(card.warnings));
-    console.log('Passed: cross review — big diff reviewed by another family (reject → fix → pass, 2 rounds), reviewer cannot close, answers skip, switch off skips, no verdict closes with a warning.');
+    // E: (1) a verdict closes only the unit whose review request this turn answers, even when the same reviewer has
+    // another review pending; (2) a review request queued while the reviewer is busy, with a newer chat message behind
+    // it, still runs as its own turn instead of being merged or dropped to context.
+    git('add','.');git('commit','-qm','after D','--allow-empty');
+    const human=db.prepare("SELECT author FROM messages WHERE room=? AND author LIKE 'human:%' LIMIT 1").get(room).author;
+    const now=new Date().toISOString();
+    const xSeq=Number(db.prepare("INSERT INTO messages(room,author,request,body,created) VALUES(?,?,?,?,?)").run(room,human,'x-'+Date.now(),'FAKE-X 다른 작업',now).lastInsertRowid);
+    const xMsg=Number(db.prepare("INSERT INTO messages(room,author,request,body,created,recipient) VALUES(?,?,?,?,?,?)").run(room,'system:review:'+room,'unit-review:'+xSeq+':1','[교차 검토 요청 · FAKE-X]',now,reviewer).lastInsertRowid);
+    db.prepare("INSERT INTO deliveries(seq,member,state,priority) VALUES(?,?,'working',1)").run(xMsg,reviewer);
+    db.prepare("INSERT INTO work_units(seq,room,kind,checklist,created,review) VALUES(?,?,'task','[]',?,?)").run(xSeq,room,now,JSON.stringify({state:'pending',round:1,reviewer,reviewerName:'코덱스',author,report:'X 보고',reasons:['big'],msg:xMsg,at:now,history:[]}));
+    await control({action:'user_message',room,text:'@코덱스 SLOW 오래 걸리는 일'});
+    await until(()=>turns().length&&fs.existsSync(path.join(root,'turns.jsonl'))&&db.prepare("SELECT 1 FROM deliveries d JOIN messages m ON m.seq=d.seq WHERE m.body LIKE '%SLOW%' AND d.member=? AND d.state IN ('submitting','working','accepted')").get(reviewer),'reviewer busy');
+    await control({action:'user_message',room,text:'@클로드 REVIEW-Y 만들어 줘'});
+    await until(()=>db.prepare("SELECT 1 FROM messages WHERE request LIKE 'unit-review:%' AND body LIKE '%REVIEW-Y%'").get(),'Y review queued');
+    await control({action:'user_message',room,text:'@코덱스 NEWER 새 이야기'});
+    const y=await until(()=>{const u=unitOf('REVIEW-Y');return u?.closed_at?u:null;},'unit Y closed',60000);
+    assert.equal(JSON.parse(y.review).state,'passed','review ran as its own turn: '+y.closing);
+    assert.match(y.closing,/교차 검토 통과 \(코덱스\): Y 확인/);
+    const x=db.prepare('SELECT * FROM work_units WHERE seq=?').get(xSeq);
+    assert.equal(JSON.parse(x.review).state,'pending','the other pending review is untouched');assert.equal(x.closed_at,null);
+    console.log('Passed: cross review — big diff reviewed by another family (reject → fix → pass, 2 rounds), reviewer cannot close, answers skip, switch off skips, no verdict closes with a warning, verdict bound to its own request, review not merged behind newer chat.');
   }finally{
     try{db.close();}catch{}
     if(hub.exitCode===null){const c=once(hub,'exit');hub.kill();await c;}
