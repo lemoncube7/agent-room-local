@@ -4840,14 +4840,35 @@ function modelFamily(provider,model){
   if(/gpt|codex/.test(m))return 'gpt';
   return provider==='claude'?'claude':provider==='agy'?'gemini':'gpt';
 }
+// Every git repo the work may live in: the project itself and its direct child repos. A project folder that is a repo
+// and also holds the real repo (E:\agentroomfolder → agent-room-release) pointed the reviewer at the wrong one (솔's
+// review of v1.0.131), so each repo with changes since the unit opened is listed with its own base commit.
 function unitChange(unit,project){
-  const repo=project&&fs.existsSync(project)?archRootFor(project):null;
-  if(!repo||!fs.existsSync(path.join(repo,'.git')))return null;
-  const git=args=>{try{const r=spawnSync('git',args,{cwd:repo,encoding:'utf8',timeout:8000,windowsHide:true,maxBuffer:16*1024*1024});return r.status===0?String(r.stdout||''):null;}catch{return null;}};
-  const base=(git(['rev-list','-1','--before='+unit.created,'HEAD'])||'').trim()||'HEAD';
-  const stat=(git(['diff','--shortstat',base])||'').trim();
-  const lines=[...stat.matchAll(/(\d+) (?:insertion|deletion)/g)].reduce((sum,m)=>sum+Number(m[1]),0);
-  return {repo,base,stat,lines,files:(git(['diff','--stat=100',base])||'').trim().slice(-2500)};
+  if(!project||!fs.existsSync(project))return null;
+  // The user's request time, not the unit row: agents often change files before calling checklist.
+  const startedAt=one('SELECT created FROM messages WHERE seq=?',unit.seq)?.created||unit.created;
+  const roots=[project];
+  try{for(const d of fs.readdirSync(project,{withFileTypes:true}))if(d.isDirectory()&&!d.name.startsWith('.')&&d.name!=='node_modules')roots.push(path.join(project,d.name));}catch{}
+  const repos=[];
+  for(const repo of roots){
+    if(!fs.existsSync(path.join(repo,'.git')))continue;
+    const git=args=>{try{const r=spawnSync('git',args,{cwd:repo,encoding:'utf8',timeout:8000,windowsHide:true,maxBuffer:16*1024*1024});return r.status===0?String(r.stdout||''):null;}catch{return null;}};
+    const base=(git(['rev-list','-1','--before='+startedAt,'HEAD'])||'').trim()||'HEAD';
+    const stat=(git(['diff','--shortstat',base])||'').trim();
+    let lines=[...stat.matchAll(/(\d+) (?:insertion|deletion)/g)].reduce((sum,m)=>sum+Number(m[1]),0);
+    const files=(git(['diff','--stat=100',base])||'').trim().split('\n').slice(0,-1).map(l=>l.split('|')[0].trim()).filter(Boolean);
+    // New files are not in git diff until added. Count the ones created after the unit opened (older clutter is not this work).
+    const since=Date.parse(startedAt)||0;
+    const fresh=(git(['ls-files','--others','--exclude-standard'])||'').split('\n').filter(f=>f&&!f.endsWith('/')).slice(0,200).filter(f=>{try{return fs.statSync(path.join(repo,f)).mtimeMs>=since;}catch{return false;}});
+    for(const f of fresh.slice(0,30)){try{const st=fs.statSync(path.join(repo,f));if(st.size<=512*1024)lines+=fs.readFileSync(path.join(repo,f),'utf8').split('\n').length;}catch{}}
+    if(!lines)continue;
+    files.push(...fresh.map(f=>f+' (새 파일)'));
+    repos.push({repo,base,stat:[stat,fresh.length?'새 파일 '+fresh.length+'개':''].filter(Boolean).join(' · '),lines,files});
+    if(repos.length>=4)break;
+  }
+  if(!repos.length)return null;
+  repos.sort((x,y)=>y.lines-x.lines);
+  return {repos,lines:repos.reduce((sum,r)=>sum+r.lines,0)};
 }
 function unitReviewReasons(items,change){
   const has=(kind,done)=>items.some(i=>new RegExp('(?:^|\\s)'+kind+':').test(String(i.text||''))&&(!done||i.state==='done'||i.state==='unverified'));
@@ -4889,12 +4910,11 @@ function unitReviewGate(unit,author,report){
   // Short on purpose (user seq 7385: the diff made the room message very long). The reviewer reads the diff with git
   // itself; the room shows only what changed in numbers, and the original request is one seq away.
   const request=String(one('SELECT body FROM messages WHERE seq=?',unit.seq)?.body||'').replace(/\s+/g,' ').trim();
-  const changed=change?.files?change.files.split('\n').slice(0,-1).map(l=>l.split('|')[0].trim()).filter(Boolean):[];
   const body=['[교차 검토 요청 · 작업 #'+unit.seq+' · '+round+'/'+REVIEW_MAX_ROUNDS+'회차] '+authorName+'의 작업 · 검토 이유: '+reasons.map(r=>REVIEW_REASON_TEXT[r]).join(', '),
     '요청: '+(request.length>200?request.slice(0,200)+'… (전문은 read_room seq '+unit.seq+')':request),
     '체크리스트:',items,'종료 보고: '+String(report||'').replace(/\s+/g,' ').slice(0,400),
-    ...(change?['변경: '+(change.stat||'없음')+(changed.length?' · '+changed.slice(0,6).join(', ')+(changed.length>6?' 외 '+(changed.length-6)+'개':''):''),
-      '보는 법: '+change.repo+' 에서 git diff '+change.base.slice(0,10)+' (다른 사람의 변경이 섞여 있을 수 있어요)']:[]),
+    ...(change?change.repos.flatMap(r=>['변경: '+r.repo+' · '+r.stat+(r.files.length?' · '+r.files.slice(0,6).join(', ')+(r.files.length>6?' 외 '+(r.files.length-6)+'개':''):''),
+      '  보는 법: 그 폴더에서 git diff '+r.base.slice(0,10)]).concat(['(다른 사람의 변경이 섞여 있을 수 있어요. 종료 보고에 커밋이 적혀 있으면 그것도 보세요)']):[]),
     '코드는 고치지 말고 읽기와 테스트만 하세요. 끝나면 review_verdict를 한 번: 통과 pass:true, 반려 pass:false와 notes(고칠 점). 근거 없이 통과시키지 말고 취향 차이로 반려하지 마세요.'].join('\n');
   const seq=storeMessage(unit.room,ensureReviewAuthor(unit.room),body,null,reviewer.id,'unit-review:'+unit.seq+':'+round);
   run("INSERT OR IGNORE INTO deliveries(seq,member,state,priority) VALUES(?,?,'queued',1)",seq,reviewer.id);

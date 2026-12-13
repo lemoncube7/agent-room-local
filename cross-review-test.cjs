@@ -25,6 +25,13 @@ const git=(...args)=>execFileSync('git',args,{cwd:proj,windowsHide:true,stdio:'p
 git('init','-q');git('config','user.email','t@example.com');git('config','user.name','t');git('config','core.autocrlf','false');
 fs.writeFileSync(path.join(proj,'a.txt'),'start\n');git('add','.');git('commit','-qm','base','--date','2000-01-01T00:00:00');
 execFileSync('git',['commit','--amend','-qm','base','--no-edit'],{cwd:proj,env:{...process.env,GIT_COMMITTER_DATE:'2000-01-01T00:00:00'},windowsHide:true,stdio:'pipe'});
+const outer=path.join(root,'outer'), inner=path.join(outer,'inner');
+fs.mkdirSync(path.join(outer,'docs/architecture'),{recursive:true});fs.mkdirSync(inner,{recursive:true});
+for(const dir of [outer,inner]){
+  const g=(...args)=>execFileSync('git',args,{cwd:dir,windowsHide:true,stdio:'pipe',env:{...process.env,GIT_COMMITTER_DATE:'2000-01-01T00:00:00',GIT_AUTHOR_DATE:'2000-01-01T00:00:00'}});
+  g('init','-q');g('config','user.email','t@example.com');g('config','user.name','t');g('config','core.autocrlf','false');
+  fs.writeFileSync(path.join(dir,'keep.txt'),'x\n');g('add','keep.txt');g('commit','-qm','base');
+}
 fs.writeFileSync(path.join(root,'managed-codex.cjs'),`
 const {spawn}=require('node:child_process');
 const fs=require('node:fs'),path=require('node:path');
@@ -51,6 +58,7 @@ exports.runCodex=async(project,prompt,session,provider,model,effort,options={})=
   let calls=[];
   if(provider==='codex'){
     if(/SLOW/.test(cur)){await new Promise(r=>setTimeout(r,6000));calls=[];}
+    else if(/REVIEW-N/.test(cur)&&/회차/.test(cur))calls=[['review_verdict',{pass:true,notes:'N 확인'}]];
     else if(/REVIEW-Y/.test(cur)&&/회차/.test(cur))calls=[['review_verdict',{pass:true,notes:'Y 확인'}]];
     else if(/STALL|REVIEW-Y|NEWER/.test(cur))calls=[];
     else if(/2\\/2회차/.test(cur))calls=[['review_verdict',{pass:true,notes:'테스트 통과 확인'}]];
@@ -59,6 +67,10 @@ exports.runCodex=async(project,prompt,session,provider,model,effort,options={})=
   else if(/REVIEW-A/.test(cur)){
     fs.writeFileSync(path.join(${JSON.stringify(proj)},'a.txt'),Array.from({length:40},(_,i)=>'line '+i).join('\\n')+'\\n');
     calls=[['checklist',{items:['코딩: 기능 만들기']}],['check_item',{n:1,state:'done',evidence:'단위 시험 통과'}],['close_work',{report:'기능 완료'}]];
+  }
+  else if(/REVIEW-N/.test(cur)){
+    fs.writeFileSync(path.join(${JSON.stringify(inner)},'b.txt'),Array.from({length:40},(_,i)=>'n '+i).join('\\n')+'\\n');
+    calls=[['checklist',{items:['코딩: N 만들기']}],['check_item',{n:1,state:'done',evidence:'시험 통과'}],['close_work',{report:'N 완료'}]];
   }
   else if(/REVIEW-Y/.test(cur)){
     fs.writeFileSync(path.join(${JSON.stringify(proj)},'a.txt'),Array.from({length:40},(_,i)=>'y '+i).join('\\n')+'\\n');
@@ -162,7 +174,19 @@ async function main(){
     assert.match(y.closing,/교차 검토 통과 \(코덱스\): Y 확인/);
     const x=db.prepare('SELECT * FROM work_units WHERE seq=?').get(xSeq);
     assert.equal(JSON.parse(x.review).state,'pending','the other pending review is untouched');assert.equal(x.closed_at,null);
-    console.log('Passed: cross review — big diff reviewed by another family (reject → fix → pass, 2 rounds), reviewer cannot close, answers skip, switch off skips, no verdict closes with a warning, verdict bound to its own request, review not merged behind newer chat.');
+    // F: the project is a repo that also holds the real repo (E:\\agentroomfolder → agent-room-release): the review
+    // request must point at the child repo where the change is, with that repo's base commit.
+    db.prepare('UPDATE cli_sessions SET project=? WHERE member=?').run(outer,author);
+    await control({action:'user_message',room,text:'@클로드 REVIEW-N 안쪽 저장소에서 만들어 줘'});
+    const nUnit=await until(()=>{const u=unitOf('REVIEW-N');return u?.closed_at?u:null;},'unit N closed',60000);
+    const nRow=db.prepare('SELECT body FROM messages WHERE request LIKE ?').get('unit-review:'+nUnit.seq+':1');if(!nRow)throw Error('no review for N: '+JSON.stringify(nUnit)+' '+JSON.stringify(turns().slice(-3)));const nReq=nRow.body;
+    const innerBase=execFileSync('git',['rev-parse','HEAD'],{cwd:inner,encoding:'utf8',windowsHide:true}).trim().slice(0,10);
+    assert.ok(nReq.includes('변경: '+inner+' · '),'points at the inner repo: '+nReq);
+    assert.match(nReq,/b\.txt/);assert.ok(nReq.includes('git diff '+innerBase),'inner base commit');
+    assert.ok(nReq.indexOf('변경: '+inner+' · ')<nReq.indexOf('변경: '+outer+' · ')||!nReq.includes('변경: '+outer+' · '),'the repo with the change comes first: '+nReq);
+    assert.ok(!/inner\/ \(새 파일\)/.test(nReq),'a nested repo is not a new file of the outer one');
+    assert.equal(JSON.parse(nUnit.review).state,'passed');
+    console.log('Passed: cross review — big diff reviewed by another family (reject → fix → pass, 2 rounds), reviewer cannot close, answers skip, switch off skips, no verdict closes with a warning, verdict bound to its own request, review not merged behind newer chat, change found in a child repo.');
   }finally{
     try{db.close();}catch{}
     if(hub.exitCode===null){const c=once(hub,'exit');hub.kill();await c;}
