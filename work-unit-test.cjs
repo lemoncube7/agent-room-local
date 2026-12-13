@@ -52,6 +52,7 @@ exports.runCodex=async(project,prompt,session)=>{
   if(p.includes('UNIT-STEP2'))return {id:session||'t',reply:'[[ITEM: 2 dropped: 시간 부족]]\\n[[CLOSE: 1 완료 / 3 못 함 / 2 축소]]\\n2단계 답-UNIT'+(p.includes('Original user request')?' PINNED':'')};
   if(p.includes('DECIDE-STEP1'))return {id:session||'t',reply:'[[DECISION: 안함 | 이름 호출 바로 전달 | 예외가 많다 | 판정이 느려지면]]\\n[[DECISION: 방향 | 사용자 수고 최소 | 빨리보다 덜 귀찮게]]\\n결정 답-1'};
   if(p.includes('DECIDE-STEP2'))return {id:session||'t',reply:'결정 답-2'+(p.includes('decided NOT to do: 이름 호출 바로 전달')?' SEEN':'')};
+  if(p.includes('DECIDE-STEP3'))return {id:session||'t',reply:'결정 답-3'+(!p.includes('Project decisions')&&!p.includes('When user input is needed to proceed')&&p.includes('Earlier room rules')&&!p.includes('Unit tools (room MCP):')?' COMPACT':'')};
   return {id:session||'t',reply:'기타'};
 };
 `);
@@ -120,6 +121,8 @@ async function main(){
     assert.match(decisions,/## 방향성\n\n- \*\*사용자 수고 최소\*\* — 빨리보다 덜 귀찮게/);
     await control({action:'user_message',room,text:'DECIDE-STEP2 다음 일'});
     await until(()=>reply('결정 답-2 SEEN'),'decisions block in the next prompt');
+    await control({action:'user_message',room,text:'DECIDE-STEP3 같은 세션 이어서'});
+    await until(()=>reply('결정 답-3 COMPACT'),'same-session compact prompt omits unchanged decisions & long policy');
     const reviewer=randomUUID();
     db.prepare("INSERT INTO members(id,room,name,state) VALUES(?,?,'검토자','approved')").run(reviewer,room);
     db.prepare("INSERT INTO cli_sessions(member,project,provider,thread,permission_profile) VALUES(?,?,'claude',?,'dev')").run(reviewer,root,'thread-'+reviewer);

@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.0.135
+- **매 턴 프롬프트 고정 헤더 압축 (`hub.cjs`, `work-unit-test.cjs`, `03-agents-tags-coordination.md`):**
+  - 같은 세션의 이어진(`compact`) 턴에서 직전 턴과 동일한 결정 문서(`08-decisions.md` `decisionsBlock`) 반복 주입을 생략하고, 고정 정책(`coreRules`+`questionPolicy`)과 작업 단위 도구 안내(`unitBlock`)를 1줄 요약으로 압축합니다(`workMode`·`08-decisions.md`·정책 변경, 새 세션, 허브 재시작, 턴 실패 시 자동 복원).
+  - `local/prompt-stats.jsonl`에 `decisions`·`unit` 길이와 실제 전송 길이를 정확히 기록합니다.
+- **에이전트 지침 문서 단일화 (`CLAUDE.md`):** `CLAUDE.md`가 `AGENTS.md`를 `@AGENTS.md`로 단일 참조하도록 정리해 두 파일 간 내용 드리프트를 없앴습니다.
+
 ## v1.0.134
 - **협업 전략 2단계 — 한도 인식형 캐스케이드 (`hub.cjs`, `index.html`, `cascade-strategy-test.cjs`, `03-agents-tags-coordination.md`):**
   - 새 일반 요청은 남은 한도가 넉넉한 풀·가벼운 등급 모델을 먼저 고려하고, 한도 소진으로 재배정할 때는 같은 한도 풀(`claude` / `codex` / `agy:gemini` / `agy:3p`) 재선택을 막습니다.
