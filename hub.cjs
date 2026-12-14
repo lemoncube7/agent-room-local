@@ -5107,6 +5107,7 @@ function settleUnitReview(seq,pass,notes){
     }
     writeReview(seq,{...r,state:'rejected_final',history});
     closeUnit(seq,r.report+'\n\n교차 검토 '+r.round+'회 반려 ('+r.reviewerName+'): '+notes+' · 사용자 확인 필요');
+    askUserAboutRejectedReview(seq,r,notes,'twice');
     return 'rejected_final';
   }
   writeReview(seq,{...r,state:'rejected',history});
@@ -5119,6 +5120,25 @@ function settleUnitReview(seq,pass,notes){
   }
   return 'rejected';
 }
+// "사용자 확인 필요" used to live only in the closing report: after the second rejection nobody was woken and the user
+// was never told (네온, seq 7635: a missing PRIVACY.md line sat unfixed). Ask the user on a question card (it also goes
+// to the phone) in the author's name, so the answer goes back to the author, who has the context to fix it.
+function askUserAboutRejectedReview(seq,r,notes,why){
+  try{
+    const unit=one('SELECT room FROM work_units WHERE seq=?',seq);
+    const author=one("SELECT id,name FROM members WHERE id=? AND state='approved'",r.author);
+    if(!unit||!author)return false;
+    const request=String(one('SELECT body FROM messages WHERE seq=?',seq)?.body||'').replace(/\s+/g,' ').trim();
+    const what=request.length>40?request.slice(0,40)+'…':request;
+    const question='작업 #'+seq+' "'+what+'": '+(why==='twice'?'교차 검토에서 2회 반려돼 멈췄어요':'교차 검토 반려 뒤 고치지 않고 멈췄어요')+'. 어떻게 할까요?';
+    const details=('검토자 '+r.reviewerName+'의 지적: '+String(notes||'(메모 없음)').replace(/\s+/g,' ').trim()).slice(0,420)+'\n작성자: '+author.name+'. 고르면 '+author.name+'에게 전달돼요.';
+    const options=['작성자 '+author.name+'에게 지적대로 고치게 하기','지적은 넘기고 이대로 끝내기','다른 에이전트에게 고치게 맡기기'];
+    run("INSERT INTO agent_questions(id,room,member,question,details,created,options,kind) SELECT ?,?,?,?,?,?,?,'choice' WHERE NOT EXISTS (SELECT 1 FROM agent_questions WHERE room=? AND member=? AND question=? AND answered IS NULL)",
+      randomUUID(),unit.room,author.id,question,details,new Date().toISOString(),JSON.stringify(options),unit.room,author.id,question);
+    notifyStateChange();
+    return true;
+  }catch(error){console.error('rejected review question failed',error.message);return false;}
+}
 // A reviewer whose turn ended without a verdict, or who never answers, must not keep the unit open forever.
 function checkStalledReviews(){
   for(const u of all("SELECT seq,review FROM work_units WHERE closed_at IS NULL AND review IS NOT NULL")){
@@ -5130,6 +5150,7 @@ function checkStalledReviews(){
       if(ended&&Date.now()-Date.parse(r.rejectedAt||r.at)>REVIEW_WAIT_MS){
         writeReview(u.seq,{...r,state:'rejected_final'});
         closeUnit(u.seq,r.report+'\n\n교차 검토 반려 후 다시 닫지 않음 ('+r.reviewerName+'): '+(r.history?.at(-1)?.notes||'')+' · 사용자 확인 필요');
+        askUserAboutRejectedReview(u.seq,r,r.history?.at(-1)?.notes||'','unfixed');
         notifyStateChange();
       }
       continue;
@@ -5469,9 +5490,10 @@ function state(roomId=null,options={}){
     try{plan.instructions=JSON.parse(plan.instructions||'[]');}
     catch{plan.instructions=[];}
   }
-  const deliveries=scoped
+  const deliveryRows=scoped
     ?(minSeq?all('SELECT deliveries.seq,deliveries.member,members.name,deliveries.state,deliveries.priority,deliveries.skipped,deliveries.skipped_from FROM deliveries JOIN messages ON messages.seq=deliveries.seq JOIN members ON deliveries.member=members.id WHERE messages.room=? AND deliveries.seq>=?',scoped,minSeq):all('SELECT deliveries.seq,deliveries.member,members.name,deliveries.state,deliveries.priority,deliveries.skipped,deliveries.skipped_from FROM deliveries JOIN messages ON messages.seq=deliveries.seq JOIN members ON deliveries.member=members.id WHERE messages.room=?',scoped))
     :(minSeq?all('SELECT deliveries.seq,deliveries.member,members.name,deliveries.state,deliveries.priority,deliveries.skipped,deliveries.skipped_from FROM deliveries JOIN members ON deliveries.member=members.id WHERE deliveries.seq>=?',minSeq):all('SELECT deliveries.seq,deliveries.member,members.name,deliveries.state,deliveries.priority,deliveries.skipped,deliveries.skipped_from FROM deliveries JOIN members ON deliveries.member=members.id'));
+  const deliveries=options.includeContext===false?deliveryRows.filter(d=>d.priority!==0||d.skipped>0):deliveryRows;
   const recentPublic=messages.filter(m=>!m.recipient&&!m.retracted&&(m.remote_source||m.request?.startsWith('remote:'))).slice(-40);
   const deliveryHistory=recentPublic.length?all('SELECT h.seq,m.name,h.state,h.at FROM delivery_history h JOIN members m ON m.id=h.member WHERE h.seq IN ('+recentPublic.map(()=>'?').join(',')+') ORDER BY h.id DESC LIMIT 320',...recentPublic.map(m=>m.seq)).reverse():[];
   const updateProgress=readUpdateStatus(updateLog,version,updatePending,updateTarget);
@@ -6071,7 +6093,9 @@ const server=http.createServer(async(req,res)=>{
     // Unauthenticated callers (launcher and updater health checks) only learn the version.
     const limitParam=Number(parsedUrl.searchParams.get('limit')||0);
     const includeLogs=parsedUrl.searchParams.get('logs')!=='0';
-    const body=readAuthorized(req,isLocal)?state(parsedUrl.searchParams.get('room'),{limit:Number.isFinite(limitParam)?limitParam:0,includeLogs}):{version,authRequired:true,rooms:[],members:[],deliveries:[]};
+    // The room screen never draws priority-0 (context-only) delivery rows; ctx=0 drops them (~30% of a busy room's /state).
+    const includeContext=parsedUrl.searchParams.get('ctx')!=='0';
+    const body=readAuthorized(req,isLocal)?state(parsedUrl.searchParams.get('room'),{limit:Number.isFinite(limitParam)?limitParam:0,includeLogs,includeContext}):{version,authRequired:true,rooms:[],members:[],deliveries:[]};
     if(!isLocalSession&&!authorized(req)&&body.remoteSync)body.remoteSync={...body.remoteSync,directUrls:[]};
     if(parsedUrl.searchParams.get('share')==='1'&&authorized(req)&&body.messages){
       for(const message of body.messages){

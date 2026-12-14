@@ -2997,7 +2997,7 @@ async function refresh(){
  const reqRoom=selected;
  try{
   const limit=chatLimit+40;
-  const target=reqRoom?`/state?room=${encodeURIComponent(reqRoom)}&limit=${limit}&logs=0`:`/state?limit=${limit}&logs=0`;
+  const target=reqRoom?`/state?room=${encodeURIComponent(reqRoom)}&limit=${limit}&logs=0&ctx=0`:`/state?limit=${limit}&logs=0&ctx=0`;
   // A busy hub (big DB, just woke from sleep) can take several seconds; only a phone with a backup site gives up fast.
   const res=await fetch(target,{signal:AbortSignal.timeout(canUseFallback()?3000:isLocalScreen?20000:10000)});
   if(res.status===401||res.status===403)throw Error('접속 키 또는 인증이 만료되었어요. 발급된 링크로 다시 열어 주세요.');
