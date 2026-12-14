@@ -1,4 +1,5 @@
 'use strict';
+const { removeTempRoot } = require('./temp-cleanup.cjs');
 // '관리자가 맡겨 관리함' 시험: 임시 허브 + 모의 CLI. 실행: node supervise-mode-test.cjs (약 1분)
 // 확인: 관리자 자동 선정(Claude → Antigravity, Codex는 직접 고를 때만), 사용자 메시지는 관리자에게만, 아무 일꾼에게나 위임,
 // 일꾼 질문은 관리자가 먼저(관리자가 사용자에게 되묻는 경우 포함), 완료는 관리자 검증 후, 중간 보고 접기 목록, 실패 2번·멈춤 알림.
@@ -296,5 +297,5 @@ async function main(){
 main().catch(error=>{console.error(error);process.exitCode=1;}).finally(async()=>{
   db?.close();
   if(hub&&hub.exitCode===null){const closed=once(hub,'exit');hub.kill();await closed;}
-  try{fs.rmSync(root,{recursive:true,force:true});}catch{}
+  try{removeTempRoot(root);}catch{}
 });

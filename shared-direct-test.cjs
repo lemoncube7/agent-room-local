@@ -1,4 +1,5 @@
 'use strict';
+const { removeTempRoot } = require('./temp-cleanup.cjs');
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -216,7 +217,7 @@ async function main() {
   } finally {
     await Promise.all([owner?.close(),guest?.close(),leaving?.close()]);
     siteDb.close();
-    fs.rmSync(base,{force:true,recursive:true});
+    removeTempRoot(base);
   }
 }
 

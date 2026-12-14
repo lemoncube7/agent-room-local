@@ -1,4 +1,5 @@
 'use strict';
+const { removeTempRoot } = require('./temp-cleanup.cjs');
 // 공유 방 동급 PC 승계 통합 테스트 (작업 #40).
 // 실제 허브 세 개(A, B, C)를 임시 폴더에서 띄우고, Site는 remote-site/shared-room.mjs 핸들러를 로컬 HTTP로 감싼 모의로 쓴다.
 // 여기 적힌 기대 동작은 목표 동작이다. 아직 연결되지 않은 부분은 실패로 보고된다(이유 포함).
@@ -270,6 +271,6 @@ main()
     const passed=results.filter(r=>r.ok).length;
     console.log('\n요약: '+passed+'/'+results.length+' 통과');
     for(const r of results)if(!r.ok)console.log('- 실패: '+r.title+' — '+r.reason);
-    for(const dir of cleanup)try{fs.rmSync(dir,{recursive:true,force:true});}catch{}
+    for(const dir of cleanup)try{removeTempRoot(dir);}catch{}
     process.exitCode=results.every(r=>r.ok)?0:1;
   });

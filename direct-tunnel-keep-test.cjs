@@ -1,4 +1,5 @@
 'use strict';
+const { removeTempRoot } = require('./temp-cleanup.cjs');
 // 업데이트로 허브가 다시 켜져도 직결 터널(cloudflared)을 끄지 않고, 새 허브가 같은 주소를 이어 쓰는지 본다.
 // 학교·기숙사 Wi-Fi는 공인 IP를 여럿이 같이 써서, 재시작마다 새 임시 터널을 받으면 trycloudflare가 429로 거절한다.
 // 가짜 cloudflared: node.exe를 cloudflared.exe로 복사하고, local/tunnel 스크립트가 로그 파일에 주소를 쓴다.
@@ -85,7 +86,7 @@ async function main() {
     if (hub.exitCode === null) { const done = new Promise(resolve => hub.once('exit', resolve)); hub.kill(); await done; }
     for (const pid of read('fake-starts.txt').trim().split('\n').map(Number).filter(Boolean)) try { process.kill(pid); } catch {}
     await sleep(500);
-    try { fs.rmSync(root, {recursive: true, force: true}); } catch {}
+    try { removeTempRoot(root); } catch {}
   }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

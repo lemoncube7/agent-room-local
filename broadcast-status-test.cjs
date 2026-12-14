@@ -1,4 +1,5 @@
 'use strict';
+const { removeTempRoot } = require('./temp-cleanup.cjs');
 // Broadcast room status test (user seq 7502, room "블루 스카이 모드"): in a "모두 답변" room deliveries are unranked
 // (priority NULL). The prompt's room status must call every agent an active responder, not "context only"; before
 // the fix all agents were told they were only informed and most answered [[AGENT_ROOM_NO_REPLY]].
@@ -71,7 +72,7 @@ async function main(){
   }finally{
     try{db.close();}catch{}
     if(hub.exitCode===null){const c=once(hub,'exit');hub.kill();await c;}
-    await sleep(500);try{fs.rmSync(root,{recursive:true,force:true});}catch{}
+    await sleep(500);try{removeTempRoot(root);}catch{}
   }
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

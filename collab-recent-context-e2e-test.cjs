@@ -1,4 +1,5 @@
 'use strict';
+const { removeTempRoot } = require('./temp-cleanup.cjs');
 // Exercises the real hub cliTurn context assembly with a temporary project and mocked CLI.
 // Run: node collab-recent-context-e2e-test.cjs
 const assert = require('node:assert/strict');
@@ -165,6 +166,6 @@ function addContext(room, author, request, body, recipient = null) {
   } finally {
     db?.close();
     await stopHub();
-    fs.rmSync(root, { recursive: true, force: true });
+    removeTempRoot(root);
   }
 })();

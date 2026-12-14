@@ -1,4 +1,5 @@
 'use strict';
+const { removeTempRoot } = require('./temp-cleanup.cjs');
 // 학교·기숙사 Wi-Fi처럼 같은 망의 PC끼리 직접 닿지 않고(클라이언트 격리) 임시 터널 발급도 429로 막히는 경우:
 // 허브의 원격 터널(4317)로 들어온 /shared-tls/v1 WebSocket이 함께 쓰는 방 TLS 리스너로 이어지는지,
 // 그리고 함께 쓰는 방이 원격 터널 주소를 터널 후보로 빌려 쓰는지 확인한다.
@@ -82,7 +83,7 @@ async function main() {
     assert.equal(routes._tunnelCandidateForTest(1234, 'r'), null, 'only trycloudflare origins are borrowed');
     await routes.close?.().catch?.(() => {});
     db.close();
-    fs.rmSync(root, {recursive: true, force: true});
+    removeTempRoot(root);
     console.log('Passed: shared room tunnel through the hub remote tunnel (/shared-tls/v1 bridged, other upgrades untouched, borrowed address used as the tunnel candidate).');
   } finally {
     hub.close();

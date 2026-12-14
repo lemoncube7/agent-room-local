@@ -1,4 +1,5 @@
 'use strict';
+const { removeTempRoot } = require('./temp-cleanup.cjs');
 // Regression tests for flows that the main smoke test does not cover:
 //  1. settings-assistant allow-list parity between hub.cjs and index.html
 //  2. interrupted-update recovery (local/update-in-progress.json + backup restore) and its safety conditions
@@ -634,5 +635,6 @@ async function main(){
 }
 main().catch(err=>{console.error(err);process.exitCode=1;}).finally(()=>{
   for(const p of procs)try{p.kill();}catch{}
-  setTimeout(()=>{for(const dir of cleanup)try{fs.rmSync(dir,{recursive:true,force:true});}catch{}},500).unref?.();
+  // Synchronous on purpose: an unref'd timer never fires once the process has nothing else to do (#130).
+  for(const dir of cleanup)try{removeTempRoot(dir);}catch{}
 });

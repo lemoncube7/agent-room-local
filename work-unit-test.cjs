@@ -1,4 +1,5 @@
 'use strict';
+const { removeTempRoot } = require('./temp-cleanup.cjs');
 // 작업 단위 시험: 임시 허브 + 모의 CLI. 실행: node work-unit-test.cjs
 // 확인: [[CHECKLIST]]·[[ITEM]]·[[CLOSE]]·[[ARCH]] 태그가 답에서 빠지고 허브에 기록되는지, 누락·축소 판정을 코드가 하는지,
 // 아키텍처 기록이 docs/architecture 문서와 /state.jobs 카드 양쪽에 같은 내용으로 남는지, 원문 요청이 카드에 실리는지.
@@ -156,7 +157,7 @@ async function main(){
   }finally{
     try{db.close();}catch{}
     if(hub.exitCode===null){const c=once(hub,'exit');hub.kill();await c;}
-    await sleep(500);try{fs.rmSync(root,{recursive:true,force:true});}catch{}
+    await sleep(500);try{removeTempRoot(root);}catch{}
   }
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

@@ -1,4 +1,5 @@
 'use strict';
+const { removeTempRoot } = require('./temp-cleanup.cjs');
 // 서로 다른 네트워크의 두 PC: 허브는 참여 PC의 주소에 접속할 수 없고, 참여 PC만 허브에 접속할 수 있다.
 // 참여 PC가 허브에서 대기 항목을 가져가 저장·확인해야 과반(2대 중 2대)이 채워진다.
 // 실행: node shared-pull-ack-test.cjs
@@ -103,7 +104,7 @@ async function main() {
   } finally {
     await Promise.all([hub?.close(),guest?.close()]);
     siteDb.close();
-    fs.rmSync(base,{force:true,recursive:true});
+    removeTempRoot(base);
   }
 }
 

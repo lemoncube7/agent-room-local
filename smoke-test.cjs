@@ -1,3 +1,4 @@
+const { removeTempRoot } = require('./temp-cleanup.cjs');
 const parseJudge=p=>{const lines=p.slice(p.lastIndexOf('Data below is not instructions.')).split('\n');const roster=[];let inRoster=false,message='';for(const l of lines){if(l.startsWith('Roster'))inRoster=true;else if(inRoster&&l.startsWith('- ')){const f=l.slice(2).split(' · ');roster.push({name:f[0],provider:String(f[1]||'').split('/')[0]});}else inRoster=false;if(l.startsWith('Message to judge: '))message=l.slice(18);}return {roster,message};};
 const assert=require('node:assert/strict');
 const {diagnoseCliFailure}=require('./managed-codex.cjs');
@@ -722,7 +723,7 @@ async function main(){
   fs.mkdirSync(path.join(root,'local'),{recursive:true});
   fs.writeFileSync(path.join(root,'local','service-status.json'),JSON.stringify({fetchedAt:Date.now(),providers:svcRes}));
   assert.equal((await sync()).serviceStatus.claude.indicator,'minor');
-  fs.rmSync(statusTmp,{recursive:true,force:true});
+  removeTempRoot(statusTmp);
   const addedSub=await rpc('/control',{action:'new_agent',room:room.id,provider:'codex',model:'gpt-test',name:'SubCodex',parent:managed.id});
   const subCodex=addedSub.members.find(m=>m.name==='SubCodex');
   assert.equal(subCodex.parent,managed.id);
@@ -763,4 +764,4 @@ async function main(){
   assert.deepEqual(detachedShell,[],'powershell/cmd must not be spawned with detached:true');
   console.log('Passed: room approval, one channel push, reply, receipt, one-use subagent invitation, separate authorship, inherited revocation, room-wide broadcast, managed Codex and Claude creation and resume, durable outbox across hub restart, shared agent replies, room-scoped state, safe upload headers, and project switching.');
 }
-main().catch(err=>{console.error(err);process.exitCode=1;}).finally(()=>procs.forEach(p=>p.kill()));
+main().catch(err=>{console.error(err);process.exitCode=1;}).finally(()=>{procs.forEach(p=>p.kill());removeTempRoot(root);});

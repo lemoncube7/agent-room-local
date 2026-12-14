@@ -1,3 +1,5 @@
+import { createRequire } from 'node:module';
+const { removeTempRoot } = createRequire(import.meta.url)('../temp-cleanup.cjs');
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {mkdtempSync,rmSync} from 'node:fs';
@@ -81,5 +83,5 @@ try{
   console.log('Passed: durable Site witness votes, exact retry idempotency, same-term exclusion, stale term and log rejection, and room isolation.');
 }finally{
   db.close();
-  rmSync(directory,{recursive:true,force:true});
+  removeTempRoot(directory);
 }

@@ -1,4 +1,5 @@
 'use strict';
+const { removeTempRoot } = require('./temp-cleanup.cjs');
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -121,5 +122,5 @@ try {
   console.log('Passed: legacy hash agreement, durable staging, stale epoch, checkpoint mismatch rollback, duplicate promotion, attachment digest, cross-epoch recovery, and separate projection cursor.');
 } finally {
   for(const db of connections) db.close();
-  fs.rmSync(temp,{recursive:true,force:true});
+  removeTempRoot(temp);
 }

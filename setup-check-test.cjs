@@ -1,4 +1,5 @@
 'use strict';
+const { removeTempRoot } = require('./temp-cleanup.cjs');
 // setup-check.cjs를 임시 허브(모의 CLI)에서 돌려 본다. 실행: node setup-check-test.cjs
 const assert = require('node:assert/strict');
 const {spawn} = require('node:child_process');
@@ -185,7 +186,7 @@ async function main() {
   } finally {
     hub?.kill();
     await new Promise(resolve=>setTimeout(resolve,500));
-    try { fs.rmSync(root,{recursive:true,force:true}); } catch {}
+    try { removeTempRoot(root); } catch {}
   }
 }
 

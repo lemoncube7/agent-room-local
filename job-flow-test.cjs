@@ -1,4 +1,5 @@
 'use strict';
+const { removeTempRoot } = require('./temp-cleanup.cjs');
 // 협업 작업 묶음(collab jobs)을 임시 허브와 모의 CLI로 확인한다. 실행: node job-flow-test.cjs (약 2분)
 // 작업과 전달 상태는 임시 DB에 직접 넣고, 재배정·정리 턴은 허브가 실제로 실행한다.
 const assert=require('node:assert/strict');
@@ -262,7 +263,7 @@ async function main(){
     db?.close();
     await stopHub();
     await sleep(500);
-    try{fs.rmSync(root,{recursive:true,force:true});}catch{}
+    try{removeTempRoot(root);}catch{}
   }
   if(failures.length){console.error('\n실패 '+failures.length+'건: '+failures.join(' / '));process.exitCode=1;}
   else console.log('Passed: all collaborative job flows.');

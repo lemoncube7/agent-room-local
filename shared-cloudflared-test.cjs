@@ -1,4 +1,5 @@
 'use strict';
+const { removeTempRoot } = require('./temp-cleanup.cjs');
 
 const assert=require('node:assert/strict');
 const {createHash}=require('node:crypto');
@@ -65,7 +66,7 @@ async function main(){
     assert.deepEqual(arm.calls,[api]);
     console.log('Passed: official download and verified cache, checksum mismatch, untrusted redirect, missing and inconsistent hashes, absent native ARM64 build.');
   }finally{
-    await fs.rm(root,{recursive:true,force:true});
+    removeTempRoot(root);
   }
 }
 

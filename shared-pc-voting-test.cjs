@@ -1,4 +1,5 @@
 'use strict';
+const { removeTempRoot } = require('./temp-cleanup.cjs');
 
 const assert = require('node:assert/strict');
 const {createHash} = require('node:crypto');
@@ -103,7 +104,7 @@ async function main() {
     console.log('Passed: two PC TLS vote and replication with Site offline, minority block, stale leader rejection, pin and sender binding.');
   } finally {
     await Promise.all(pcs.map(pc=>pc.close()));
-    fs.rmSync(temp,{recursive:true,force:true});
+    removeTempRoot(temp);
   }
 }
 

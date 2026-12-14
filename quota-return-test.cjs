@@ -1,4 +1,5 @@
 'use strict';
+const { removeTempRoot } = require('./temp-cleanup.cjs');
 // 한도 복귀 브리핑을 임시 허브와 모의 CLI로 확인한다. 실행: node quota-return-test.cjs (약 3분)
 // 한도가 끊긴 동안 쌓인 일은 하나씩 다시 실행하지 않고, 복귀할 때 브리핑 턴 한 번으로 묶여야 한다.
 const assert=require('node:assert/strict');
@@ -118,7 +119,7 @@ async function main(){
     db?.close();
     await stopHub();
     await sleep(500);
-    try{fs.rmSync(root,{recursive:true,force:true});}catch{}
+    try{removeTempRoot(root);}catch{}
   }
   if(failed)process.exitCode=1;
 }

@@ -1,4 +1,5 @@
 'use strict';
+const { removeTempRoot } = require('./temp-cleanup.cjs');
 // /state가 끝난 작업 카드를 모두 싣지 않는지 본다 (seq 7206: 카드 110개 중 108개가 끝난 것, 150KB를 1.5초마다 보냄).
 // 열린 카드는 전부, 끝난 카드는 24시간 안 것과 최근 30개만, 끝난 카드의 긴 지시는 앞부분만.
 // 실행: node state-size-test.cjs
@@ -61,7 +62,7 @@ async function main() {
   } finally {
     const closed = once(hub, 'exit'); hub.kill(); await closed;
     await sleep(500);
-    try { fs.rmSync(root, {recursive: true, force: true}); } catch {}
+    try { removeTempRoot(root); } catch {}
   }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

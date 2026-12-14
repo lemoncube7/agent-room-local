@@ -1,4 +1,5 @@
 'use strict';
+const { removeTempRoot } = require('./temp-cleanup.cjs');
 // Room MCP tools test (seq 6474): a temporary hub + a mock CLI that starts the real "room" MCP server
 // (bridge.cjs room) with the token the hub gives each turn, and calls the tools over stdio JSON-RPC.
 // Checks: tools/list, checklist/check_item on the work card, record_decision into 08-decisions.md, ask_user +
@@ -126,7 +127,7 @@ async function main(){
   }finally{
     try{db.close();}catch{}
     if(hub.exitCode===null){const c=once(hub,'exit');hub.kill();await c;}
-    await sleep(500);try{fs.rmSync(root,{recursive:true,force:true});}catch{}
+    await sleep(500);try{removeTempRoot(root);}catch{}
   }
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

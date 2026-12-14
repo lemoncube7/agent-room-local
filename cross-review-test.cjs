@@ -1,4 +1,5 @@
 'use strict';
+const { removeTempRoot } = require('./temp-cleanup.cjs');
 // Cross review test (seq 7352): close_work on a coding unit with a big diff or an unverified item does not close at once;
 // the hub sends the diff and evidence to an agent of another model family, closes on pass, sends notes back on reject
 // (max 2 rounds), skips answers and small work, follows the app switch, and closes a unit whose reviewer ends without a verdict.
@@ -190,7 +191,7 @@ async function main(){
   }finally{
     try{db.close();}catch{}
     if(hub.exitCode===null){const c=once(hub,'exit');hub.kill();await c;}
-    await sleep(500);try{fs.rmSync(root,{recursive:true,force:true});}catch{}
+    await sleep(500);try{removeTempRoot(root);}catch{}
   }
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

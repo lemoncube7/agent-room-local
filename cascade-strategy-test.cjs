@@ -1,4 +1,5 @@
 'use strict';
+const { removeTempRoot } = require('./temp-cleanup.cjs');
 // Quota-aware cascade regression test (seq 7418·7457):
 // 1. Objective execution failure escalates ONCE to a stronger/idle agent in a DIFFERENT quota pool (never same pool).
 // 2. If the escalated agent also fails, it does NOT escalate a second time (strict 1-escalation cap).
@@ -171,7 +172,7 @@ async function main(){
     try{db?.close();}catch{}
     if(hub&&hub.exitCode===null){const closed=once(hub,'exit');hub.kill();await closed;}
     await sleep(400);
-    try{fs.rmSync(root,{recursive:true,force:true});}catch{}
+    try{removeTempRoot(root);}catch{}
   }
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

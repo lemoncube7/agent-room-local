@@ -1,4 +1,5 @@
 'use strict';
+const { removeTempRoot } = require('./temp-cleanup.cjs');
 // 공유 방 삭제가 멈춘 동기화에 막히지 않는지 본다 (seq 7306: "B5 127 TEMP"가 몇 시간 동안
 // "공유 방의 연결 처리가 끝난 뒤 삭제해 주세요"로 지워지지 않았다). 상대 서버가 연결만 받고 답하지 않아
 // 동기화가 늘 진행 중이어도, 삭제는 잠깐 기다린 뒤 진행되고 늦게 끝난 동기화가 방을 되살리지 않아야 한다.
@@ -67,7 +68,7 @@ async function main() {
     const closed = once(hub, 'exit'); hub.kill(); await closed;
     for (const s of held) s.destroy(); silent.close();
     await sleep(500);
-    try { fs.rmSync(root, {recursive: true, force: true}); } catch {}
+    try { removeTempRoot(root); } catch {}
   }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

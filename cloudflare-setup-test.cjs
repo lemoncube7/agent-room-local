@@ -1,4 +1,5 @@
 'use strict';
+const { removeTempRoot } = require('./temp-cleanup.cjs');
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {DatabaseSync}=require('node:sqlite');
@@ -122,6 +123,6 @@ async function main(){
    assert.equal(calls.filter(c=>c==='login').length,1);
   }
   console.log('Passed: login gate (no automatic browser), login, account choice, subdomain, D1, retry without duplicate resources, Worker bindings, authenticated health check and phone sign-in.');
- }finally{db.close();fs.rmSync(local,{recursive:true,force:true});}
+ }finally{db.close();removeTempRoot(local);}
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

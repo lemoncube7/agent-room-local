@@ -1,4 +1,5 @@
 'use strict';
+const { removeTempRoot } = require('./temp-cleanup.cjs');
 // A-6: Claude 세션이 사용자의 Claude Code 창에 열려 있으면 방은 그 세션을 갈래(--fork-session)로 이어 쓴다.
 // 우리 자신의 --print 실행(entrypoint sdk-cli)이나 닫힌 세션은 그대로 이어 쓴다.
 // 실행: node claude-fork-test.cjs
@@ -33,5 +34,5 @@ try {
   console.log('Passed: Claude session open in a window is resumed as a fork; own print runs and closed sessions resume in place.');
 } finally {
   window.kill();
-  fs.rmSync(home, {recursive: true, force: true});
+  removeTempRoot(home);
 }

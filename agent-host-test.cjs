@@ -1,4 +1,5 @@
 'use strict';
+const { removeTempRoot } = require('./temp-cleanup.cjs');
 // 상주 호스트(bridge.cjs host) 시험: 임시 허브 + 모의 CLI. 실행: node agent-host-test.cjs (약 1분)
 // 확인: Claude 턴이 허브 밖 호스트에서 돌고 다음 턴에도 같은 호스트를 쓰는지, 허브를 재시작해도 진행 중인 턴이 끊기지 않고
 // 한 번만 실행돼 답이 한 번만 저장되는지, 재시작 뒤에도 호스트 승인 토큰이 살아 있는지, 호스트 코드가 바뀌면 새 호스트로 바뀌는지.
@@ -184,7 +185,7 @@ async function main(){
     try{db?.close();}catch{}
     await stopHub();
     await sleep(800);
-    try{fs.rmSync(root,{recursive:true,force:true});}catch{}
+    try{removeTempRoot(root);}catch{}
   }
   if(failures.length){console.error('\n실패 '+failures.length+'건: '+failures.join(' / '));process.exitCode=1;}
   else console.log('Passed: all agent host flows.');
