@@ -50,7 +50,7 @@ async function main() {
   const port = await freePort();
   const env = {...process.env, ROOM_PORT: String(port), AGENT_ROOM_PROJECT: root, USERPROFILE: path.join(root, 'home'), HOME: path.join(root, 'home')};
   delete env.AGENT_ROOM_NO_BACKGROUND; delete env.OneDrive; delete env.OneDriveConsumer; delete env.OneDriveCommercial;
-  const startHub = () => spawn(process.execPath, [path.join(root, 'hub.cjs')], {cwd: root, env, stdio: 'ignore', windowsHide: true});
+  const startHub = (extraEnv = {}) => spawn(process.execPath, [path.join(root, 'hub.cjs')], {cwd: root, env: {...env, ...extraEnv}, stdio: 'ignore', windowsHide: true});
   let hub = startHub(), tunnelPid = 0;
   try {
     const state1 = JSON.parse(await until(() => /"url"/.test(read('direct-tunnel.json')) && read('direct-tunnel.json'), 'first tunnel issued'));
@@ -65,11 +65,22 @@ async function main() {
     assert.ok(alive(tunnelPid), 'the tunnel must outlive an update restart');
     assert.equal(JSON.parse(read('direct-tunnel.json')).url, state1.url);
 
-    hub = startHub();
+    hub = startHub({AGENT_ROOM_TUNNEL_CHECK_MS: '600', AGENT_ROOM_INTERNET_PROBE: config.url + '/health'});
     await until(() => /터널 이어 쓰기/.test(read('remote-connection.log')), 'second hub adopts the tunnel');
     assert.equal(read('fake-starts.txt').trim().split('\n').length, 1, 'no second quick tunnel was requested');
     assert.ok(read('remote-connection.log').includes(state1.url.slice(8)));
-    console.log('Passed: direct tunnel kept across an update restart and adopted by the next hub (same URL, one cloudflared start).');
+
+    // Regression (seq 7643): when an adopted tunnel fails external health checks 3 times, killing it must call onTunnelGone
+    // and actually spawn a fresh tunnel instead of looping on the dead PID forever.
+    await until(() => /터널 재시작/.test(read('remote-connection.log')), 'adopted tunnel triggers restart after 3 failures');
+    const state2 = JSON.parse(await until(() => {
+      const raw = read('direct-tunnel.json');
+      try { const s = JSON.parse(raw); return s?.pid && s.pid !== tunnelPid && s.url !== state1.url ? raw : ''; } catch { return ''; }
+    }, 'fresh tunnel replaces dead adopted tunnel'));
+    assert.ok(!alive(tunnelPid), 'dead adopted tunnel process was killed');
+    assert.ok(alive(state2.pid), 'replacement tunnel process is running');
+    assert.equal(read('fake-starts.txt').trim().split('\n').length, 2, 'exactly one replacement tunnel was spawned');
+    console.log('Passed: direct tunnel kept across an update restart, adopted by the next hub, and cleanly replaced when the adopted tunnel fails.');
   } finally {
     if (hub.exitCode === null) { const done = new Promise(resolve => hub.once('exit', resolve)); hub.kill(); await done; }
     for (const pid of read('fake-starts.txt').trim().split('\n').map(Number).filter(Boolean)) try { process.kill(pid); } catch {}

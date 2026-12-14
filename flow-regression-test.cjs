@@ -8,6 +8,7 @@ const {once}=require('node:events');
 const path=require('node:path');
 const fs=require('node:fs');
 const os=require('node:os');
+const vm=require('node:vm');
 
 // ---- 1. allow-list parity -------------------------------------------------------------------------------
 {
@@ -23,6 +24,18 @@ const os=require('node:os');
   assert.ok(serverActions.size>=10,'unexpectedly small server action list');
   assert.deepEqual([...serverActions].sort(),[...clientActions].sort(),
     'ASSISTANT_ACTIONS (hub.cjs) and splitAssistantActions (index.html) must list the same actions');
+
+  const presetsStart=page.indexOf('  card.append(more);')+'  card.append(more);'.length;
+  const presetsCode=page.slice(presetsStart,page.indexOf('  nodes.push(card);',presetsStart));
+  const renderPresets=hasRoom=>{
+    const buttons=[], requests=[];
+    vm.runInNewContext(presetsCode,{hasRoom,document:{createElement:()=>({append:(...items)=>buttons.push(...items)})},
+      el:()=>({}),card:{append(){}},control:request=>requests.push(request.name)});
+    for(const button of buttons)button.onclick();
+    return requests;
+  };
+  assert.deepEqual(renderPresets(true),[],'Opening a named empty room must not offer buttons that create another room');
+  assert.deepEqual(renderPresets(false),['가벼운 질문','코딩 작업','AI 회의']);
 }
 
 // ---- 1b. CLI version recording (record only; flag only on known mismatch symptoms) ----------------------
@@ -246,6 +259,10 @@ async function startsFromKoreanSpacedPath(){
 async function defaultRoomFolders(){
   const root=makeRoot();
   const ws=path.join(root,'workspaces');
+  fs.writeFileSync(path.join(root,'managed-codex.cjs'),`exports.runCodex=async(project,prompt)=>{
+    const context=prompt.includes('Workspace context: '+JSON.stringify(project)+' is the default workspace Agent Room created for this room.');
+    return {id:'workspace-mock',reply:(context?'With':'Without')+' workspace context'};
+  };`);
   const hub=startHub(root,{AGENT_ROOM_PROJECT:'',AGENT_ROOM_WORKSPACES:ws});
   const cfg=await waitHubJson(root);
   const tool=async body=>{
@@ -273,6 +290,17 @@ async function defaultRoomFolders(){
   await tool({action:'set_room_arch_docs',room,value:false});
   st=await (await fetch(cfg.url+'/state',{headers:{Authorization:'Bearer '+cfg.token}})).json();
   assert.equal(st.rooms.find(r=>r.id===room).arch_docs,0);
+  const sendAndRead=async(room,text,expected,count)=>{
+    const res=await tool({action:'quick_start',room,text,provider:'codex'});
+    assert.equal(res.createdRoom,room);
+    const readState=()=>fetch(cfg.url+'/state?room='+encodeURIComponent(room),{headers:{Authorization:'Bearer '+cfg.token}}).then(r=>r.json());
+    await until(async()=> (await readState()).messages.filter(m=>m.body===expected).length===count,20000,expected);
+  };
+  await sendAndRead(room,'First workspace request','With workspace context',1);
+  await sendAndRead(room,'Follow-up workspace request','Without workspace context',1);
+  const existing=(await tool({action:'create',name:'Existing project'})).createdRoom;
+  await tool({action:'set_project',room:existing,roomOnly:true,project:custom});
+  await sendAndRead(existing,'First request in an existing project','Without workspace context',1);
   hub.kill();
 }
 

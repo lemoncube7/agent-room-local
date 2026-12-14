@@ -57,7 +57,9 @@ exports.runCodex=async(project,prompt,session,provider,model,effort,options={})=
       ['record_decision',{kind:'예정',title:'라 기능',reason:'다음에 하기로 함',reopen:'통계를 볼 때'}],
       ['delegate',{name:'없는서브',task:'x'}],
       ['read_room',{limit:2}],
-      ['ask_user',{question:'배포할까요?',type:'ox'}],
+      ['ask_user',{question:'그래서 어떻게 할까요?'}],
+      ['ask_user',{question:'배포 방식을 고를까요?',options:['1번','2번']}],
+      ['ask_user',{question:'배포할까요?',details:'v1.0.140 변경분을 설치본에 반영합니다.',type:'ox'}],
       ['finish',{status:'wait',reason:'사용자 답 대기'}]
     ]);
     require('node:fs').writeFileSync(require('node:path').join(project,'mcp-log.json'),JSON.stringify(out));
@@ -104,8 +106,10 @@ async function main(){
     assert.match(log[9],/^record_decision:OK .*08-decisions\.md/);
     assert.match(log[10],/^delegate:ERR /);
     assert.match(log[11],/^read_room:OK .*MCP-STEP1/);
-    assert.match(log[12],/^ask_user:OK /);
-    assert.match(log[13],/^finish:OK /);
+    assert.match(log[12],/^ask_user:ERR .*vague/);
+    assert.match(log[13],/^ask_user:ERR .*bare labels/);
+    assert.match(log[14],/^ask_user:OK /);
+    assert.match(log[15],/^finish:OK /);
     assert.ok(!/\[\[/.test(reply.body),'raw tags in the posted reply: '+reply.body);
     const card=await until(async()=>(await state()).jobs.find(j=>j.room===room&&j.checklist?.length),'card');
     assert.deepEqual(card.checklist.map(i=>i.state),['done','open','unverified']);
@@ -113,8 +117,8 @@ async function main(){
     assert.ok(card.warnings.includes('미확인 1건'),JSON.stringify(card.warnings));
     assert.match(fs.readFileSync(path.join(root,'docs/architecture/08-decisions.md'),'utf8'),/## 하지 않기로 한 것\n\n- \*\*다 기능\*\* — 범위 밖/);
     assert.match(fs.readFileSync(path.join(root,'docs/architecture/08-decisions.md'),'utf8'),/## 예정\n\n- \*\*라 기능\*\* — 다음에 하기로 함/);
-    const question=db.prepare('SELECT question FROM agent_questions WHERE room=? AND member=?').get(room,agent);
-    assert.ok(question&&/배포할까요/.test(question.question),'question card was not registered');
+    const question=db.prepare('SELECT question,details FROM agent_questions WHERE room=? AND member=?').get(room,agent);
+    assert.ok(question&&/배포할까요/.test(question.question)&&question.details.includes('v1.0.140'),'question card and details were not registered');
     // A forged token is refused.
     const forged=await fetch(config.url+'/tool',{method:'POST',headers:{Authorization:'Bearer '+config.token,'Content-Type':'application/json'},body:JSON.stringify({action:'room_tool',turn:agent+'.deadbeef',name:'read_room',args:{}})}).then(r=>r.json());
     assert.equal(forged.ok,false);

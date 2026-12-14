@@ -123,14 +123,14 @@ function createSuperviseMode({db,one,all,run,storeMessage,quotaExhausted,notify,
 
   // A worker's question card becomes a message to the manager. Returns false when it should stay a user card.
   // @arch 03#관리자가-맡겨-관리하는-방
-  function interceptQuestion(room,participant,question,options,inputSeq){
+  function interceptQuestion(room,participant,question,options,inputSeq,details=''){
     const boss=supervisor(room);
     if(!boss||boss.id===participant||isAttached(room,participant))return false;
     // A private conversation the user started with this agent stays private.
     const input=inputSeq?one('SELECT author,recipient FROM messages WHERE seq=?',inputSeq):null;
     if(input?.recipient===participant&&String(input.author).startsWith('human:'))return false;
     if(one('SELECT 1 FROM supervise_questions WHERE room=? AND worker=? AND question=? AND done=0',room,participant,question))return true;
-    const body='[일꾼 질문 → '+boss.name+'] '+question+(options.length?'\n보기: '+options.join(' / '):'')
+    const body='[일꾼 질문 → '+boss.name+'] '+question+(details?'\n'+details:'')+(options.length?'\n보기: '+options.join(' / '):'')
       +'\n(답을 쓰면 '+nameOf(participant)+'에게 전달돼 이어서 일합니다.)';
     const root=inputSeq?one('SELECT relay_root FROM messages WHERE seq=?',inputSeq)?.relay_root??inputSeq:null;
     const seq=storeMessage(room,participant,body,root,null,'supervise-question:'+randomUUID());

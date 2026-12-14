@@ -222,6 +222,7 @@ mark.chat-mark{background:#665218;color:#fff2b2;border-radius:3px;padding:0 1px}
 .q-head{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12.5px}.q-label{font-weight:600}.q-who{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .q-close{flex:none;border:0;background:transparent;color:var(--muted);padding:2px 8px;font-size:14px}.q-close:hover{color:var(--text);background:var(--hover)}
 .q-title{margin:2px 0 0;font-weight:700;font-size:14.5px;white-space:pre-wrap;overflow-wrap:anywhere}
+.q-details{margin:0;color:var(--muted);font-size:12.5px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--panel);padding:8px 10px;border-radius:10px;border:1px solid var(--line)}
 .q-opts{display:grid;gap:2px}.q-opts:empty{display:none}
 .q-opt{display:flex;align-items:center;gap:12px;width:100%;text-align:left;border:0;background:transparent;color:var(--text);padding:8px 6px;border-radius:10px;font-weight:600}.q-opt:hover,.q-opt:focus-visible{background:var(--hover)}.q-opt.q-picked{background:var(--hover);box-shadow:inset 3px 0 0 var(--accent,#2563eb)}
 .q-num{flex:none;display:inline-grid;place-items:center;width:22px;height:22px;border:1px solid var(--line);border-radius:6px;color:var(--muted);font-size:12px;font-weight:600}
@@ -2397,7 +2398,7 @@ const questionDrafts=new Map(),questionSending=new Set();
 let questionSignature='';
 function renderQuestionInbox(){
  const pending=snapshot.questions||[];
- const signature=JSON.stringify(pending.map(item=>[item.id,item.name,item.question,item.options,item.room,snapshot.rooms.find(room=>room.id===item.room)?.name]));
+ const signature=JSON.stringify(pending.map(item=>[item.id,item.name,item.question,item.details||'',item.options,item.room,snapshot.rooms.find(room=>room.id===item.room)?.name]));
  if(signature===questionSignature)return;
  questionSignature=signature;
  questionInbox.hidden=!pending.length;
@@ -2411,6 +2412,7 @@ function renderQuestionInbox(){
   const close=el('button','✕');close.type='button';close.className='q-close';close.title='답변하지 않고 닫기';close.setAttribute('aria-label',close.title);
   head.append(label,who,close);
   const title=el('p',item.question);title.className='q-title';
+  const detailsEl=item.details?el('p',item.details):null;if(detailsEl)detailsEl.className='q-details';
   const list=el('div','');list.className='q-opts';
   let options=[];
   try{options=JSON.parse(item.options||'[]');}catch{}
@@ -2444,7 +2446,7 @@ function renderQuestionInbox(){
   markPicked();
   syncSend();
   foot.append(pencil,input,skip,send);
-  card.append(head,title,list,foot,status);
+  card.append(head,title,...(detailsEl?[detailsEl]:[]),list,foot,status);
   // 숫자 키 1~6: 입력칸이 비어 있을 때 그 번호의 보기를 선택한다.
   card.addEventListener('keydown',event=>{
    if(event.isComposing||event.ctrlKey||event.metaKey||event.altKey)return;
@@ -2958,18 +2960,20 @@ function renderHistory(view,messages,roomChanged){
   more.append(pick);
   if(hasRoom&&!hasAgent){more.append(el('span',' · '));const add=el('a','AI 직접 고르기');add.href='#';add.onclick=e=>{e.preventDefault();openAgentDialog();};more.append(add);}
   card.append(more);
-  const pRow=document.createElement('div');pRow.className='preset-row';
-  const mkPreset=(label,name,workMode,mode)=>{
-   const b=el('button',label);b.type='button';
-   b.onclick=()=>void control({action:'create',name,workMode,mode});
-   return b;
-  };
-  pRow.append(
-   mkPreset('💬 가벼운 질문 방','가벼운 질문','chat','broadcast'),
-   mkPreset('💻 코딩·작업 방','코딩 작업','dev','ranking'),
-   mkPreset('🧠 AI 회의 방','AI 회의','chat','broadcast')
-  );
-  card.append(pRow);
+  if(!hasRoom){
+   const pRow=document.createElement('div');pRow.className='preset-row';
+   const mkPreset=(label,name,workMode,mode)=>{
+    const b=el('button',label);b.type='button';
+    b.onclick=()=>void control({action:'create',name,workMode,mode});
+    return b;
+   };
+   pRow.append(
+    mkPreset('💬 가벼운 질문 방','가벼운 질문','chat','broadcast'),
+    mkPreset('💻 코딩·작업 방','코딩 작업','dev','ranking'),
+    mkPreset('🧠 AI 회의 방','AI 회의','chat','broadcast')
+   );
+   card.append(pRow);
+  }
   nodes.push(card);
  }
  view.replaceChildren(...nodes);

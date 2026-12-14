@@ -57,7 +57,7 @@ export async function pushSettings(request,db,ownerHash,readBody){
   return json({ok:true});
 }
 
-export function cleanPreview(text){
+export function cleanPreview(text,maxLines=3){
   let s=String(text||'').split(/\n\s*\[첨부 파일\]/)[0];
   s=s.replace(/```[\s\S]*?(```|$)/g,' [코드] ')      // 코드 블록
     .replace(/^\s*\[\[[A-Z_]+(?::[^\]]*)?\]\]\s*$/gm,'') // 단독 줄 제어 태그
@@ -68,7 +68,7 @@ export function cleanPreview(text){
     .replace(/^\s{0,3}(?:[-*+]|\d+\.)\s+/gm,'• ')
     .replace(/^\s{0,3}>\s?/gm,'')
     .replace(/^\s*\|?[-:| ]+\|?\s*$/gm,'').replace(/\|/g,' ');
-  const lines=s.split(/\r?\n/).map(l=>l.replace(/[ \t]+/g,' ').trim()).filter(Boolean).slice(0,3);
+  const lines=s.split(/\r?\n/).map(l=>l.replace(/[ \t]+/g,' ').trim()).filter(Boolean).slice(0,maxLines);
   return lines.join('\n')||'새 메시지';
 }
 
@@ -85,7 +85,7 @@ export async function sendReplyPush(db,ownerHash,subject,event,send=fetch,onlyEn
     const body=header+'.'+claims;
     return body+'.'+base64url(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},key,encode.encode(body)));
   }
-  const preview=Array.from(cleanPreview(event.text));
+  const preview=Array.from(cleanPreview(event.text,event?.kind==='question'?4:3));
   let roomName='';
   if(event.room)try{roomName=(await db.prepare('SELECT name FROM remote_rooms WHERE id=?').bind(event.room).first())?.name||'';}catch{}
   const kind=event.kind&&event.id?event.kind:Number.isSafeInteger(event.seq)&&event.seq>0?'message':'';
@@ -99,7 +99,8 @@ export async function sendReplyPush(db,ownerHash,subject,event,send=fetch,onlyEn
       ?[{action:'reply',type:'text',title:'바로 회신',placeholder:'답변을 입력하세요…'}]
       :undefined);
   // 제목은 "보낸 사람 · 방", 본문은 태그·마크다운을 걷어 낸 미리보기. 앱 이름은 Android가 머리줄에 따로 붙인다.
-  const payload=JSON.stringify({title:event.name+(roomName?' · '+roomName:''),body:preview.length>140?preview.slice(0,140).join('')+'…':preview.join(''),room:event.room||'',tag,item,...(actions?{actions}:{})});
+  const maxBody=item?.kind==='question'?220:140;
+  const payload=JSON.stringify({title:event.name+(roomName?' · '+roomName:''),body:preview.length>maxBody?preview.slice(0,maxBody).join('')+'…':preview.join(''),room:event.room||'',tag,item,...(actions?{actions}:{})});
   const topic=event.room&&(event.id||event.seq)
     ?base64url(new Uint8Array(await crypto.subtle.digest('SHA-256',encode.encode(JSON.stringify([event.room,event.kind||'message',event.id||event.seq]))))).slice(0,32)
     :'agent-room-reply';

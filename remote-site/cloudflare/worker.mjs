@@ -88,7 +88,14 @@ export default {
         if(!owner)throw Error('push owner unavailable');
         return sendReplyPush(env.DB,await sha256Hex('push:'+owner),url.origin,event);
       })();ctx.waitUntil(pending.catch(()=>console.warn('Agent Room background push failed')));return pending;};
-      return handleRoom(request,{...env,onNewReply:sendPush,onNewApproval:item=>sendPush({kind:'approval',id:item.id,room:item.room,name:'허용 요청',text:String(item.name||'에이전트')+' · '+String(item.tool||'승인 대기')}),onNewQuestion:item=>sendPush({kind:'question',id:item.id,room:item.room,name:'질문',text:String(item.question||'답변을 기다리고 있어요.')}),onJobDone:job=>sendPush({kind:'job_done',jobId:job.id,room:job.room,title:job.title})});
+      const formatQuestionPush=item=>{
+        let opts=[];
+        if(Array.isArray(item.options))opts=item.options;
+        else if(typeof item.options==='string')try{opts=JSON.parse(item.options);}catch{}
+        const text=[item.question||'답변을 기다리고 있어요.',item.details||'',Array.isArray(opts)&&opts.length?'보기: '+opts.slice(0,4).join(' / '):''].filter(Boolean).join('\n');
+        return sendPush({kind:'question',id:item.id,room:item.room,name:'질문'+(item.name?' · '+item.name:''),text});
+      };
+      return handleRoom(request,{...env,onNewReply:sendPush,onNewApproval:item=>sendPush({kind:'approval',id:item.id,room:item.room,name:'허용 요청',text:String(item.name||'에이전트')+' · '+String(item.tool||'승인 대기')}),onNewQuestion:formatQuestionPush,onJobDone:job=>sendPush({kind:'job_done',jobId:job.id,room:job.room,title:job.title})});
     }
 
     if(route==='/api/room/setup-check'&&request.method==='GET'){

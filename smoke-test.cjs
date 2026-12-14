@@ -543,6 +543,10 @@ async function main(){
     assert.deepEqual(JSON.parse(found.options),options);
     await rpc('/control',{action:'dismiss_question',room:room.id,id:found.id});
   }
+  await rpc('/control',{action:'user_message',room:room.id,text:'Tag 변경 요약: 모달과 알림 문구를 함께 정리합니다.\n1안 바로 반영 / 2안 보류\n[[ASK_USER: {"question":"어떻게 적용할까요?","options":["1안 바로 반영","2안 보류"]}]]'});
+  const autoContextQ=await until(async()=>(await sync()).questions.find(q=>q.room===room.id&&q.question==='어떻게 적용할까요?'));
+  assert.ok(autoContextQ.details.includes('변경 요약: 모달과 알림 문구를 함께 정리합니다.'),'본문 설명이 질문 카드 details로 자동 요약돼야 한다');
+  await rpc('/control',{action:'dismiss_question',room:room.id,id:autoContextQ.id});
   await rpc('/control',{action:'user_message',room:room.id,text:'Text tool sample'});
   await rpc('/control',{action:'user_message',room:room.id,text:'Tag [[TOOL:read_messages {"limit":8}]]'});
   await until(async()=>(await sync()).messages.find(m=>m.author===managed.id&&m.body==='Text room tool returned the sample'));

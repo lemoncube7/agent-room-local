@@ -146,6 +146,7 @@ article.typing small{display:block;margin-top:4px;color:#ffcf90;font-size:11px}
 .remote-question header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0;border:0;background:none}
 .remote-question strong,.remote-question p{overflow-wrap:anywhere}
 .remote-question p{margin:0;white-space:pre-wrap}
+.remote-question .remote-question-details{font-size:12.5px;line-height:1.45;color:var(--muted)}
 .remote-question-options{display:flex;flex-wrap:wrap;gap:6px}
 .remote-question-options button[aria-pressed="true"]{border-color:var(--accent);color:var(--accent);background:var(--hover)}
 .remote-question button{max-width:100%;overflow-wrap:anywhere}
@@ -486,7 +487,7 @@ function renderRemoteQuestions(){
  if(activeQuestion&&Array.isArray(lastSnap?.questions)&&
     (!roomNames.has(activeQuestion.room)||!items.some(item=>item.id===activeQuestion.id)))cancelRemoteQuestion();
  const questions=items.filter(item=>roomNames.has(item.room)&&!optimisticHidden.has('q:'+item.id));
- const signature=JSON.stringify(questions.map(item=>[item.id,item.name,item.question,item.options,item.room,roomNames.get(item.room)]));
+ const signature=JSON.stringify(questions.map(item=>[item.id,item.name,item.question,item.details||'',item.options,item.room,roomNames.get(item.room)]));
  if(signature!==questionRenderKey){
   questionRenderKey=signature;
   const wasHidden=questionInbox.hidden;
@@ -520,7 +521,9 @@ function renderRemoteQuestions(){
    }
    const write=el('button','입력창에서 답변');write.type='button';write.className='remote-question-write';
    write.onclick=()=>setRemoteQuestion(target);
+   const detailsEl=item.details?el('p',item.details):null;if(detailsEl)detailsEl.className='remote-question-details';
    form.append(head,el('p',item.question));
+   if(detailsEl)form.append(detailsEl);
    if(choices.childElementCount)form.append(choices);
    form.append(write);
    return form;
@@ -1791,10 +1794,16 @@ function netLog(kind,detail){
   localStorage.setItem(netLogKey,JSON.stringify(list.slice(-100)));
  }catch{}
 }
+function fmtLocalLogTime(iso){
+ const d=new Date(iso);
+ if(Number.isNaN(d.getTime()))return String(iso||'').slice(5,19).replace('T',' ');
+ const p=n=>String(n).padStart(2,'0');
+ return p(d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds());
+}
 function renderNetLog(){
  const box=document.querySelector('#net-log');if(!box)return;
  let list=[];try{list=JSON.parse(localStorage.getItem(netLogKey)||'[]');}catch{}
- box.textContent=list.length?list.map(x=>x.t.slice(5,19).replace('T',' ')+' '+x.kind+(x.detail?' · '+x.detail:'')+' ['+(x.net.online?'온라인':'오프라인')+(x.net.type?' '+x.net.type:'')+(x.net.eff?' '+x.net.eff:'')+(x.net.rtt!=null?' rtt'+x.net.rtt:'')+']').join('\n'):'아직 기록이 없어요.';
+ box.textContent=list.length?list.map(x=>fmtLocalLogTime(x.t)+' '+x.kind+(x.detail?' · '+x.detail:'')+' ['+(x.net.online?'온라인':'오프라인')+(x.net.type?' '+x.net.type:'')+(x.net.eff?' '+x.net.eff:'')+(x.net.rtt!=null?' rtt'+x.net.rtt:'')+']').join('\n'):'아직 기록이 없어요.';
 }
 let lastDirectState='';
 function noteDirect(state,detail){

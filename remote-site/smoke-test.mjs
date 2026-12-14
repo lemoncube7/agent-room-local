@@ -497,7 +497,20 @@ console.log('Passed: two PCs on one Site keep rooms, same-seq events, snapshots 
  assert.equal(syncNotifs[2].closed,false,'active tag-only approval notification with room prefix must NOT be closed');
  // Urgent approval/question pushes must use Urgency: high so Android Doze does not delay them past the approval timeout.
  assert(pushSrc.includes("const urgency=['approval','question'].includes(item?.kind)?'high':'normal'")&&pushSrc.includes('Urgency:urgency'));
- console.log('Passed: remote PWA push vibration, auto-close, inline action handling, AND-5 approval tag sync, and high urgency.');
+ // Net log timestamps must render in device local time rather than raw UTC ISO slicing (seq 7646).
+ const nlStart=pageSrc.indexOf('function fmtLocalLogTime(');
+ const nlEnd=pageSrc.indexOf('let lastDirectState=',nlStart);
+ assert(nlStart>=0&&nlEnd>nlStart,'fmtLocalLogTime & renderNetLog found in page.html');
+ const sampleIso='2026-12-14T21:54:01.000Z';
+ const expectedDate=new Date(sampleIso);
+ const pad2=n=>String(n).padStart(2,'0');
+ const expectedLocal=`${pad2(expectedDate.getMonth()+1)}-${pad2(expectedDate.getDate())} ${pad2(expectedDate.getHours())}:${pad2(expectedDate.getMinutes())}:${pad2(expectedDate.getSeconds())}`;
+ const nlBox={textContent:''};
+ const nlCtx={netLogKey:'k',Date,Number,String,JSON,document:{querySelector:()=>nlBox},localStorage:{getItem:()=>JSON.stringify([{t:sampleIso,kind:'페이지 시작',detail:'',net:{online:true,type:'wifi',eff:'4g',rtt:200}}])}};
+ vm.runInNewContext(pageSrc.slice(nlStart,nlEnd),nlCtx);
+ nlCtx.renderNetLog();
+ assert(nlBox.textContent.startsWith(expectedLocal+' 페이지 시작'),`net log must use local time (${expectedLocal}), got: ${nlBox.textContent}`);
+ console.log('Passed: remote PWA push vibration, auto-close, inline action handling, AND-5 approval tag sync, high urgency, and local-time net log.');
 }
 
 // A remote file click must fetch only metadata until the user confirms the transfer.

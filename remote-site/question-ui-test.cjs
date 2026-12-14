@@ -62,6 +62,9 @@ async function test(){
  choice.onclick();vm.runInContext("selectDraftRoom('r2')",context);assert.equal(draft.value,'');
  vm.runInContext("setRemoteDraft('room two draft');selectDraftRoom('r1')",context);assert.equal(draft.value,'original');
  card.children[0].children[1].onclick();await new Promise(r=>setImmediate(r));assert.equal(sent.at(-1).control,'dismiss_question');
+ context.lastSnap={questions:[{id:'q2',room:'r1',name:'Agent',question:'Which deploy option?',details:'1) canary first 2) full rollout',options:['Canary','Full']}]};
+ vm.runInContext("renderRemoteQuestions()",context);
+ assert.equal(list.children[0].children[2].textContent,'1) canary first 2) full rollout');
  console.log('Passed: question room, choice confirmation, free answer, cancel, room switching and dismissal.');
 }
 test().catch(e=>{console.error(e);process.exitCode=1});
