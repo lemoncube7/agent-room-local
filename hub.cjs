@@ -3161,12 +3161,17 @@ async function cliTurn(participant, prompt, inputSeq){
       ORDER BY m.seq DESC LIMIT 1`,participant,row.room,'human:'+row.room,inputSeq,participant):null;
     const answeredBlock=previousAnswered?'\nYou already answered user message #'+previousAnswered.seq+' in this room. Treat it as history unless the current request explicitly revisits it. Do not append unrelated clarification questions about earlier messages.':'';
     const peerDeliveries=inputSeq?all("SELECT members.id,members.name,deliveries.state,deliveries.priority,deliveries.skipped,deliveries.skipped_from FROM deliveries JOIN members ON members.id=deliveries.member WHERE deliveries.seq=? AND deliveries.member<>? ORDER BY COALESCE(deliveries.priority,999),members.rowid",inputSeq,participant):[];
-    const myPriority=inputSeq?one('SELECT priority FROM deliveries WHERE seq=? AND member=?',inputSeq,participant)?.priority:null;
-    const parallelPeers=peerDeliveries.filter(p=>p.priority===1);
+    // A NULL priority is an unranked delivery ("모두 답변" rooms, direct sends): it answers now, like priority 1. The status
+    // line read it as "context only", so in a broadcast room every agent was told it was only informed and most stayed
+    // silent (user seq 7502, room "블루 스카이 모드"). Only priority 0 or a context_* state is context.
+    const myDelivery=inputSeq?one('SELECT priority,state FROM deliveries WHERE seq=? AND member=?',inputSeq,participant):null;
+    const activeDelivery=d=>Boolean(d)&&!String(d.state||'').startsWith('context_')&&(d.priority==null||d.priority>0);
+    const myPriority=activeDelivery(myDelivery)?(myDelivery.priority??1):myDelivery?0:null;
+    const parallelPeers=peerDeliveries.filter(p=>activeDelivery(p)&&(p.priority??1)===1);
     const multiP1Policy=myPriority===1&&parallelPeers.length?' Other agents also received priority 1 for this message. If the user already assigned distinct parts to named agents, do your own part right away. If the parts are unclear and you would edit the same files as a peer, align briefly first (or defer with [[AGENT_ROOM_NO_REPLY]]); independent opinions need no coordination.':'';
     const deliveryOf=new Map(peerDeliveries.map(p=>[p.id,p]));
-    const statusOf=(id,isMe)=>{const d=isMe?(myPriority!=null?{priority:myPriority}:null):deliveryOf.get(id);const busy=!isMe&&cliBusy.has(id);
-      const parts=[];if(inputSeq)parts.push(d&&d.priority>0?'priority '+d.priority+(d.state&&!isMe?' ('+d.state+')':''):'context only');
+    const statusOf=(id,isMe)=>{const d=isMe?myDelivery:deliveryOf.get(id);const busy=!isMe&&cliBusy.has(id);
+      const parts=[];if(inputSeq)parts.push(activeDelivery(d)?'priority '+(d.priority??1)+(d.state&&!isMe?' ('+d.state+')':''):'context only');
       if(busy)parts.push('working: '+(readProgress(id)?.step||'작업 진행 중…'));return parts.join(' · ');};
     const pausedPeers=peers.filter(p=>p.paused);
     const statusLines=['- '+row.name+' (you) · '+agentLabel(session)+(row.role?' · role: '+row.role:'')+(inputSeq?' · '+statusOf(participant,true):'')]
