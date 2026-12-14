@@ -98,6 +98,9 @@ $files += 'shared-delete-test.cjs'
 $files += 'cross-review-test.cjs'
 $files += 'broadcast-status-test.cjs'
 $files += 'window-hide-test.cjs'
+$files += 'review-question-test.cjs'
+$files += 'state-context-test.cjs'
+$files += 'temp-cleanup.cjs'
 $files += 'usage-metrics-test.cjs'
 $files += 'cascade-strategy-test.cjs'
 $sourceArchive = Join-Path $stage 'source.tar'
@@ -172,6 +175,10 @@ try {
     Check 'broadcast rooms tell every agent to answer'
     node window-hide-test.cjs
     Check 'child processes never flash a console window'
+    node review-question-test.cjs
+    Check 'twice-rejected review asks the user on a card'
+    node state-context-test.cjs
+    Check 'room screen state skips context-only deliveries'
     node usage-metrics-test.cjs
     Check 'token usage and strategy metrics'
     node cascade-strategy-test.cjs
