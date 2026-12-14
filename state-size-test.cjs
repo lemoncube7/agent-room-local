@@ -45,6 +45,10 @@ async function main() {
     for (let i = 0; i < 60; i++) insert.run(room, 'old-done-' + i, '', long, 'done', new Date(Date.parse(old) + i * 1000).toISOString());
     for (let i = 0; i < 5; i++) insert.run(room, 'recent-done-' + i, '', long, 'done', new Date().toISOString());
     insert.run(room, 'open-card', '', long, 'open', old);
+    // Work cards look messages up by relay_root; without this index /state took 2 s on a 7k-message DB (user seq 7502).
+    assert.ok(db.prepare('PRAGMA index_list(messages)').all().some(i => i.name === 'messages_relay_root'), 'messages(relay_root) is indexed');
+    const plan = db.prepare('EXPLAIN QUERY PLAN SELECT MAX(created) FROM messages WHERE relay_root=?').all(1).map(r => r.detail).join(' ');
+    assert.match(plan, /messages_relay_root/, 'relay_root lookups use the index: ' + plan);
     db.close();
     const tasks = (await state('?room=' + encodeURIComponent(room) + '&limit=20&logs=0')).tasks.filter(t => t.room === room);
     const open = tasks.filter(t => t.status !== 'done'), done = tasks.filter(t => t.status === 'done');
@@ -53,7 +57,7 @@ async function main() {
     assert.equal(done.length, 30, 'finished cards: the recent ones plus the newest up to 30, not all 65');
     for (let i = 0; i < 5; i++) assert.ok(done.some(t => t.title === 'recent-done-' + i), 'a card finished today is kept');
     assert.ok(done.every(t => t.next.length <= 401), 'a finished card only carries an instruction preview');
-    console.log('Passed: /state sends open cards whole and only recent finished cards as previews.');
+    console.log('Passed: /state sends open cards whole and only recent finished cards as previews; relay_root lookups are indexed.');
   } finally {
     const closed = once(hub, 'exit'); hub.kill(); await closed;
     await sleep(500);

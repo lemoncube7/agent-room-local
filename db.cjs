@@ -66,6 +66,9 @@ function initDb(rootDir) {
   if (!hasCol('messages', 'recipient')) db.exec('ALTER TABLE messages ADD COLUMN recipient TEXT');
   if (!hasCol('messages', 'remote_source')) db.exec('ALTER TABLE messages ADD COLUMN remote_source TEXT');
   if (!hasCol('messages', 'relay_root')) db.exec('ALTER TABLE messages ADD COLUMN relay_root INTEGER');
+  // Work cards, follow-up limits and unit activity look messages up by relay_root; without this index each lookup scanned
+  // the whole table (~8 ms on 7k messages) and /state did it for up to 200 cards: 2.2 s → 0.07 s (user seq 7502, slow rooms).
+  db.exec('CREATE INDEX IF NOT EXISTS messages_relay_root ON messages(relay_root)');
   if (!hasCol('messages', 'retracted')) db.exec('ALTER TABLE messages ADD COLUMN retracted INTEGER NOT NULL DEFAULT 0');
   if (!hasCol('deliveries', 'priority')) db.exec('ALTER TABLE deliveries ADD COLUMN priority INTEGER');
   // How many older unseen messages this turn skipped (only the newest 10 are replayed), and their seq range.

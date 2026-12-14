@@ -11,7 +11,7 @@
 - `messages(seq, room, author, request, body, created, recipient, remote_source, relay_root, retracted)`:
   - `recipient`: 1인 지정(`[[TO:이름]]`) 대상.
   - `remote_source`: `'direct'`(PC 직접 연결) 또는 `'site'`(Site 경유).
-  - `relay_root`: 원 요청 `seq`.
+  - `relay_root`: 원 요청 `seq`. 인덱스 `messages_relay_root`가 있다(v1.0.138, 요청 #7502). 작업 카드·후속 호출 한도·단위 진행 확인이 이 열로 찾는데, 인덱스가 없으면 7천 건 DB에서 조회 한 번에 약 8ms씩 전체를 훑었다. `/state`는 카드마다 이 조회를 여러 번 해서 방 지정 없는 조회가 2.2초, 메인 방이 0.5초 걸렸고, 인덱스를 붙인 뒤 각각 0.07초와 0.04초가 됐다. 인덱스는 `relay_root` 열을 추가한 직후에 만든다(`db.cjs` `initDb`).
 - `deliveries(seq, member, state, priority)`: 에이전트별 전달 상태(`queued`, `ranking`, `submitting`, `working`, `accepted`, `answered`, `context_only`, `context_seen`, `failed`, `coordination_wait`, `coordination_speaking`, `coordination_blocked`).
 - `room_ranking(room, enabled, mode, main_member, judge_provider, judge_model, judge_effort, judge_prompt)`: 응답 모드(`broadcast` | `ranking` | `hierarchy` | `supervised`) 및 판정 설정.
 - `supervise_questions(seq, room, worker, question, escalated, done)` · `supervise_trouble(key, room, fails, notified)`: 관리자 방의 일꾼 질문 전달과 막힘 알림(작업마다 한 번).
