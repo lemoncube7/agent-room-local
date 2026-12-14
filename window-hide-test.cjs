@@ -1,26 +1,72 @@
 'use strict';
-// Every child process must be started with windowsHide (user seq 7540: terminals kept flashing). The hub runs without a
-// console, so a console program it (or a test's mock CLI inside it) starts without windowsHide gets its own window.
+// Every child process must be started with windowsHide:true (user seq 7540: terminals kept flashing). The hub runs without
+// a console, so a console program it (or a test's mock CLI inside it) starts without windowsHide gets its own window.
+// Allowed values: true, or HIDE_CONSOLE (managed-codex/codex-app-server pass false on purpose inside the resident host,
+// which owns a hidden console the CLI should inherit). Comments and strings are ignored; code inside template literals
+// (mock CLIs written by tests) is checked as code too. 솔's review: "windowsHide: false", a commented-out option and
+// "spawn (" with a space all used to pass.
 const fs=require('node:fs');
 const path=require('node:path');
-const files=fs.readdirSync(__dirname).filter(f=>/\.(cjs|mjs)$/.test(f)).concat(['remote-site'].flatMap(d=>{try{return fs.readdirSync(path.join(__dirname,d)).filter(f=>/\.(cjs|mjs)$/.test(f)).map(f=>path.join(d,f));}catch{return [];}}));
-const bad=[];
-for(const f of files){
-  const s=fs.readFileSync(path.join(__dirname,f),'utf8');
-  const re=/\b(spawn|spawnSync|execFile|execFileSync|execSync|fork)\(/g;let m;
-  while((m=re.exec(s))){
-    // Walk to the matching ")" while skipping quoted strings and template literals.
-    let depth=0,i=m.index+m[0].length-1,quote=null;
-    for(;i<s.length;i++){
-      const c=s[i];
-      if(quote){if(c==='\\'){i++;continue;}if(c===quote)quote=null;continue;}
-      if(c==='"'||c==="'"||c==='`'){quote=c;continue;}
-      if(c==='(')depth++;else if(c===')'&&!--depth)break;
+const CALL=/\b(spawn|spawnSync|execFile|execFileSync|execSync|fork)\s*\(/g;
+const OK=/\bwindowsHide\s*:\s*(?:true|HIDE_CONSOLE)\b/;
+
+// Blank out comments and string contents (same length, newlines kept) and collect template-literal bodies as extra code.
+function mask(src){
+  const out=src.split(''), nested=[];
+  const blank=(a,b)=>{for(let k=a;k<b;k++)if(out[k]!=='\n')out[k]=' ';};
+  let i=0, prev='';
+  while(i<src.length){
+    const c=src[i], n=src[i+1];
+    if(c==='/'&&n==='/'){const e=src.indexOf('\n',i);const end=e<0?src.length:e;blank(i,end);i=end;continue;}
+    if(c==='/'&&n==='*'){const e=src.indexOf('*/',i+2);const end=e<0?src.length:e+2;blank(i,end);i=end;continue;}
+    if(c==='"'||c==="'"){let j=i+1;for(;j<src.length&&src[j]!==c&&src[j]!=='\n';j++)if(src[j]==='\\')j++;blank(i+1,j);i=j+1;prev=c;continue;}
+    if(c==='`'){let j=i+1;for(;j<src.length&&src[j]!=='`';j++)if(src[j]==='\\')j++;nested.push(src.slice(i+1,j));blank(i+1,j);i=j+1;prev=c;continue;}
+    if(c==='/'&&(!prev||/[(,=:[!&|?{};+\-*%<>~^]/.test(prev))){
+      // Regex literal: skip to the closing "/" outside a character class.
+      let j=i+1,cls=false;for(;j<src.length&&src[j]!=='\n';j++){if(src[j]==='\\'){j++;continue;}if(src[j]==='[')cls=true;else if(src[j]===']')cls=false;else if(src[j]==='/'&&!cls)break;}
+      blank(i+1,j);i=j+1;prev='/';continue;
     }
-    const call=s.slice(m.index,i+1);
-    if(/^function\b/.test(s.slice(Math.max(0,m.index-9),m.index).trim()))continue;
-    if(!/windowsHide/.test(call))bad.push(f+':'+s.slice(0,m.index).split('\n').length+'  '+call.replace(/\s+/g,' ').slice(0,120));
+    if(!/\s/.test(c))prev=c;
+    i++;
   }
+  return {code:out.join(''),nested};
 }
-if(bad.length){console.error('Child processes without windowsHide (they flash a console window):\n'+bad.join('\n'));process.exit(1);}
-console.log('Passed: every spawn/execFile/fork in '+files.length+' files sets windowsHide.');
+function findBad(src,label){
+  const bad=[];
+  const {code,nested}=mask(src);
+  CALL.lastIndex=0;let m;
+  while((m=CALL.exec(code))){
+    if(/\bfunction\s*$/.test(code.slice(Math.max(0,m.index-12),m.index)))continue;
+    let depth=0,i=m.index+m[0].length-1;
+    for(;i<code.length;i++){if(code[i]==='(')depth++;else if(code[i]===')'&&!--depth)break;}
+    const call=code.slice(m.index,i+1);
+    if(!OK.test(call))bad.push(label+':'+code.slice(0,m.index).split('\n').length+'  '+src.slice(m.index,i+1).replace(/\s+/g,' ').slice(0,120));
+  }
+  for(const inner of nested)if(CALL.test(inner.replace(/\\n/g,'\n'))){CALL.lastIndex=0;bad.push(...findBad(inner.replace(/\\n/g,'\n').replace(/\\'/g,"'"),label+' (template)'));}
+  CALL.lastIndex=0;
+  return bad;
+}
+
+// The checker itself: the three shapes from the review must fail, real options must pass.
+const selfBad=[
+  "spawn('node', [], {windowsHide: false});",
+  "spawn('node', [], {/* windowsHide: true */});",
+  "spawn ('node', []);",
+  "execFile('git', ['x'], {cwd:'w'}); // windowsHide:true",
+  "const s=`spawn(process.execPath,[a],{stdio:'pipe'})`;",
+];
+const selfGood=[
+  "spawn('node', [], {windowsHide: true});",
+  "spawn('node', [], {stdio:'ignore', windowsHide:HIDE_CONSOLE});",
+  "// spawn('node', [])",
+  "const msg='spawn(node) failed';",
+  "const re=/spawn\\(/; function spawn(a){}",
+];
+for(const s of selfBad)if(!findBad(s,'self').length)throw Error('checker missed: '+s);
+for(const s of selfGood){const b=findBad(s,'self');if(b.length)throw Error('checker false alarm: '+s+' → '+b.join(' | '));}
+
+const files=fs.readdirSync(__dirname).filter(f=>/\.(cjs|mjs)$/.test(f))
+  .concat(fs.readdirSync(path.join(__dirname,'remote-site')).filter(f=>/\.(cjs|mjs)$/.test(f)).map(f=>path.join('remote-site',f)));
+const bad=files.flatMap(f=>findBad(fs.readFileSync(path.join(__dirname,f),'utf8'),f));
+if(bad.length){console.error('Child processes without windowsHide:true (they flash a console window):\n'+bad.join('\n'));process.exit(1);}
+console.log('Passed: every spawn/execFile/fork in '+files.length+' files sets windowsHide:true (or HIDE_CONSOLE); the checker rejects false, commented-out and "spawn (" forms.');
