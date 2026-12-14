@@ -5048,18 +5048,34 @@ function unitReviewReasons(items,change){
   if(change&&change.lines>=REVIEW_MIN_LINES)reasons.push('big');
   return reasons;
 }
+// @arch 03#협업-단계-목록
+// Collaboration strategy phase 3 (improvement-map): cross review and quota cascade are both "pick an agent outside a
+// group → send them one protected system turn → record and cap it". These are the shared steps; each strategy keeps
+// only its own rule (which group, how to rank, what limit).
+function stepCandidates(room,excludeIds=[]){
+  const skip=new Set(excludeIds.filter(Boolean));
+  return all("SELECT m.id,m.name,c.provider,c.model FROM members m JOIN cli_sessions c ON c.member=m.id WHERE m.room=? AND m.state='approved' AND COALESCE(m.paused,0)=0 AND COALESCE(m.sub_kind,'resident')<>'task' ORDER BY COALESCE(m.position,9999),m.rowid",room)
+    .filter(r=>!skip.has(r.id)&&!quotaExhausted(r.id));
+}
+function stepAuthor(room,kind,name){
+  const id='system:'+kind+':'+room;
+  run("INSERT OR IGNORE INTO members(id,room,name,state) VALUES(?,?,?,'human')",id,room,name);
+  return id;
+}
+function queueStepTurn(room,author,body,relay,target,request){
+  const seq=storeMessage(room,author,body,relay,target,request);
+  run("INSERT OR IGNORE INTO deliveries(seq,member,state,priority) VALUES(?,?,'queued',1)",seq,target);
+  notifyStateChange();
+  setImmediate(dispatchQueuedTurns);
+  return seq;
+}
 function pickReviewer(room,author){
   const me=one('SELECT provider,model FROM cli_sessions WHERE member=?',author);
   const family=me?modelFamily(me.provider,me.model):null;
-  const rows=all("SELECT m.id,m.name,c.provider,c.model FROM members m JOIN cli_sessions c ON c.member=m.id WHERE m.room=? AND m.state='approved' AND COALESCE(m.paused,0)=0 AND m.id<>? AND COALESCE(m.sub_kind,'resident')<>'task' ORDER BY COALESCE(m.position,9999),m.rowid",room,author)
-    .filter(r=>modelFamily(r.provider,r.model)!==family&&!quotaExhausted(r.id));
+  const rows=stepCandidates(room,[author]).filter(r=>modelFamily(r.provider,r.model)!==family);
   return rows.find(r=>!cliBusy.has(r.id))||rows[0]||null;
 }
-function ensureReviewAuthor(room){
-  const id='system:review:'+room;
-  run("INSERT OR IGNORE INTO members(id,room,name,state) VALUES(?,?,?,'human')",id,room,'교차 검토');
-  return id;
-}
+const ensureReviewAuthor=room=>stepAuthor(room,'review','교차 검토');
 const REVIEW_REASON_TEXT={deploy:'배포가 들어간 작업',unverified:'확인 못 한 항목이 있음',big:'변경이 큼'};
 function unitReviewGate(unit,author,report){
   if(!unit||unit.kind==='meeting'||!readAppSettings().crossReview)return null;
@@ -5084,10 +5100,8 @@ function unitReviewGate(unit,author,report){
     ...(change?change.repos.flatMap(r=>['변경: '+r.repo+' · '+r.stat+(r.files.length?' · '+r.files.slice(0,6).join(', ')+(r.files.length>6?' 외 '+(r.files.length-6)+'개':''):''),
       '  보는 법: 그 폴더에서 git diff '+r.base.slice(0,10)]).concat(['(다른 사람의 변경이 섞여 있을 수 있어요. 종료 보고에 커밋이 적혀 있으면 그것도 보세요)']):[]),
     '코드는 고치지 말고 읽기와 테스트만 하세요. 끝나면 review_verdict를 한 번: 통과 pass:true, 반려 pass:false와 notes(고칠 점). 근거 없이 통과시키지 말고 취향 차이로 반려하지 마세요.'].join('\n');
-  const seq=storeMessage(unit.room,ensureReviewAuthor(unit.room),body,null,reviewer.id,'unit-review:'+unit.seq+':'+round);
-  run("INSERT OR IGNORE INTO deliveries(seq,member,state,priority) VALUES(?,?,'queued',1)",seq,reviewer.id);
+  const seq=queueStepTurn(unit.room,ensureReviewAuthor(unit.room),body,null,reviewer.id,'unit-review:'+unit.seq+':'+round);
   writeReview(unit.seq,{state:'pending',round,reviewer:reviewer.id,reviewerName:reviewer.name,author,report:String(report||''),reasons,msg:seq,at:new Date().toISOString(),history:prev?.history||[]});
-  setImmediate(dispatchQueuedTurns);
   return reviewer;
 }
 function settleUnitReview(seq,pass,notes){
@@ -5113,10 +5127,8 @@ function settleUnitReview(seq,pass,notes){
   writeReview(seq,{...r,state:'rejected',history});
   if(one("SELECT 1 FROM members WHERE id=? AND state='approved'",r.author)){
     const body='[교차 검토 반려 · '+r.round+'/'+REVIEW_MAX_ROUNDS+'회차] '+r.reviewerName+'의 검토 결과예요. 고칠 점을 반영하고 다시 확인한 뒤 close_work를 다시 호출하세요. 동의하지 않는 지적은 그 이유를 종료 보고에 적으세요.\n\n'+notes;
-    const back=storeMessage(unit.room,ensureReviewAuthor(unit.room),body,seq,r.author,'unit-review-back:'+seq+':'+r.round);
-    run("INSERT OR IGNORE INTO deliveries(seq,member,state,priority) VALUES(?,?,'queued',1)",back,r.author);
+    const back=queueStepTurn(unit.room,ensureReviewAuthor(unit.room),body,seq,r.author,'unit-review-back:'+seq+':'+r.round);
     writeReview(seq,{...r,state:'rejected',history,back,rejectedAt:new Date().toISOString()});
-    setImmediate(dispatchQueuedTurns);
   }
   return 'rejected';
 }
@@ -5172,19 +5184,14 @@ db.exec(`CREATE TABLE IF NOT EXISTS cascade_escalations(
   root INTEGER PRIMARY KEY, room TEXT NOT NULL, from_member TEXT NOT NULL, to_member TEXT NOT NULL,
   from_pool TEXT, to_pool TEXT, reason TEXT NOT NULL, msg INTEGER, created TEXT NOT NULL
 );`);
-function ensureCascadeAuthor(room){
-  const id='system:cascade:'+room;
-  run("INSERT OR IGNORE INTO members(id,room,name,state) VALUES(?,?,?,'human')",id,room,'자동 승급');
-  return id;
-}
+const ensureCascadeAuthor=room=>stepAuthor(room,'cascade','자동 승급');
 function pickCascadeTarget(room,fromMember,excludeIds=[]){
   const from=one('SELECT provider,model FROM cli_sessions WHERE member=?',fromMember);
   const fromPool=from?quotaPoolKey(from.provider,from.model):null;
   const fromTier=from?modelTier(from.provider,from.model):1;
-  const skip=new Set([fromMember,...excludeIds].filter(Boolean));
   const limits=readLimits();
-  const rows=all("SELECT m.id,m.name,c.provider,c.model FROM members m JOIN cli_sessions c ON c.member=m.id WHERE m.room=? AND m.state='approved' AND COALESCE(m.paused,0)=0 AND COALESCE(m.sub_kind,'resident')<>'task'",room)
-    .filter(r=>!skip.has(r.id)&&!quotaExhausted(r.id)&&(cliCooldown.get(r.id)||0)<=Date.now()&&(!fromPool||quotaPoolKey(r.provider,r.model)!==fromPool))
+  const rows=stepCandidates(room,[fromMember,...excludeIds])
+    .filter(r=>(cliCooldown.get(r.id)||0)<=Date.now()&&(!fromPool||quotaPoolKey(r.provider,r.model)!==fromPool))
     .map(r=>{
       const q=agentQuotaSummary(r.provider,r.model,limits);
       return {...r,pool:quotaPoolKey(r.provider,r.model),tier:modelTier(r.provider,r.model),pct:q?.minRemainingPct??50,idle:!cliBusy.has(r.id)};
@@ -5207,12 +5214,9 @@ function escalateCascade(room,rootSeq,fromMember,reason,detail,excludeIds=[]){
     '원래 요청: '+String(reqRow.body||'').replace(/\s+/g,' ').trim().slice(0,400),
     detail?'직전 사유: '+String(detail).replace(/\s+/g,' ').trim().slice(0,500):'',
     '이미 수정된 파일 상태를 먼저 확인해 중복 작업을 피하고, 남은 작업을 마무리해 주세요.'].filter(Boolean).join('\n');
-  const seq=storeMessage(room,ensureCascadeAuthor(room),body,rootSeq,target.id,'unit-cascade:'+rootSeq+':1');
-  run("INSERT OR IGNORE INTO deliveries(seq,member,state,priority) VALUES(?,?,'queued',1)",seq,target.id);
+  const seq=queueStepTurn(room,ensureCascadeAuthor(room),body,rootSeq,target.id,'unit-cascade:'+rootSeq+':1');
   run('INSERT OR IGNORE INTO cascade_escalations(root,room,from_member,to_member,from_pool,to_pool,reason,msg,created) VALUES(?,?,?,?,?,?,?,?,?)',
     rootSeq,room,fromMember,target.id,fromPool,target.pool,reason,seq,new Date().toISOString());
-  notifyStateChange();
-  setImmediate(dispatchQueuedTurns);
   return target;
 }
 setInterval(()=>{try{checkStalledReviews();}catch(error){console.error('cross review check failed',error.message);}},Number(process.env.AGENT_ROOM_REVIEW_CHECK_MS)||60000).unref();
