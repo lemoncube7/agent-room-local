@@ -42,7 +42,8 @@
 - 이 표의 상태는 작업 카드가 끝날 때 갱신한다. 실제 확인 결과를 적을 때는 Windows 빌드, 앱 버전, 확인 날짜를 함께 남긴다.
 
 ## 릴리스 · 배포 주의
-- 릴리스 명령은 `E:\agentroomfolder\release.ps1 -Version X -Commit HEAD`. VERSION·CHANGELOG 갱신과 커밋을 먼저 해 둔다.
+- 릴리스 스크립트는 저장소 안의 `scripts/release.ps1`이다(저장소 기준 경로, 비밀값 없음 — GitHub 로그인은 `gh`가 가진 것을 쓴다). 명령은 `E:\agentroomfolder\release.ps1 -Version X -Commit HEAD` 그대로 쓸 수 있다. 그 파일은 새 스크립트에 인자를 넘기는 얇은 래퍼일 뿐이고, 다른 PC에서는 저장소의 `scripts/release.ps1`을 바로 실행한다. VERSION·CHANGELOG 갱신과 커밋을 먼저 해 둔다.
+- **시험 전 점검(수 초):** 시험 10분을 돌리기 전에 ① 그 커밋의 `VERSION`이 `-Version`과 같은지, ② 그 커밋의 `CHANGELOG.md` 맨 위 절이 `## vX.Y.Z`인지, ③ 태그가 로컬과 origin에 아직 없는지, ④ `gh` 로그인이 돼 있는지(`-PackageOnly`면 ③의 origin 확인과 ④는 건너뜀), ⑤ 원격 사이트 파일이 바뀌었는데 `siteVersion`을 안 올렸는지를 확인하고 아니면 이유와 함께 바로 멈춘다. 점검만 하려면 `-PreflightOnly`(시험·패키징 없이 `Preflight OK`를 출력하고 끝).
 - **새 파일을 추가하면 `release.ps1`의 `$files` 목록에도 넣는다.** 빠지면 릴리스 ZIP에서 누락된다. (`update.ps1`은 ZIP 안의 파일을 모두 설치하므로 목록은 `release.ps1` 쪽이 기준이다.)
 - 원격 페이지·Worker를 바꿨다면 새 버전 설치 뒤 Cloudflare 자동 설정을 다시 실행해 Worker를 재배포해야 폰에 반영된다. 수동 `wrangler deploy`를 쓴다면 `wrangler.toml` 기본 이름(`agent-room-remote`)이 아니라 `local/remote-config.json`의 `site` 호스트명(`agent-room-<12hex>`)으로 `--name`을 지정한다.
 
