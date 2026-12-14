@@ -1,5 +1,5 @@
 'use strict';
-// '관리자가 맡겨 관리함' (room_ranking.mode='supervised'): 사용자 지시는 관리자에게만 가고, 관리자가 일꾼에게 맡기고
+// '관리자형' (room_ranking.mode='supervised'): 사용자 지시는 관리자에게만 가고, 관리자가 일꾼에게 맡기고
 // 검증한다. 허브(hub.cjs)에는 훅만 두고 규칙은 여기에 모은다.
 const {randomUUID}=require('node:crypto');
 
