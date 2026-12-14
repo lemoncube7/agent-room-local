@@ -101,6 +101,7 @@ $files += 'window-hide-test.cjs'
 $files += 'review-question-test.cjs'
 $files += 'state-context-test.cjs'
 $files += 'temp-cleanup.cjs'
+$files += 'plain-words-test.cjs'
 $files += 'usage-metrics-test.cjs'
 $files += 'cascade-strategy-test.cjs'
 $sourceArchive = Join-Path $stage 'source.tar'
@@ -179,6 +180,8 @@ try {
     Check 'twice-rejected review asks the user on a card'
     node state-context-test.cjs
     Check 'room screen state skips context-only deliveries'
+    node plain-words-test.cjs
+    Check 'plain words option swaps screen terms'
     node usage-metrics-test.cjs
     Check 'token usage and strategy metrics'
     node cascade-strategy-test.cjs
