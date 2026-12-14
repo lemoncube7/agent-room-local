@@ -8,7 +8,33 @@
 const fs=require('node:fs');
 const path=require('node:path');
 const CALL=/\b(spawn|spawnSync|execFile|execFileSync|execSync|fork)\s*\(/g;
-const OK=/\bwindowsHide\s*:\s*(?:true|HIDE_CONSOLE)\b/;
+// Split only at the current nesting level; mask() has already hidden strings and comments.
+function parts(s){
+  const result=[]; let start=0; const stack=[];
+  for(let i=0;i<s.length;i++){
+    const c=s[i];
+    if('([{'.includes(c))stack.push(c);
+    else if(')]}'.includes(c))stack.pop();
+    else if(c===','&&!stack.length){result.push(s.slice(start,i));start=i+1;}
+  }
+  result.push(s.slice(start)); return result;
+}
+function hidesWindow(name,args){
+  const a=parts(args).map(x=>x.trim());
+  // execSync takes (command, options); the others accept either (command, options)
+  // or (command, args, options). Never inspect objects embedded in the args array.
+  const options=name==='execSync'?a[1]:(a[1]?.startsWith('{')?a[1]:a[2]);
+  if(!options || !options.startsWith('{') || !options.endsWith('}'))return false;
+  let hidden=false;
+  for(const property of parts(options.slice(1,-1))){
+    const p=property.trim();
+    // A later spread or computed property can overwrite an earlier value.
+    if(p.startsWith('...') || p.startsWith('[') || /^["']/.test(p))hidden=false;
+    else if(/^windowsHide\s*:/.test(p))hidden=/^windowsHide\s*:\s*(?:true|HIDE_CONSOLE)\s*$/.test(p);
+    else if(/^(?:get\s+|set\s+|async\s+)?windowsHide\b/.test(p))hidden=false;
+  }
+  return hidden;
+}
 
 // Blank out comments and string contents (same length, newlines kept) and collect template-literal bodies as extra code.
 function mask(src){
@@ -40,7 +66,7 @@ function findBad(src,label){
     let depth=0,i=m.index+m[0].length-1;
     for(;i<code.length;i++){if(code[i]==='(')depth++;else if(code[i]===')'&&!--depth)break;}
     const call=code.slice(m.index,i+1);
-    if(!OK.test(call))bad.push(label+':'+code.slice(0,m.index).split('\n').length+'  '+src.slice(m.index,i+1).replace(/\s+/g,' ').slice(0,120));
+    if(!hidesWindow(m[1],code.slice(m.index+m[0].length,i)))bad.push(label+':'+code.slice(0,m.index).split('\n').length+'  '+src.slice(m.index,i+1).replace(/\s+/g,' ').slice(0,120));
   }
   for(const inner of nested)if(CALL.test(inner.replace(/\\n/g,'\n'))){CALL.lastIndex=0;bad.push(...findBad(inner.replace(/\\n/g,'\n').replace(/\\'/g,"'"),label+' (template)'));}
   CALL.lastIndex=0;
@@ -54,10 +80,16 @@ const selfBad=[
   "spawn ('node', []);",
   "execFile('git', ['x'], {cwd:'w'}); // windowsHide:true",
   "const s=`spawn(process.execPath,[a],{stdio:'pipe'})`;",
+  "spawn('node', [JSON.stringify({windowsHide:true})], {stdio:'pipe'});",
+  "spawn('node', [], {windowsHide:true, ...options});",
+  "spawn('node', [], {windowsHide:true, windowsHide:false});",
+  "spawn('node', [], {windowsHide:true, ['windowsHide']:false});",
+  "spawn('node', [], {windowsHide:true, 'windowsHide':false});",
 ];
 const selfGood=[
   "spawn('node', [], {windowsHide: true});",
   "spawn('node', [], {stdio:'ignore', windowsHide:HIDE_CONSOLE});",
+  "spawn('node', [], {...options, windowsHide:true});",
   "// spawn('node', [])",
   "const msg='spawn(node) failed';",
   "const re=/spawn\\(/; function spawn(a){}",
