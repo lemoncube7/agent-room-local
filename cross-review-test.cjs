@@ -40,7 +40,7 @@ exports.discoverModels=async()=>[];
 exports.cliCommand=()=>null;
 function mcp(options,calls){
   return new Promise((resolve,reject)=>{
-    const child=spawn(process.execPath,[options.roomBridge,'room'],{env:{...process.env,AGENT_ROOM_TURN:options.roomToolToken},stdio:['pipe','pipe','inherit']});
+    const child=spawn(process.execPath,[options.roomBridge,'room'],{env:{...process.env,AGENT_ROOM_TURN:options.roomToolToken},stdio:['pipe','pipe','inherit'],windowsHide:true});
     let buf='',id=0;const waiting=new Map(),out=[];
     child.stdout.on('data',c=>{buf+=c;for(let i=buf.indexOf('\\n');i>=0;i=buf.indexOf('\\n')){const line=buf.slice(0,i);buf=buf.slice(i+1);if(!line.trim())continue;const m=JSON.parse(line);waiting.get(m.id)?.(m);}});
     const rpc=(method,params)=>new Promise(r=>{const n=++id;waiting.set(n,r);child.stdin.write(JSON.stringify({jsonrpc:'2.0',id:n,method,params})+'\\n');});

@@ -76,7 +76,7 @@ delete env.OneDrive; delete env.OneDriveConsumer; delete env.OneDriveCommercial;
 
 function check(args,cwd=root) {
   return new Promise(resolve=>{
-    const child = spawn(process.execPath,[path.join(root,'setup-check.cjs'),...args],{cwd,env});
+    const child = spawn(process.execPath,[path.join(root,'setup-check.cjs'),...args],{cwd,env,windowsHide:true});
     let output = '';
     child.stdout.on('data',piece=>output+=piece);
     child.stderr.on('data',piece=>output+=piece);
@@ -100,7 +100,7 @@ async function main() {
     assert.equal((await check(['test-message','--provider','codex'])).summary.reason,'hub_not_running');
     assert.equal((await check(['test-message','--provider','nope'])).summary.reason,'usage');
 
-    hub = spawn(process.execPath,[path.join(root,'hub.cjs')],{env,stdio:['ignore','pipe','pipe']});
+    hub = spawn(process.execPath,[path.join(root,'hub.cjs')],{env,stdio:['ignore','pipe','pipe'],windowsHide:true});
     let errors = '';
     hub.stderr.on('data',piece=>errors+=piece);
     const end = Date.now()+20000;
@@ -146,7 +146,7 @@ async function main() {
     const fakeClaude = path.join(fakeAppData,'npm','node_modules','@anthropic-ai','claude-code','bin','claude.exe');
     fs.mkdirSync(path.dirname(fakeClaude),{recursive:true});
     fs.writeFileSync(fakeClaude,'');
-    const probe = spawn(process.execPath,['-e',"const m=require('./managed-codex.cjs');if(m.cliCommand('claude')[0]!==process.argv[1])process.exit(1);",fakeClaude],{cwd:__dirname,env:{...process.env,APPDATA:fakeAppData,LOCALAPPDATA:path.join(root,'empty-local'),USERPROFILE:path.join(root,'empty-home'),AGENT_ROOM_CLAUDE:path.join(root,'dead-override','claude.exe')}});
+    const probe = spawn(process.execPath,['-e',"const m=require('./managed-codex.cjs');if(m.cliCommand('claude')[0]!==process.argv[1])process.exit(1);",fakeClaude],{cwd:__dirname,env:{...process.env,APPDATA:fakeAppData,LOCALAPPDATA:path.join(root,'empty-local'),USERPROFILE:path.join(root,'empty-home'),AGENT_ROOM_CLAUDE:path.join(root,'dead-override','claude.exe')},windowsHide:true});
     await new Promise((resolve,reject)=>probe.on('close',code=>code===0?resolve():reject(new Error('npm claude.exe / dead override fallback failed: '+code))));
 
     if (process.platform==='win32') {

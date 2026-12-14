@@ -13,7 +13,7 @@ process.env.USERPROFILE = home; process.env.HOME = home;
 const {_buildStreamArgs: build} = require('./managed-codex.cjs');
 const sessions = path.join(home, '.claude', 'sessions');
 fs.mkdirSync(sessions, {recursive: true});
-const window = spawn(process.execPath, ['-e', 'setTimeout(()=>{},60000)'], {stdio: 'ignore'});
+const window = spawn(process.execPath, ['-e', 'setTimeout(()=>{},60000)'], {stdio: 'ignore', windowsHide: true});
 const write = (pid, sessionId, entrypoint) =>
   fs.writeFileSync(path.join(sessions, pid + '.json'), JSON.stringify({pid, sessionId, kind: 'interactive', entrypoint}));
 try {
