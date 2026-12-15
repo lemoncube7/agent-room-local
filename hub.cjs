@@ -2429,16 +2429,10 @@ function runRoomTool({turn,name,args={}}){
         return {ok:true,state:state==='done'&&UNVERIFIED_EVIDENCE.test(String(args.evidence||''))?'unverified':state};
       }
       case 'close_work':{
-        const report=cleanToolText(args.report,2000);
-        if(!report)return {ok:false,error:'report is required: what was done / not done / reduced and why.'};
-        const seq=unitSeq(), open=unitItems(one('SELECT checklist FROM work_units WHERE seq=?',unitRootSeq(seq))).map((i,n)=>i.state==='open'?(n+1)+'. '+i.text:null).filter(Boolean);
-        if(open.length)return {ok:false,error:'Items still open: '+open.join(' | ')+'. Mark each done (with evidence) or dropped (with the reason) first.'};
-        const unit=one('SELECT * FROM work_units WHERE seq=?',unitRootSeq(seq)), review=readReview(unit);
-        if(review?.state==='pending'&&review.reviewer===participant)return {ok:false,error:'You are the cross reviewer of this unit. Use review_verdict instead of close_work.'};
-        if(review?.state==='pending')return {ok:true,review:'pending',note:review.reviewerName+' is still reviewing. The unit closes when the verdict arrives. Finish your reply now.'};
-        const reviewer=unitReviewGate(unit,participant,report);
-        if(reviewer){notifyStateChange();return {ok:true,review:'requested',reviewer:reviewer.name,note:'Cross review requested from '+reviewer.name+' (another model family). The unit closes when it passes; if it is rejected you get the notes in a new turn. Finish your reply now and tell the user the review is under way.'};}
-        closeUnit(seq,report);notifyStateChange();
+        const res=tryCloseWorkUnit(unitSeq(),participant,args.report);
+        if(!res.ok)return {ok:false,error:res.error};
+        if(res.review==='pending')return {ok:true,review:'pending',note:res.note};
+        if(res.review==='requested')return {ok:true,review:'requested',reviewer:res.reviewer,note:res.note};
         return {ok:true};
       }
       case 'review_verdict':{
@@ -5608,14 +5602,20 @@ function unitChange(unit,project){
   repos.sort((x,y)=>y.lines-x.lines);
   return {repos,lines:repos.reduce((sum,r)=>sum+r.lines,0)};
 }
+const HIGH_IMPACT_FILES=/^(?:db\.cjs|hub\.cjs|bridge\.cjs|remote-site\/handler\.mjs|remote-site\/cloudflare\/|scripts\/release\.ps1|update\.ps1|start\.ps1)$/i;
+const DOC_ONLY_FILES=/^(?:docs\/|CHANGELOG\.md$|VERSION$|README\.md$)/i;
 function unitReviewReasons(items,change){
   const has=(kind,done)=>items.some(i=>new RegExp('(?:^|\\s)'+kind+':').test(String(i.text||''))&&(!done||i.state==='done'||i.state==='unverified'));
   const coding=has('코딩'), deploy=has('배포',true);
-  if(!coding&&!deploy)return [];
+  const changedFiles=(change?.repos||[]).flatMap(r=>r.files||[]).map(f=>String(f).replace(/ \(새 파일\)$/,'').trim()).filter(Boolean);
+  const hasHighImpact=changedFiles.some(f=>HIGH_IMPACT_FILES.test(f));
+  const isDocOnly=changedFiles.length>0&&changedFiles.every(f=>DOC_ONLY_FILES.test(f));
+  if(!coding&&!deploy&&!hasHighImpact)return [];
   const reasons=[];
   if(deploy)reasons.push('deploy');
   if(coding&&items.some(i=>i.state==='unverified'))reasons.push('unverified');
-  if(change&&change.lines>=REVIEW_MIN_LINES)reasons.push('big');
+  if(hasHighImpact)reasons.push('high_impact');
+  if(!isDocOnly&&change&&change.lines>=REVIEW_MIN_LINES)reasons.push('big');
   return reasons;
 }
 // @arch 03#협업-단계-목록
@@ -5646,7 +5646,7 @@ function pickReviewer(room,author){
   return rows.find(r=>!cliBusy.has(r.id))||rows[0]||null;
 }
 const ensureReviewAuthor=room=>stepAuthor(room,'review','교차 검토');
-const REVIEW_REASON_TEXT={deploy:'배포가 들어간 작업',unverified:'확인 못 한 항목이 있음',big:'변경이 큼'};
+const REVIEW_REASON_TEXT={deploy:'배포가 들어간 작업',unverified:'확인 못 한 항목이 있음',high_impact:'핵심 파일(DB·허브·원격·배포 스크립트) 변경',big:'변경이 큼'};
 function unitReviewGate(unit,author,report){
   if(!unit||unit.kind==='meeting'||!readAppSettings().crossReview)return null;
   const prev=readReview(unit);
@@ -5829,6 +5829,7 @@ function unitSupervisor(unit){
   return ok(lead?.author)?lead.author:null;
 }
 function stalledUnitReason(unit,now=Date.now()){
+  if(one('SELECT retracted FROM messages WHERE seq=?',unit.seq)?.retracted)return 'retracted';
   const open=unitItems(unit).filter(i=>i.state==='open');
   if(!open.length&&!openSubTasks(unit).length)return 'no open items';
   if(unit.kind==='meeting')return 'meeting';
@@ -5848,18 +5849,45 @@ function stalledUnitReason(unit,now=Date.now()){
   const last=one('SELECT MAX(created) AS at FROM messages WHERE room=?',unit.room)?.at;
   if(last&&now-Date.parse(last)<UNIT_STALL_MS)return 'recent activity';
   const done=one('SELECT count,last_at FROM unit_resumes WHERE seq=?',unit.seq);
-  if(done&&done.count>=UNIT_RESUME_MAX)return 'resume limit';
+  const diagCount=one("SELECT COUNT(*) AS c FROM messages WHERE room=? AND request LIKE 'unit-diagnose:'||?||':%'",unit.room,unit.seq)?.c||0;
+  if(done&&done.count>=UNIT_RESUME_MAX&&diagCount>=1)return 'resume limit';
   if(done&&now-Date.parse(done.last_at)<UNIT_STALL_MS)return 'recently resumed';
   return null;
+}
+// @arch 03#중단-진단-인계
+function pickAlternateDiagnoser(unit,excludeId){
+  const cfg=one('SELECT exec_supervisor,decision_lead FROM room_ranking WHERE room=?',unit.room);
+  const cands=stepCandidates(unit.room,[excludeId]).filter(c=>!cliBusy.has(c.id)&&(cliCooldown.get(c.id)||0)<=Date.now());
+  if(!cands.length)return null;
+  if(cfg?.exec_supervisor&&cands.some(c=>c.id===cfg.exec_supervisor))return cfg.exec_supervisor;
+  const nonDec=cands.find(c=>c.id!==cfg?.decision_lead);
+  return (nonDec||cands[0]).id;
 }
 function checkStalledUnits(now=Date.now()){
   for(const unit of all("SELECT * FROM work_units WHERE closed_at IS NULL AND kind<>'meeting'")){
     if(stalledUnitReason(unit,now))continue;
     const target=unitSupervisor(unit);
-    if(!target||one('SELECT paused FROM members WHERE id=?',target)?.paused||quotaExhausted(target)||(cliCooldown.get(target)||0)>Date.now())continue;
-    const n=(one('SELECT count FROM unit_resumes WHERE seq=?',unit.seq)?.count||0)+1;
+    const done=one('SELECT count FROM unit_resumes WHERE seq=?',unit.seq);
+    const supAvailable=Boolean(target)&&!one('SELECT paused FROM members WHERE id=?',target)?.paused&&!quotaExhausted(target)&&(cliCooldown.get(target)||0)<=Date.now();
+    const needAlternate=!supAvailable||(done&&done.count>=UNIT_RESUME_MAX);
     const items=unitItems(unit).map((i,k)=>({...i,n:k+1})).filter(i=>i.state==='open');
     const request=String(one('SELECT body FROM messages WHERE seq=?',unit.seq)?.body||'').replace(/\s+/g,' ').trim();
+    if(needAlternate){
+      const diagCount=one("SELECT COUNT(*) AS c FROM messages WHERE room=? AND request LIKE 'unit-diagnose:'||?||':%'",unit.room,unit.seq)?.c||0;
+      if(diagCount>=1)continue;
+      const alt=pickAlternateDiagnoser(unit,target);
+      if(!alt)continue;
+      const supName=target?(one('SELECT name FROM members WHERE id=?',target)?.name||'기존 담당자'):'담당자';
+      const body=['[작업 #'+unit.seq+' 중단 진단 요청 · 대체 감독] '+supName+'이(가) 정지·한도·무응답 상태여서 대신 확인을 요청합니다.',
+        '요청: '+(request.length>200?request.slice(0,200)+'… (전문은 read_room seq '+unit.seq+')':request),
+        ...(items.length?['남은 항목:',...items.map(i=>i.n+'. '+i.text)]:[]),
+        ...openSubTasks(unit).map(t=>'하위 작업 #'+t.id+' "'+String(t.title).slice(0,60)+'" · '+(t.ownerName||'담당 없음')+' · '+t.status),
+        '진행 기록과 막힌 에이전트 상태를 확인해 재개·위임(handoff_offer/delegate)·대기(finish wait)·종료(close_work)를 판단해 주세요.'].join('\n');
+      const seq=queueStepTurn(unit.room,stepAuthor(unit.room,'diagnose','중단 진단'),body,unit.seq,alt,'unit-diagnose:'+unit.seq+':'+(diagCount+1));
+      run('INSERT INTO unit_resumes(seq,count,last_at,last_msg) VALUES(?,?,?,?) ON CONFLICT(seq) DO UPDATE SET last_at=excluded.last_at,last_msg=excluded.last_msg',unit.seq,(done?.count||0),new Date(now).toISOString(),seq);
+      continue;
+    }
+    const n=(done?.count||0)+1;
     const body=['[작업 #'+unit.seq+' 이어가기 · '+n+'/'+UNIT_RESUME_MAX+'] 남은 항목 '+items.length+'개·열린 하위 작업 '+openSubTasks(unit).length+'개가 있는데 진행 중인 턴도 대기도 없어 멈춘 것 같아요.',
       '요청: '+(request.length>200?request.slice(0,200)+'… (전문은 read_room seq '+unit.seq+')':request),
       ...(items.length?['남은 항목:',...items.map(i=>i.n+'. '+i.text)]:[]),
@@ -5967,6 +5995,31 @@ function decisionsBlock(project){
   return block;
 }
 // [[CHECKLIST: a ;; b]] · [[ITEM: n done]] · [[ITEM: n dropped: 이유]] · [[CLOSE: 보고]] · [[ARCH: 영역 | 제목 | 무엇을·왜 | 파일 | (선택)Mermaid]]
+// @arch 03#종료-검증-일치
+function tryCloseWorkUnit(seq,member,report){
+  const rootSeq=unitRootSeq(seq);
+  const unit=one('SELECT * FROM work_units WHERE seq=?',rootSeq);
+  if(!unit)return {ok:false,error:'열린 작업 단위를 찾을 수 없어요.'};
+  if(unit.closed_at)return {ok:true,alreadyClosed:true};
+  const cleanReport=cleanToolText(report,2000);
+  if(!cleanReport)return {ok:false,error:'report is required: what was done / not done / reduced and why.'};
+  const items=unitItems(unit);
+  const open=items.map((i,n)=>i.state==='open'?(n+1)+'. '+i.text:null).filter(Boolean);
+  if(open.length)return {ok:false,error:'Items still open: '+open.join(' | ')+'. Mark each done (with evidence) or dropped (with the reason) first.'};
+  const noEv=items.map((i,n)=>i.state==='done'&&!String(i.evidence||'').trim()?(n+1)+'. '+i.text:null).filter(Boolean);
+  if(noEv.length)return {ok:false,error:'완료 근거(evidence)가 없는 항목이 있어요: '+noEv.join(' | ')};
+  const noReason=items.map((i,n)=>i.state==='dropped'&&!String(i.reason||'').trim()?(n+1)+'. '+i.text:null).filter(Boolean);
+  if(noReason.length)return {ok:false,error:'제외 사유(reason)가 없는 항목이 있어요: '+noReason.join(' | ')};
+  const subTasks=openSubTasks(unit);
+  if(subTasks.length)return {ok:false,error:'열려 있거나 검증 대기 중인 하위 작업이 있어요: '+subTasks.map(t=>'#'+t.id+'('+t.status+')').join(', ')};
+  const review=readReview(unit);
+  if(review?.state==='pending'&&review.reviewer===member)return {ok:false,error:'You are the cross reviewer of this unit. Use review_verdict instead of close_work.'};
+  if(review?.state==='pending')return {ok:true,review:'pending',note:review.reviewerName+' is still reviewing. The unit closes when the verdict arrives. Finish your reply now.'};
+  const reviewer=unitReviewGate(unit,member,cleanReport);
+  if(reviewer){notifyStateChange();return {ok:true,review:'requested',reviewer:reviewer.name,note:'Cross review requested from '+reviewer.name+' (another model family). The unit closes when it passes; if it is rejected you get the notes in a new turn. Finish your reply now and tell the user the review is under way.'};}
+  closeUnit(seq,cleanReport);notifyStateChange();
+  return {ok:true};
+}
 // @arch 03#작업-단위-흐름
 function applyUnitTags(text,room,member,seq){
   if(!/\[\[(CHECKLIST|ITEM|CLOSE|ARCH|DECISION):/i.test(String(text||'')))return text;
@@ -5991,8 +6044,12 @@ function applyUnitTags(text,room,member,seq){
       else if(tag==='ITEM'){
         const it=arg.match(/^#?(\d+)\s*[:\s]\s*(done|완료|dropped|drop|제외|축소|open)\s*(?::\s*([\s\S]*))?$/i);
         if(it){const st=/^(done|완료)$/i.test(it[2])?'done':/^open$/i.test(it[2])?'open':'dropped';setUnitItem(seq,Number(it[1]),st,st==='dropped'?it[3]:null,st==='done'?it[3]:null);}
-      }else if(tag==='CLOSE')closeUnit(seq,arg);
-      else if(tag==='ARCH'){
+      }else if(tag==='CLOSE'){
+        const res=tryCloseWorkUnit(seq,member,arg);
+        if(!res.ok)notes.push('⚠️ 종료 보류: '+res.error);
+        else if(res.review==='requested')notes.push('🔍 교차 검토 요청: '+res.reviewer);
+        else if(res.review==='pending')notes.push('⏳ 교차 검토 대기 중');
+      }else if(tag==='ARCH'){
         const parts=arg.split('|').map(s=>s.trim());
         const [area,title,summary,files]=parts;
         const diagram=parts.length>4?parts.slice(4).join(' | '):null;
@@ -6028,7 +6085,10 @@ function unitCardFields(seq,job=null){
   const review=readReview(unit);
   const reviewText={pending:'교차 검토 중: '+review?.reviewerName,rejected:'교차 검토 반려: 고치는 중',rejected_final:'교차 검토 '+review?.round+'회 반려: 확인 필요',no_verdict:'교차 검토 응답 없음'}[review?.state];
   if(reviewText)warnings.push(reviewText);
-  return {kind,originalRequest:msg?.body||'',checklist,closingReport:unit?.closing||null,architecture,warnings,
+  const verifiedCount=checklist.filter(i=>i.state==='done'&&i.evidence).length;
+  const unverifiedCount=unverified;
+  const legacyInconsistent=Boolean(closed&&(missing>0||withoutEvidence>0||(!unit?.closing&&items.length>0)));
+  return {kind,originalRequest:msg?.body||'',checklist,closingReport:unit?.closing||null,architecture,warnings,verifiedCount,unverifiedCount,legacyInconsistent,
     ...(review?{review:{state:review.state,reviewer:review.reviewerName,round:review.round}}:{})};
 }
 // @arch 03#작업-단위-흐름

@@ -779,7 +779,9 @@ function rjobJobModel(job){
  const unverified=items.filter(item=>item.state==='unverified').length;
  if(unverified&&!warnings.some(w=>w.startsWith('미확인')))warnings.push('미확인 '+unverified+'건: 끝냈지만 확인하지 못했어요');
  if(state==='done'&&Array.isArray(job.architecture)&&!job.architecture.length)warnings.push('문서 기록 없음');
- return {key:'job:'+job.id,source:'job',kind:job.kind||'group',title:job.title||'(제목 없음)',state,statusLabel:rjobStatusLabels[state]||state,
+ if(job.legacyInconsistent&&!warnings.some(w=>w.startsWith('과거 불일치')))warnings.push('과거 불일치 (기존 기록 보존)');
+ const statusLabel=job.legacyInconsistent?'과거 불일치':job.review?.state==='pending'?'검토 대기':(job.review?.state==='rejected'||job.review?.state==='rejected_final')?'검토 반려':(state==='done'&&unverified>0)?'실제 환경 미확인':(state==='done'&&(job.verifiedCount>0||finished>0))?'구현·검증 완료':(rjobStatusLabels[state]||state);
+ return {key:'job:'+job.id,source:'job',kind:job.kind||'group',title:job.title||'(제목 없음)',state,statusLabel,
   people:[...new Set(raw.filter(Boolean))],items,tasks:tasks.map(task=>({owner:rjobName(task.owner||'미지정'),
    reassignedTo:task.reassignedTo?rjobName(task.reassignedTo):'',status:task.status,reason:task.reason?String(task.reason):''})),
   total,finished,warnings:[...new Set(warnings)],originalRequest:job.originalRequest?String(job.originalRequest):'',

@@ -57,6 +57,8 @@ async function main(){
       await control({action:'create',name});
       const room=(await state()).rooms.find(r=>!before.has(r.id)).id;
       const sup=randomUUID();
+      db.exec('BEGIN');
+      try{
       db.prepare("INSERT INTO members(id,room,name,state) VALUES(?,?,'감독','approved')").run(sup,room);
       db.prepare("INSERT INTO cli_sessions(member,project,provider,model,thread,permission_profile) VALUES(?,?,'claude','opus',?,'dev')").run(sup,root,'t-'+sup);
       const msg=(author,body,relay)=>Number(db.prepare('INSERT INTO messages(room,author,request,body,created,relay_root) VALUES(?,?,?,?,?,?)').run(room,author,randomUUID(),body,old,relay??null).lastInsertRowid);
@@ -74,7 +76,9 @@ async function main(){
       // Stale rows a long-used room keeps forever: an old accepted and an old queued delivery for the supervisor.
       const ancient=Number(db.prepare('INSERT INTO messages(room,author,request,body,created) VALUES(?,?,?,?,?)').run(room,'human:'+room,randomUUID(),'아주 옛날',new Date(Date.now()-30*86400000).toISOString()).lastInsertRowid);
       db.prepare("INSERT INTO deliveries(seq,member,state,priority) VALUES(?,?,'accepted',1)").run(ancient,sup);
+      db.exec('COMMIT');
       return {room,sup,parent,msg,openTask,worker};
+      }catch(e){db.exec('ROLLBACK');throw e;}
     };
     const A=await seed('resume-a');
     const B=await seed('resume-b');

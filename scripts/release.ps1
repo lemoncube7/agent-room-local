@@ -6,8 +6,16 @@
     [switch]$PreflightOnly   # 시험 전 점검만 하고 끝낸다(빠른 건조 실행)
 )
 $ErrorActionPreference = 'Stop'
-function Check([string]$Step) {
+function Check([string]$Step, [object]$Output = $null) {
     if ($LASTEXITCODE) { throw "Stopped at ${Step}: exit code $LASTEXITCODE" }
+    if ($null -ne $Output -and (($Output | Out-String) -notmatch '(?im)\b(?:Passed|pass|ok)\b')) {
+        throw "Stopped at ${Step}: missing completion pass marker"
+    }
+}
+function RunTest([string]$Step, [string]$Cmd) {
+    $out = Invoke-Expression $Cmd 2>&1
+    $out | ForEach-Object { $_ }
+    Check $Step $out
 }
 
 # 이 스크립트는 저장소 안(scripts/)에 있다. 저장소는 기본으로 이 파일의 상위 폴더다.
@@ -118,6 +126,7 @@ $files += 'session-rotate-test.cjs'
 $files += 'question-compose-test.cjs'
 $files += 'important-notice-test.cjs'
 $files += 'role-separation-test.cjs'
+$files += 'work-integrity-test.cjs'
 $sourceArchive = Join-Path $stage 'source.tar'
 $files += @(git -C $repo ls-tree -r --name-only $sha -- docs/architecture)
 $files += 'docs/improvement-map.md'
@@ -232,8 +241,8 @@ try {
     Check 'question collapse, chat-box reply, and periodic update reminder'
     node important-notice-test.cjs
     Check 'important notices MCP, tag guards, restart persistence, and remote scope'
-    node role-separation-test.cjs
-    Check 'exec_supervisor vs decision_lead separation and delegate/call_agent rules'
+    RunTest 'exec_supervisor vs decision_lead separation and delegate/call_agent rules' 'node role-separation-test.cjs'
+    RunTest 'work unit closing, alternate stall diagnosis, and impact-based cross-review' 'node work-integrity-test.cjs'
     foreach ($script in 'setup.ps1','start.ps1','update.ps1','build-exe.ps1') {
         $tokens = $null
         $parseErrors = $null

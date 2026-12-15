@@ -547,6 +547,15 @@ stateDiagram-v2
 - `call_agent(mode="call"|"after")`는 동료 호출·순서 대기에, `delegate`는 작업 카드 위임에 사용하며 `delegate`는 상주 서브에이전트·관리자 모드 관리자·방 `exec_supervisor`에게만 허용됩니다.
 - 권한 없는 일반 동료가 다른 독립 동료에게 `delegate`를 호출하면 임의 승격 없이 `independent_peer` 관계와 대안(`call_agent`, `[[HANDOFF_OFFER]]`)을 안내하며, 한 턴 내 중복 `call_agent`·`delegate` 호출을 방지합니다. 검사: `role-separation-test.cjs`.
 
+## 종료 검증 일치
+- `close_work` MCP 도구와 `[[CLOSE:...]]` 태그는 단일 검증 함수 `tryCloseWorkUnit`을 공유합니다. 열린(`open`) 항목·근거 없는 `done`·사유 없는 `dropped`·열려 있거나 검증 대기 중인 하위 작업(`openSubTasks`)이 있으면 종료를 차단하고(태그는 `⚠️ 종료 보류:` 안내), `unitReviewGate`를 동일하게 거칩니다.
+- `unitCardFields`·PC(`index.html`)·원격(`remote-site/page.html`)에서 `구현·검증 완료`, `실제 환경 미확인`(`unverified`), `검토 대기/반려`, `과거 불일치`(`legacyInconsistent`, 읽기 전용)를 구분 표시합니다.
+- `unitReviewReasons`는 핵심 파일(`db.cjs`, `hub.cjs`, `bridge.cjs`, `remote-site/handler.mjs`, `remote-site/cloudflare/`, `scripts/release.ps1`, `update.ps1`, `start.ps1`) 변경 시 소규모 수정도 교차 검토를 요구하고(`high_impact`), 문서·문구 전용 변경은 불필요한 검토를 생략합니다. 검사: `work-integrity-test.cjs`.
+
+## 중단 진단 인계
+- `checkStalledUnits`는 기존 감독(`unitSupervisor`)이 일시정지·한도 소진·쿨다운이거나 최대 재개(`UNIT_RESUME_MAX`) 후에도 멈춰 있을 때, `pickAlternateDiagnoser`(방의 `exec_supervisor` 우선, `decision_lead` 후순위)로 다른 쉬는 에이전트에게 보호된 `unit-diagnose:<seq>:<n>` 턴을 보내 상태를 판단·인계하게 합니다.
+- 사용자 회수(`retracted`), 열린 질문·승인 대기·조율·활성 턴은 장애로 오판하지 않도록 보호합니다. 검사: `work-integrity-test.cjs`.
+
 ## 변경 기록
 
 - 2026-12-10 · **판정 AI의 작업 단위 초안** — 자동 순위 판정의 선택적 workItems로 공개 개발 요청의 체크리스트를 첫 턴 전에 연다. 참여 순위가 양수인 담당자만 제안할 수 있으며 배정·권한은 바꾸지 않는다. 첫 담당 턴에서 원문과 체크리스트를 대조하고, 근거가 비어 있는 완료는 카드에 별도 경고한다. (파일: hub.cjs, work-unit-test.cjs) · 요청 #6870
