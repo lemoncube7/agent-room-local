@@ -5337,6 +5337,12 @@ function parentReturnNote(taskId,participant){
     return ' This task belongs to parent request #'+unit.seq+', which still has open items: '+open.map(i=>i.n+'. '+String(i.text).slice(0,80)).join(' / ')+'. After the verification, '+(running.length?'other sub-tasks ('+running.join(', ')+') are still open: wait for them (finish wait) unless an open item does not depend on them.':'go back to #'+unit.seq+' in this same turn: continue the next open item or delegate it, and check_item/close_work on that request.');
   }catch{return '';}
 }
+// Sub-tasks of a unit that are still open. A worker that reports in the room but never marks its card complete leaves
+// the card 'open' and no verification request is sent (#136: 하이쿠 reported at #7917, the card stayed open 46 min).
+function openSubTasks(unit){
+  return all("SELECT t.id,t.title,t.status,t.owner,t.verifier,m.name AS ownerName FROM handoff_tasks t LEFT JOIN members m ON m.id=t.owner WHERE t.job_seq=? AND t.status IN ('open','offered','verifying') ORDER BY t.id",unit.seq)
+    .map(t=>({...t,report:t.owner?one("SELECT seq FROM messages WHERE author=? AND room=? AND relay_root=? AND request NOT LIKE 'interim:%' AND retracted=0 ORDER BY seq DESC LIMIT 1",t.owner,unit.room,unit.seq)?.seq||null:null}));
+}
 function unitSupervisor(unit){
   const ok=id=>id&&one("SELECT 1 FROM members m JOIN cli_sessions c ON c.member=m.id WHERE m.id=? AND m.room=? AND m.state='approved'",id,unit.room);
   const task=one("SELECT verifier FROM handoff_tasks WHERE job_seq=? AND verifier IS NOT NULL ORDER BY id DESC LIMIT 1",unit.seq);
@@ -5346,12 +5352,17 @@ function unitSupervisor(unit){
 }
 function stalledUnitReason(unit,now=Date.now()){
   const open=unitItems(unit).filter(i=>i.state==='open');
-  if(!open.length)return 'no open items';
+  if(!open.length&&!openSubTasks(unit).length)return 'no open items';
   if(unit.kind==='meeting')return 'meeting';
   if(now-Date.parse(unit.created||0)>24*3600000)return 'old';
   if(['pending','rejected'].includes(readReview(unit)?.state))return 'review';
-  if(one("SELECT 1 FROM messages WHERE room=? AND seq>? AND author=? AND recipient IS NULL AND retracted=0",unit.room,unit.seq,'human:'+unit.room))return 'user moved on';
-  if(one("SELECT 1 FROM deliveries d JOIN messages m ON m.seq=d.seq WHERE m.room=? AND d.state IN ('queued','submitting','working','accepted','ranking','coordination_wait','coordination_speaking','coordination_done') LIMIT 1",unit.room))return 'active delivery';
+  // Only the newest unit that still has work is resumed. A newer user message alone must not block it: after #7839
+  // the user asked other things (#7877, #7918), and those units were answered and closed or are the follow-up itself.
+  if(all("SELECT * FROM work_units WHERE room=? AND seq>? AND closed_at IS NULL AND kind<>'meeting'",unit.room,unit.seq).some(u=>unitItems(u).some(i=>i.state==='open')||openSubTasks(u).length))return 'newer open unit';
+  // Only live deliveries count. A room used for months keeps stale 'accepted'/'queued' rows (91+1 in the main room,
+  // oldest #44) that no turn will ever pick up; counting them blocked every resume (아스트라 #7920).
+  const since=new Date(now-2*3600000).toISOString(), acceptedSince=new Date(now-15*60000).toISOString();
+  if(one("SELECT 1 FROM deliveries d JOIN messages m ON m.seq=d.seq JOIN members mem ON mem.id=d.member WHERE m.room=? AND mem.state='approved' AND COALESCE(mem.paused,0)=0 AND ((d.state IN ('queued','submitting','working','ranking','coordination_wait','coordination_speaking','coordination_done') AND m.created>=?) OR (d.state='accepted' AND m.created>=?)) LIMIT 1",unit.room,since,acceptedSince))return 'active delivery';
   if(all("SELECT id FROM members WHERE room=?",unit.room).some(m=>cliBusy.has(m.id)))return 'agent busy';
   if(one("SELECT 1 FROM agent_questions WHERE room=? AND answered IS NULL LIMIT 1",unit.room))return 'question';
   if([...approvals.values()].some(a=>a.room===unit.room&&a.state==='pending'))return 'approval';
@@ -5371,9 +5382,10 @@ function checkStalledUnits(now=Date.now()){
     const n=(one('SELECT count FROM unit_resumes WHERE seq=?',unit.seq)?.count||0)+1;
     const items=unitItems(unit).map((i,k)=>({...i,n:k+1})).filter(i=>i.state==='open');
     const request=String(one('SELECT body FROM messages WHERE seq=?',unit.seq)?.body||'').replace(/\s+/g,' ').trim();
-    const body=['[작업 #'+unit.seq+' 이어가기 · '+n+'/'+UNIT_RESUME_MAX+'] 남은 항목이 '+items.length+'개인데 진행 중인 턴도 대기도 없어 멈춘 것 같아요.',
+    const body=['[작업 #'+unit.seq+' 이어가기 · '+n+'/'+UNIT_RESUME_MAX+'] 남은 항목 '+items.length+'개·열린 하위 작업 '+openSubTasks(unit).length+'개가 있는데 진행 중인 턴도 대기도 없어 멈춘 것 같아요.',
       '요청: '+(request.length>200?request.slice(0,200)+'… (전문은 read_room seq '+unit.seq+')':request),
-      '남은 항목:',...items.map(i=>i.n+'. '+i.text),
+      ...(items.length?['남은 항목:',...items.map(i=>i.n+'. '+i.text)]:[]),
+      ...openSubTasks(unit).map(t=>'하위 작업 #'+t.id+' "'+String(t.title).slice(0,60)+'" · '+(t.ownerName||'담당 없음')+' · '+(t.status==='verifying'?'검증 대기':t.report?'담당자가 보고함(seq '+t.report+')인데 완료 처리 안 됨 → 보고를 검증하고 맞으면 [[HANDOFF_COMPLETE:'+t.id+']]':'아직 보고 없음 → 담당자 상태 확인')),
       '이어서 하세요(필요하면 delegate). 누군가의 결과를 기다리는 중이면 finish wait로 이유를 남기고, 할 수 없는 항목은 check_item dropped로 사유를 적고, 다 끝나면 close_work 하세요.'].join('\n');
     const seq=queueStepTurn(unit.room,stepAuthor(unit.room,'resume','작업 이어가기'),body,unit.seq,target,'unit-resume:'+unit.seq+':'+n);
     run('INSERT INTO unit_resumes(seq,count,last_at,last_msg) VALUES(?,?,?,?) ON CONFLICT(seq) DO UPDATE SET count=excluded.count,last_at=excluded.last_at,last_msg=excluded.last_msg',unit.seq,n,new Date(now).toISOString(),seq);

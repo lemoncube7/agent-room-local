@@ -109,6 +109,9 @@ $files += 'insights-and-recovery-test.cjs'
 $files += 'model-stats-test.cjs'
 $files += 'meeting-participants-test.cjs'
 $files += 'unit-resume-test.cjs'
+$files += 'update-report-test.cjs'
+$files += 'sleep-resume-test.cjs'
+$files += 'cli-failure-retry-test.cjs'
 $sourceArchive = Join-Path $stage 'source.tar'
 $files += @(git -C $repo ls-tree -r --name-only $sha -- docs/architecture)
 $files += 'docs/improvement-map.md'
@@ -201,6 +204,12 @@ try {
     Check 'shared sync outbox quarantine test'
     node model-stats-test.cjs
     Check 'model stats use the model each turn ran on'
+    node update-report-test.cjs
+    Check 'post-update self check reports one line'
+    node sleep-resume-test.cjs
+    Check 'quota cooldown survives sleep and clock jumps'
+    node cli-failure-retry-test.cjs
+    Check 'CLI failures retried or reported'
     node unit-resume-test.cjs
     Check 'stalled work units resume once their room is quiet'
     node meeting-participants-test.cjs

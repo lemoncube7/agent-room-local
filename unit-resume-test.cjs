@@ -3,7 +3,8 @@ const { removeTempRoot } = require('./temp-cleanup.cjs');
 // 작업 이어가기 (#7877): 열린 항목이 남은 작업 단위가 실행 중인 턴·대기 없이 멈추면 허브가 감독에게 보호 턴을 넣는다.
 // 재현: #7839(부모)의 하위 작업 검증 답이 검증 요청(#7874)에 매달려 부모로 돌아가지 않아 2·3차가 멈췄다.
 // 확인: 멈춘 단위는 감독에게 이어가기 턴(relay_root=부모)이 가고, 최대 2번, 같은 때 중복 없음.
-// 사용자가 새 요청을 했거나 질문 카드가 열려 있으면 건드리지 않는다.
+// 같은 방에 더 새로운 열린 단위가 있으면 새 것만, 질문 카드가 열려 있으면 건드리지 않는다. 오래 쓴 방의 묵은 전달 기록(accepted·queued)은
+// 막지 않고, 담당자가 보고만 하고 완료 처리 안 한 하위 작업은 이어가기 턴에 검증하라고 적는다(#7920).
 const assert=require('node:assert/strict');
 const {spawn}=require('node:child_process');
 const {randomUUID}=require('node:crypto');
@@ -61,14 +62,26 @@ async function main(){
       const msg=(author,body,relay)=>Number(db.prepare('INSERT INTO messages(room,author,request,body,created,relay_root) VALUES(?,?,?,?,?,?)').run(room,author,randomUUID(),body,old,relay??null).lastInsertRowid);
       const parent=msg('human:'+room,'PARENT 전체적으로 진행해');
       db.prepare("INSERT INTO work_units(seq,room,kind,checklist,created) VALUES(?,?,'task',?,?)").run(parent,room,JSON.stringify([{text:'1차',state:'done'},{text:'2차 통계',state:'open'},{text:'3차 원격',state:'open'}]),old);
+      const worker=randomUUID();
+      db.prepare("INSERT INTO members(id,room,name,state,parent) VALUES(?,?,'일꾼','approved',?)").run(worker,room,sup);
+      db.prepare("INSERT INTO cli_sessions(member,project,provider,model,thread,permission_profile) VALUES(?,?,'claude','haiku',?,'dev')").run(worker,root,'t-'+worker);
       db.prepare("INSERT INTO handoff_tasks(room,title,summary,next,owner,status,revision,updated,verifier,job_seq) VALUES(?,?,?,?,?,'done',2,?,?,?)").run(room,'하위 작업','','검증',sup,old,sup,parent);
+      const openTask=Number(db.prepare("INSERT INTO handoff_tasks(room,title,summary,next,owner,status,revision,updated,verifier,job_seq) VALUES(?,?,?,?,?,'open',1,?,?,?)").run(room,'장애 복구 검증','','검증',worker,old,sup,parent).lastInsertRowid);
       msg(sup,'하위 작업 맡김',parent);
       const verify=msg('system:'+room,'작업 #1 위임 요청: [검증 요청] 하위 작업');
       msg(sup,'[[HANDOFF_COMPLETE:1]] 검증 끝',verify); // reply hangs off the verification request, not the parent
-      return {room,sup,parent,msg};
+      msg(worker,'장애 복구 검증 끝났어요 (완료 처리는 안 함)',parent);
+      // Stale rows a long-used room keeps forever: an old accepted and an old queued delivery for the supervisor.
+      const ancient=Number(db.prepare('INSERT INTO messages(room,author,request,body,created) VALUES(?,?,?,?,?)').run(room,'human:'+room,randomUUID(),'아주 옛날',new Date(Date.now()-30*86400000).toISOString()).lastInsertRowid);
+      db.prepare("INSERT INTO deliveries(seq,member,state,priority) VALUES(?,?,'accepted',1)").run(ancient,sup);
+      return {room,sup,parent,msg,openTask,worker};
     };
     const A=await seed('resume-a');
-    const B=await seed('resume-b'); B.msg('human:'+B.room,'다른 걸 하자');            // user moved on
+    const B=await seed('resume-b');
+    const newer=B.msg('human:'+B.room,'다른 걸 하자');                 // a newer request with its own open unit
+    db.prepare("INSERT INTO work_units(seq,room,kind,checklist,created) VALUES(?,?,'task',?,?)").run(newer,B.room,JSON.stringify([{text:'새 일',state:'open'}]),old);
+    B.msg(B.sup,'새 일 시작',newer);
+    const D=await seed('resume-d'); D.msg('human:'+D.room,'잘 돌아갔어?');      // a newer question without open work does not block
     const C=await seed('resume-c');
     db.prepare("INSERT INTO agent_questions(id,room,member,question,created) VALUES(?,?,?,?,?)").run(randomUUID(),C.room,C.sup,'어떻게 할까요?',old); // waiting for the user
 
@@ -78,7 +91,7 @@ async function main(){
     assert.equal(first.relay_root,A.parent,'the resume turn hangs off the parent request');
     assert.equal(first.recipient,A.sup,'sent to the supervisor (verifier of the sub-task)');
     const body=db.prepare('SELECT body FROM messages WHERE seq=?').get(first.seq).body;
-    assert.match(body,/2\. 2차 통계/);assert.match(body,/3\. 3차 원격/);assert.doesNotMatch(body,/1\. 1차/);
+    assert.match(body,/2\. 2차 통계/);assert.match(body,new RegExp('하위 작업 #'+A.openTask+'.*보고함.*HANDOFF_COMPLETE:'+A.openTask));assert.doesNotMatch(body,/하위 작업 #\d+ "하위 작업"/,'done sub-tasks are not listed');assert.match(body,/3\. 3차 원격/);assert.doesNotMatch(body,/1\. 1차/);
     await until(()=>fs.existsSync(path.join(root,'turns.jsonl'))&&/이어가기/.test(fs.readFileSync(path.join(root,'turns.jsonl'),'utf8')),'supervisor ran the resume turn');
     await until(()=>db.prepare("SELECT state FROM deliveries WHERE seq=?").get(first.seq)?.state==='answered','resume turn answered');
     assert.equal(resumes(A.room).length,1,'no duplicate while the room is busy or recently active');
@@ -87,9 +100,10 @@ async function main(){
     await until(()=>db.prepare("SELECT state FROM deliveries WHERE seq=?").get(second.seq)?.state==='answered','second resume answered');
     await sleep(STALL*2+1500);
     assert.equal(resumes(A.room).length,2,'at most two resumes per unit');
-    assert.equal(resumes(B.room).length,0,'a newer user request means the user moved on');
+    const bRes=resumes(B.room);assert.ok(bRes.length>=1&&bRes.every(r=>r.relay_root===newer),'only the newest open unit is resumed: '+JSON.stringify(bRes));
+    assert.ok(resumes(D.room).length>=1,'a newer answered question does not block the older unit');
     assert.equal(resumes(C.room).length,0,'an open question card means the room waits for the user');
-    console.log('Passed: a stalled work unit (open items, nothing running or queued) gets a protected resume turn for its supervisor, at most twice, never after the user moved on or while a question waits.');
+    console.log('Passed: a stalled work unit (open items, nothing running or queued) gets a protected resume turn for its supervisor, at most twice, only the newest unit with open work, not while a question waits, not blocked by stale deliveries, and it names sub-tasks reported but never completed.');
   }finally{
     clearTimeout(killer);
     db.close();hub.kill();await sleep(400);removeTempRoot(root);
