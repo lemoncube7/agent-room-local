@@ -388,7 +388,9 @@ const roomTools=[
   {name:'set_effort',description:'Temporarily adjust your own reasoning effort for the next turn or until the current request finishes (auto-reverts afterward). Respects user min/max bounds and model support; never interrupts the running turn.',
     inputSchema:{type:'object',properties:{effort:{type:'string',enum:['low','medium','high','xhigh','max']},reason:text('Short reason for changing reasoning effort'),scope:{type:'string',enum:['next_turn','until_done']}},required:['effort','reason'],additionalProperties:false}},
   {name:'rotate_session',description:'After this turn ends cleanly, archive your current CLI session and start a fresh session with a structured self-handoff, then automatically continue the same work. Never interrupts the running turn.',
-    inputSchema:{type:'object',properties:{goal:text('Current objective / goal'),done:text('What you already completed and verified'),failed:text('Approaches that failed or should not be repeated'),open:text('Unverified items, open questions, or blockers'),next:text('Exact next action to take in the new session'),reason:text('Short reason for rotating session')},required:['goal','next'],additionalProperties:false}}
+    inputSchema:{type:'object',properties:{goal:text('Current objective / goal'),done:text('What you already completed and verified'),failed:text('Approaches that failed or should not be repeated'),open:text('Unverified items, open questions, or blockers'),next:text('Exact next action to take in the new session'),reason:text('Short reason for rotating session')},required:['goal','next'],additionalProperties:false}},
+  {name:'important',description:'Mark a must-read notice for the user (나) without stopping your work. Use only for critical completion, discovered defects/risks, or design decisions the user must see.',
+    inputSchema:{type:'object',properties:{summary:text('Concise 1-2 sentence summary of why this is must-read for the user')},required:['summary'],additionalProperties:false}}
 ];
 async function invokeRoom(req){
   if(req.id===undefined)return;

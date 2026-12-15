@@ -95,7 +95,7 @@ export default {
         const text=[item.question||'답변을 기다리고 있어요.',item.details||'',Array.isArray(opts)&&opts.length?'보기: '+opts.slice(0,4).join(' / '):''].filter(Boolean).join('\n');
         return sendPush({kind:'question',id:item.id,room:item.room,name:'질문'+(item.name?' · '+item.name:''),text});
       };
-      return handleRoom(request,{...env,onNewReply:sendPush,onNewApproval:item=>sendPush({kind:'approval',id:item.id,room:item.room,name:'허용 요청',text:String(item.name||'에이전트')+' · '+String(item.tool||'승인 대기')}),onNewQuestion:formatQuestionPush,onJobDone:job=>sendPush({kind:'job_done',jobId:job.id,room:job.room,title:job.title})});
+      return handleRoom(request,{...env,onNewReply:sendPush,onNewApproval:item=>sendPush({kind:'approval',id:item.id,room:item.room,name:'허용 요청',text:String(item.name||'에이전트')+' · '+String(item.tool||'승인 대기')}),onNewQuestion:formatQuestionPush,onNewImportant:item=>sendPush({kind:'important',id:item.id,room:item.room,name:'필독'+(item.member_name?' · '+item.member_name:''),text:String(item.summary||'필독 알림')}),onJobDone:job=>sendPush({kind:'job_done',jobId:job.id,room:job.room,title:job.title})});
     }
 
     if(route==='/api/room/setup-check'&&request.method==='GET'){

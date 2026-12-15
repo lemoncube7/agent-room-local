@@ -116,6 +116,7 @@ $files += 'remote-devices-test.cjs'
 $files += 'effort-control-test.cjs'
 $files += 'session-rotate-test.cjs'
 $files += 'question-compose-test.cjs'
+$files += 'important-notice-test.cjs'
 $sourceArchive = Join-Path $stage 'source.tar'
 $files += @(git -C $repo ls-tree -r --name-only $sha -- docs/architecture)
 $files += 'docs/improvement-map.md'
@@ -228,6 +229,8 @@ try {
     Check 'session rotation, self-handoff, and rollback'
     node question-compose-test.cjs
     Check 'question collapse, chat-box reply, and periodic update reminder'
+    node important-notice-test.cjs
+    Check 'important notices MCP, tag guards, restart persistence, and remote scope'
     foreach ($script in 'setup.ps1','start.ps1','update.ps1','build-exe.ps1') {
         $tokens = $null
         $parseErrors = $null

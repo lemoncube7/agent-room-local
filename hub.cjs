@@ -1082,6 +1082,35 @@ function stripRotateSessionTags(text){
   }).trim();
   return {text:cleaned,requests};
 }
+// @arch 03#필독-알림
+function stripImportantTags(text){
+  const summaries=[];
+  const cleaned=splitAgentTagLines(String(text??''),line=>{
+    if(/^ {0,3}>|^(?: {4}|\t)/.test(line))return false;
+    const m=line.trim().match(/^\[\[IMPORTANT:\s*([^\]]+)\]\]$/i);
+    if(!m)return false;
+    const summary=cleanToolText(m[1],400);
+    if(summary)summaries.push(summary);
+    return true;
+  }).trim();
+  return {text:cleaned,summaries};
+}
+function recordImportantNotices(room,member,seq,summaries){
+  if(!Array.isArray(summaries)||!summaries.length)return 0;
+  const now=new Date().toISOString();
+  let added=0;
+  for(const raw of summaries){
+    const summary=cleanToolText(raw,400);
+    if(!summary)continue;
+    const dup=one('SELECT 1 FROM important_notices WHERE room=? AND member=? AND COALESCE(seq,0)=COALESCE(?,0) AND summary=?',room,member,seq||null,summary);
+    if(dup)continue;
+    run('INSERT INTO important_notices(id,room,member,seq,summary,created) VALUES(?,?,?,?,?,?)',
+      randomUUID(),room,member,seq||null,summary,now);
+    added++;
+  }
+  if(added)notifyStateChange();
+  return added;
+}
 function buildSelfHandoffContext(participant,room,handoffJson,input,inputSeq){
   let h;try{h=JSON.parse(handoffJson||'null');}catch{return '';}
   if(!h||typeof h!=='object'||h.status==='awaiting_approval')return '';
@@ -2461,6 +2490,14 @@ function runRoomTool({turn,name,args={}}){
         const res=requestSelfSessionRotation(participant,room,rootSeq,args);
         return {...res,note:'현재 턴이 정상 종료된 뒤 기존 세션을 보관하고 새 세션으로 자동 이어갑니다.'};
       }
+      case 'important':{
+        const t=needTurn();
+        const summary=cleanToolText(args.summary,400);
+        if(!summary)return {ok:false,error:'필독 요약 내용(summary)을 입력해 주세요.'};
+        t.importantSummaries??=[];
+        if(!t.importantSummaries.includes(summary))t.importantSummaries.push(summary);
+        return {ok:true,summary,note:'필독 알림으로 등록됩니다. 작업은 멈추지 않고 계속 진행할 수 있어요.'};
+      }
       default:return {ok:false,error:'Unknown Agent Room tool.'};
     }
   }catch(error){return {ok:false,error:error.message};}
@@ -3714,6 +3751,15 @@ async function cliTurn(participant, prompt, inputSeq){
       }
       if(pendingSessionRotations.has(participant)&&!replyText.trim()&&!discussionReply&&!result.issue)replyText='세션을 교체해 이어서 진행할게요.';
     }
+    const importantSummaries=[...(activeRoomTurns.get(participant)?.importantSummaries||[])];
+    {
+      const imp=stripImportantTags(replyText);
+      replyText=imp.text;
+      if(!discussionReply&&!result.issue&&imp.summaries.length){
+        for(const s of imp.summaries)if(!importantSummaries.includes(s))importantSummaries.push(s);
+      }
+      if(importantSummaries.length&&!replyText.trim()&&!discussionReply&&!result.issue)replyText=importantSummaries[0];
+    }
     const initialEndTag=replyText.match(leadingEndTag);
     if(initialEndTag)replyText=replyText.slice(initialEndTag[0].length).trimStart();
     const called=new Set(), forwarded=new Set(), afterTargets=[], completedTaskIds=new Set();
@@ -3823,6 +3869,7 @@ async function cliTurn(participant, prompt, inputSeq){
           return;
         }
         const seq=storeMessage(row.room,participant,body,root,recipient,shouldNudge?'progress:'+randomUUID():randomUUID());
+        if(importantSummaries.length&&!discussionReply&&!result.issue)recordImportantNotices(row.room,participant,seq,importantSummaries);
         // A [[CONTINUE]] reply is held back (the hub re-runs this agent), but explicit [[CALL:...]] in it must
         // still reach the called agents. Skipping routing here silently dropped those calls.
         if(!shouldNudge||called.size){
@@ -4651,6 +4698,11 @@ function task({action,room,participant,name,text,request,replyTo,after=0,...extr
     if(remoteConfigured()&&!one('SELECT room FROM remote_rooms WHERE room=?',room))throw Error('Remote access is disabled for this room.');
     if(extra.control==='answer_question'||extra.control==='dismiss_question'){
       return resolveAgentQuestion(extra.control,{id:extra.id,room,answer:extra.answer},remoteSource);
+    }
+    if(extra.control==='ack_important'){
+      run('UPDATE important_notices SET acked_at=COALESCE(acked_at,?) WHERE id=? AND room=?',new Date().toISOString(),String(extra.id||''),room);
+      notifyStateChange();
+      return {ok:true};
     }
     if(extra.control==='approval_decide'){
       const item=approvals.get(extra.id);
@@ -6017,6 +6069,10 @@ function state(roomId=null,options={}){
   return {updateReport:readUpdateReport(),questions:all("SELECT q.id,q.room,q.question,q.details,q.options,q.kind,q.created,m.name FROM agent_questions q JOIN members m ON m.id=q.member AND m.room=q.room JOIN rooms r ON r.id=q.room WHERE q.answered IS NULL AND m.state='approved' ORDER BY q.created,q.rowid"),dbIssue:startupDbIssue,deliveryHistory,version,uiStamp:readUiStamp(),openMode:readLauncherMode(),project:readActiveProject(),recentProjects:readRecentProjects(),approvals:[...approvals.values()].filter(item=>item.state==='pending').map(({id,room,name,tool,input,rule,created})=>({id,room,name,tool,input,rule,created})),approvalRules:all('SELECT member,rule FROM approval_rules'),approvalLogs:includeLogs?(scoped?all('SELECT * FROM approval_logs WHERE room=? ORDER BY created DESC LIMIT 100',scoped):all('SELECT * FROM approval_logs ORDER BY created DESC LIMIT 100')):[],limits:readLimits(),serviceStatus:readServiceStatus(),quotaNotices:quotaNotices.filter(n=>(!scoped||(n.rooms||[n.room]).includes(scoped))&&Date.now()-n.at<3600000),ranking:supervise.decorate(all('SELECT room,enabled,mode,main_member,judge_provider,judge_model,judge_effort,judge_prompt FROM room_ranking'),messages),replyPlans,remoteConfigured:remoteConfigured(),directSeenAt,appSettings:readAppSettings(),cliSetup:cliSetupState(),gitBash:gitBashState(),restartRecovery:restartRecovery.at?{at:restartRecovery.at,items:restartRecovery.items.map(({seq,member})=>{const d=one('SELECT state FROM deliveries WHERE seq=? AND member=?',seq,member)?.state||'';return {seq,name:one('SELECT name FROM members WHERE id=?',member)?.name||'에이전트',status:d==='answered'?'done':['failed','start_failed','retracted'].includes(d)?'failed':['queued','working','submitting','accepted','uncertain'].includes(d)?'running':'done'};})}:null,remoteShareAll:Boolean(one('SELECT share_all FROM remote_options LIMIT 1')?.share_all),remoteRooms:selectedRemoteRooms(),remoteSync:remoteSyncState(),mesh:getMeshStatus(),taskCopies:brief?[]:handoff.copies(scoped),tasks:tasksForState(handoff.list(scoped),brief),jobs:jobsForState(scoped,brief),...(brief?{brief:true}:{}),updateStatus:updateProgress.detail||null,updateProgress,rooms:all('SELECT rooms.*,m.latest_incoming_seq FROM rooms LEFT JOIN (SELECT room,MAX(seq) AS last_seq,MAX(CASE WHEN author<>\'human:\'||room AND author NOT LIKE \'system:%\' AND retracted=0 AND request NOT LIKE \'receipt:%\' AND request NOT LIKE \'interim:%\' AND request NOT LIKE \'progress:%\' AND request NOT LIKE \'coord:%\' AND request NOT LIKE \'coord-summary:%\' THEN seq END) AS latest_incoming_seq FROM messages GROUP BY room) m ON m.room=rooms.id ORDER BY COALESCE(m.last_seq,0) DESC, rooms.rowid DESC').map(room=>({...room,default_workspace:isDefaultRoomWorkspace(room)})),
     sharedRooms:sharedRoomState(),
     effortLogs:scoped?all('SELECT * FROM effort_logs WHERE room=? ORDER BY id DESC LIMIT 30',scoped):all('SELECT * FROM effort_logs ORDER BY id DESC LIMIT 30'),
+    importantNotices:[
+      ...all("SELECT n.id,n.room,r.name AS room_name,n.member,m.name AS member_name,n.seq,n.summary,n.created,n.acked_at FROM important_notices n LEFT JOIN rooms r ON r.id=n.room LEFT JOIN members m ON m.id=n.member WHERE n.acked_at IS NULL ORDER BY n.created DESC"),
+      ...all("SELECT n.id,n.room,r.name AS room_name,n.member,m.name AS member_name,n.seq,n.summary,n.created,n.acked_at FROM important_notices n LEFT JOIN rooms r ON r.id=n.room LEFT JOIN members m ON m.id=n.member WHERE n.acked_at IS NOT NULL ORDER BY n.acked_at DESC LIMIT 30")
+    ],
     members,
     messages,
     hasMoreMessages,
@@ -6634,6 +6690,7 @@ const server=http.createServer(async(req,res)=>{
         desktops:publicDesktopStatus(current.mesh,shares,current.tasks),
         members:current.members.filter(m=>shares.has(m.room)&&m.state!=='disconnected').map(({id,room,name,state,provider,model,paused,busy,progress,conflict,cliError,effort,role,parent})=>({id,room,name,state,provider,model,paused,busy,progress,conflict,cliError,effort,role,parent})),
         questions:current.questions.filter(q=>shares.has(q.room)),
+        importantNotices:(current.importantNotices||[]).filter(n=>shares.has(n.room)&&(!n.seq||n.seq>shares.get(n.room))),
         approvals:current.approvals.filter(a=>shares.has(a.room)).map(({id,room,name,tool,input,created})=>({id,room,name,tool,input:String(input||'').slice(0,800),created})),
         ranking:current.ranking.filter(r=>shares.has(r.room)).map(({room,enabled,mode,main_member})=>({room,enabled,mode,main_member})),
         workModes:current.rooms.filter(r=>shares.has(r.id)).map(({id,work_mode})=>({room:id,workMode:work_mode==='chat'?'chat':'dev'}))
@@ -7228,6 +7285,12 @@ const server=http.createServer(async(req,res)=>{
       else if(args.action==='answer_question'||args.action==='dismiss_question'){
         if(!isLocalSession&&!selectedRemoteRooms().some(entry=>entry.room===args.room))return res.writeHead(403).end();
         result=resolveAgentQuestion(args.action,{id:args.id,room:args.room,answer:args.answer??args.text},isLocalSession?null:'direct');
+      }
+      else if(args.action==='ack_important'){
+        if(!isLocalSession&&!selectedRemoteRooms().some(entry=>entry.room===args.room))return res.writeHead(403).end();
+        run('UPDATE important_notices SET acked_at=COALESCE(acked_at,?) WHERE id=? AND room=?',new Date().toISOString(),String(args.id||''),args.room);
+        notifyStateChange();
+        result={ok:true};
       }
       else if(args.action==='list_session_history'){
         if(!isLocalSession)return res.writeHead(403).end();

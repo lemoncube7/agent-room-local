@@ -295,6 +295,7 @@ body:not(.agents-hidden){grid-template-columns:clamp(170px,18vw,230px) minmax(0,
    <button id="mobile-rooms" class="mob-only mob-icon" type="button" aria-pressed="false" aria-label="방 목록">☰</button>
    <div class="room-heading"><h2 id="title">방을 선택하세요</h2><span id="conn" class="pill" role="status"><i></i>연결 중</span></div>
    <div class="head-actions">
+    <button id="remote-important-btn" type="button" hidden title="필독 알림" aria-label="필독 알림" style="min-width:34px;padding:4px 9px">📌 <span id="remote-important-count">0</span></button>
     <button id="remote-help-btn" type="button" title="원격 사용법" aria-label="원격 사용법" style="min-width:34px;padding:4px 9px">?</button>
     <button id="remote-settings-btn" type="button" title="방 설정 (답하는 방식)" aria-label="방 설정" style="min-width:34px;padding:4px 9px">⚙</button>
    </div>
@@ -314,6 +315,7 @@ body:not(.agents-hidden){grid-template-columns:clamp(170px,18vw,230px) minmax(0,
  <dialog id="remote-settings-dialog"><div class="rhelp-head"><h2>방 설정</h2><button id="remote-settings-close" type="button" aria-label="닫기">✕</button></div><h3 class="rset-h">PC 설정</h3><p class="rset-note">이 방의 설정이에요. PC로 전달되며 PC가 켜져 있어야 적용됩니다.</p><div class="rset-body"><form id="remote-room-name-form"><label>방 이름<input name="name" required maxlength="70"></label><button type="submit">이름 저장</button></form><label id="mode-sel-wrap">응답 방식 (답하는 방식)<select id="mode-sel" aria-label="답하는 방식"><option value="broadcast">자유 · 동시 응답</option><option value="ranking">자동 · 담당 정하기</option><option value="hierarchy">계층형 · 메인→하위</option><option value="supervised">관리자형 · 결과 검증</option></select></label><label id="main-sel-wrap" hidden>메인 에이전트<select id="main-sel" aria-label="메인 에이전트"></select></label><label id="work-wrap" hidden>작업 방식<select id="work-sel" aria-label="작업 방식"><option value="chat">대화 · 파일을 고치지 않음</option><option value="dev">개발 · 파일 수정 허용</option></select></label></div></dialog>
  <dialog id="remote-device-settings-dialog" aria-labelledby="remote-device-settings-title"><div class="rhelp-head"><h2 id="remote-device-settings-title">기기 설정</h2><button id="remote-device-settings-close" type="button" aria-label="닫기">✕</button></div><p class="rset-note">설정은 이 브라우저에만 저장돼요.</p><div class="rset-body" id="device-settings"><label>테마<select id="dev-theme"><option value="dark">다크</option><option value="midnight">블랙</option><option value="light">라이트</option></select></label><label>글자 크기<select id="dev-font"><option value="small">작게</option><option value="normal">보통</option><option value="large">크게</option></select></label><label class="rset-check"><input type="checkbox" id="dev-enter"> 엔터 키로 보내기 (줄바꿈은 Shift+엔터)</label><label class="rset-check"><input type="checkbox" id="dev-vibrate"> 알림이 올 때 진동</label><button id="dev-notify" type="button">알림: 꺼짐</button><button id="dev-notify-test" type="button">시험 알림 보내기</button></div><form id="direct-form"><h3>직접 연결</h3><p>같은 네트워크에서는 PC에 직접 연결하고, 외부에서는 사이트를 경유합니다.</p><label for="direct-url">PC에서 발급한 LAN 링크</label><input id="direct-url" type="password" autocomplete="off" spellcheck="false" required placeholder="접속 키가 포함된 링크 붙여넣기"><div class="actions"><button type="submit">링크 저장</button><button type="button" id="direct-remove">연결 해제</button></div><p id="direct-feedback" role="status"></p></form><details id="net-log-box"><summary>연결 기록 (인터넷이 바뀔 때 · 직결 성공/실패)</summary><p class="rset-note">이 휴대폰에만 최근 100건을 저장해요. 직결이 자주 끊기면 복사해서 개발자에게 보여 주세요. 접속 키는 기록하지 않습니다.</p><pre id="net-log" style="max-height:30vh;overflow:auto;font-size:11px;white-space:pre-wrap;margin:6px 0"></pre><div class="actions"><button type="button" id="net-log-copy">복사</button><button type="button" id="net-log-clear">지우기</button></div></details></dialog>
  <dialog id="remote-agent-dialog"><form id="remote-agent-form"><div class="rhelp-head"><h2 id="remote-agent-title">에이전트 설정</h2><button id="remote-agent-close" type="button" aria-label="닫기">✕</button></div><label id="remote-agent-provider-wrap">CLI 종류<select name="provider"><option value="codex">Codex</option><option value="claude">Claude Code</option><option value="agy">Antigravity</option></select></label><label>이름<input name="name" maxlength="120" required></label><label>모델<input name="model" maxlength="120" placeholder="비우면 제공자 기본 모델"></label><label>추론 강도<select name="effort"><option value="">기본</option><option value="low">낮음</option><option value="medium">보통</option><option value="high">높음</option><option value="xhigh">매우 높음</option><option value="max">최대</option></select></label><label>역할<input name="role" maxlength="120"></label><label>권한<select name="permission"><option value="read">1단계 · 읽기 전용</option><option value="dev">2단계 · 개발 (프로젝트 내)</option><option value="dev_net">2단계+ · 개발+네트워크</option><option value="full">3단계 · 전체 허용</option></select></label><label>상위 에이전트 (부모·서브에이전트)<select name="parent"><option value="">없음 (독립 에이전트)</option></select></label><button type="submit">저장</button></form></dialog>
+ <dialog id="remote-important-dialog"><div class="rhelp-head"><h2>필독 알림</h2><button id="remote-important-close" type="button" aria-label="닫기">✕</button></div><div id="remote-important-list" style="display:grid;gap:8px;max-height:60dvh;overflow:auto"></div></dialog>
  <dialog id="remote-help-dialog"><div class="rhelp-head"><h2>원격 사용법</h2><button id="remote-help-close" type="button" aria-label="닫기">✕</button></div><div class="rhelp-list"><div class="rhelp-item"><strong>1. 좌우 슬라이드 제스처</strong>채팅 화면에서 <b>오른쪽으로 밀면 방 목록</b>, <b>왼쪽으로 밀면 에이전트 패널</b>이 열립니다. 상단 <b>에이전트</b> 버튼으로도 열 수 있어요.</div><div class="rhelp-item"><strong>2. PC와 자동 동기화 · 오프라인 대기</strong>PC가 켜져 있으면 바로 전달되고, 꺼져 있어도 이전 대화는 캐시로 바로 보이며 보낸 메시지는 PC가 켜질 때 처리됩니다.</div><div class="rhelp-item"><strong>3. 빠른 명령어 (/)</strong>입력창에 <b>/방목록</b>, <b>/에이전트</b>, <b>/테마</b>, <b>/새로고침</b>, <b>/도움말</b>을 입력해 바로 실행할 수 있습니다.</div><div class="rhelp-item"><strong>4. 앱처럼 쓰기</strong>브라우저 메뉴에서 <b>홈 화면에 추가</b>를 누르면 모바일 앱처럼 전체 화면으로 쓸 수 있습니다.</div></div></dialog>
  <nav id="mobile-nav" aria-label="화면 전환">
   <button id="mobile-chat" type="button" aria-pressed="true">채팅</button>
@@ -481,7 +483,56 @@ async function decideRemoteQuestion(item,control,text){
   if(accepted&&activeQuestion?.id===item.id)cancelRemoteQuestion();
  }finally{questionSending.delete(item.id);syncQuestionControls();}
 }
+const remoteImportantBtn=document.querySelector('#remote-important-btn');
+const remoteImportantCount=document.querySelector('#remote-important-count');
+const remoteImportantDialog=document.querySelector('#remote-important-dialog');
+const remoteImportantList=document.querySelector('#remote-important-list');
+let importantRenderKeyRemote='';
+function renderRemoteImportant(){
+ const items=Array.isArray(lastSnap?.importantNotices)?lastSnap.importantNotices:[];
+ const visible=items.filter(n=>!optimisticHidden.has('imp:'+n.id));
+ const unacked=visible.filter(n=>!n.acked_at);
+ if(remoteImportantBtn&&remoteImportantCount){
+  remoteImportantBtn.hidden=!visible.length;
+  remoteImportantCount.textContent=String(unacked.length);
+  remoteImportantBtn.style.color=unacked.length?'#ffd08a':'';
+ }
+ if(!remoteImportantDialog?.open)return;
+ const key=JSON.stringify(visible.map(n=>[n.id,n.acked_at]));
+ if(key===importantRenderKeyRemote)return;
+ importantRenderKeyRemote=key;
+ if(!visible.length){remoteImportantList.replaceChildren(el('small','등록된 필독 알림이 없어요.'));return;}
+ remoteImportantList.replaceChildren(...visible.map(item=>{
+  const card=document.createElement('div');
+  card.style.cssText='border:1px solid var(--line);border-radius:10px;padding:10px;display:grid;gap:6px;background:var(--raised);font-size:13px;'+(item.acked_at?'opacity:0.7':'border-color:#ffd08a');
+  const head=document.createElement('div');
+  head.style.cssText='display:flex;align-items:center;gap:6px;flex-wrap:wrap';
+  head.append(el('strong',(item.acked_at?'✓ ':'📌 ')+(item.room_name||'방')+' · '+(item.member_name||'에이전트')),el('small',new Date(item.created).toLocaleString()));
+  const acts=document.createElement('div');
+  acts.style.cssText='display:flex;gap:6px;margin-left:auto';
+  if(item.seq){
+   const go=el('button','원문');go.type='button';
+   go.onclick=()=>{
+    remoteImportantDialog.close();
+    if(item.room&&typeof selectRoom==='function'&&selected!==item.room)selectRoom(item.room);
+    setTimeout(()=>{const t=document.querySelector('[data-seq="'+item.seq+'"]');if(t)t.scrollIntoView({behavior:'smooth',block:'center'});},200);
+   };
+   acts.append(go);
+  }
+  if(!item.acked_at){
+   const ack=el('button','확인');ack.type='button';
+   ack.onclick=async()=>{ack.disabled=true;await sendControl({control:'ack_important',room:item.room,id_target:item.id});renderRemoteImportant();};
+   acts.append(ack);
+  }
+  head.append(acts);
+  card.append(head,el('div',item.summary));
+  return card;
+ }));
+}
+if(remoteImportantBtn)remoteImportantBtn.onclick=()=>{importantRenderKeyRemote='';remoteImportantDialog.showModal();renderRemoteImportant();};
+document.querySelector('#remote-important-close')?.addEventListener('click',()=>remoteImportantDialog.close());
 function renderRemoteQuestions(){
+ renderRemoteImportant();
  const items=Array.isArray(lastSnap?.questions)?lastSnap.questions:[];
  const roomNames=new Map(lastRooms.map(room=>[room.id,room.name]));
  if(activeQuestion&&Array.isArray(lastSnap?.questions)&&

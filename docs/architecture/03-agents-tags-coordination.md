@@ -534,6 +534,11 @@ stateDiagram-v2
 - 에이전트 설정 창(`#agent-dialog`)의 `세션 이력` 버튼(`#session-history-dialog`)에서 `list_session_history`로 현재 세션과 `session_history`에 보관된 이전 세션(인계 메시지 `goal`/`done`/`failed`/`open`/`next`, 교체 사유, 보관 시각, 누적 사용량)을 조회할 수 있습니다.
 - `restore_session`은 매번 사용자 확인/승인(`confirmed: true` 또는 `rest:` 승인 카드)을 거쳐 실행되며, 복귀 직전 현재 활성 `thread`도 `session_history`에 먼저 보관해 현재 세션이 유실되지 않도록 합니다. 검사: `session-rotate-test.cjs`.
 
+## 필독 알림
+- 에이전트는 `room` MCP 도구 `important(summary)` 또는 단독 줄 폴백 태그 `[[IMPORTANT: 내용]]`으로 사용자가 꼭 봐야 하는 필독 알림을 등록할 수 있습니다. 코드 블록·인용문(`>`) 안의 태그는 무시되며, 필독 등록만으로 에이전트 실행을 멈추지(`WAIT`) 않습니다.
+- `important_notices` 테이블에 `seq`·요약·생성/확인 시각(`acked_at`)을 보관해 허브 재시작 후에도 미확인 상태와 확인 이력을 유지합니다.
+- PC(`index.html`)·직접 연결(`/api/room/direct`)·원격 사이트(`remote-sync.cjs`, `remote-site/handler.mjs`, `worker.mjs`, `page.html`) 상단에 미확인 개수를 표시하고 최초 1회 알림을 보내며, 클릭 시 해당 방·원문 메시지로 이동하고 `ack_important`로 확인 처리합니다. 원격 공유 범위(`remote_rooms`, `since`)를 준수합니다. 검사: `important-notice-test.cjs`.
+
 ## 변경 기록
 
 - 2026-12-10 · **판정 AI의 작업 단위 초안** — 자동 순위 판정의 선택적 workItems로 공개 개발 요청의 체크리스트를 첫 턴 전에 연다. 참여 순위가 양수인 담당자만 제안할 수 있으며 배정·권한은 바꾸지 않는다. 첫 담당 턴에서 원문과 체크리스트를 대조하고, 근거가 비어 있는 완료는 카드에 별도 경고한다. (파일: hub.cjs, work-unit-test.cjs) · 요청 #6870

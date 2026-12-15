@@ -91,6 +91,7 @@ async function main(){
         updateProgress:state.updateProgress?.phase==='running'?{phase:'running'}:null,
         members:(state.members||[]).filter(m=>allowed.has(m.room)&&m.state!=='disconnected').map(({id,room,name,state:st,provider,model,paused,busy,progress,conflict,cliError,effort,role,parent,permission,permission_profile})=>({id,room,name,state:st,provider,model,paused,busy,progress,conflict,cliError,effort,role,parent,permission:permission||permission_profile||'dev'})),
         questions:(state.questions||[]).filter(q=>allowed.has(q.room)),
+        importantNotices:(state.importantNotices||[]).filter(n=>allowed.has(n.room)&&(!n.seq||n.seq>selection.find(x=>x.room===n.room).since)),
         approvals:(state.approvals||[]).filter(a=>allowed.has(a.room)).map(({id,room,name,tool,input,rule,created})=>({id,room,name,tool,input:String(input||'').slice(0,800),rule:rule||null,created})),
         // 원격 작업 카드 격자는 협업 작업(jobs)과 일반 작업 카드(tasks)를 함께 그린다(seq 6174). 끝난 카드는 24시간까지만 보낸다.
         tasks:(state.tasks||[]).filter(t=>allowed.has(t.room)&&(t.status!=='done'||Date.now()-Date.parse(t.updated||0)<86400000)).slice(-60)
@@ -112,7 +113,7 @@ async function main(){
       const messages=state.messages.filter(m=>allowed.has(m.room)&&m.seq>floors.get(m.room));
       const syncKey=JSON.stringify({rooms,snapshot});
       const stateChanged=syncKey!==lastSyncKey;
-      const urgentKey=JSON.stringify([snapshot.approvals,snapshot.questions,snapshot.controlResults]);
+      const urgentKey=JSON.stringify([snapshot.approvals,snapshot.questions,snapshot.importantNotices,snapshot.controlResults]);
       const urgentChanged=urgentKey!==lastUrgentKey;
       const anyBusy=snapshot.members.some(m=>m.busy)||snapshot.approvals.length>0;
       // While the phone is talking to the PC directly (seen in the last 30s), the Site is only a backup:
@@ -148,7 +149,7 @@ async function main(){
             let ok=false;
             if(ctrl.control==='create'||allowed.has(command.room)){
               try{
-                const allowedControls=['approval_decide','retry_agent','pause_agent','room_ranking','create','rename_room','edit_agent','set_work_mode','answer_question','dismiss_question','new_agent','set_agent_parent'];
+                const allowedControls=['approval_decide','retry_agent','pause_agent','room_ranking','create','rename_room','edit_agent','set_work_mode','answer_question','dismiss_question','ack_important','new_agent','set_agent_parent'];
                 if(!allowedControls.includes(ctrl.control))throw Object.assign(Error('Unsupported control'),{status:400});
                 const {control,name,id,answer,allow,always,participant,paused,enabled,mode,mainMember,model,effort,role,workMode,provider,parent,permission}=ctrl;
                 const result=await request(hub.url+'/tool',post({Authorization:'Bearer '+hub.token},{action:'remote_control',room:command.room,control,name,id,answer,allow,always,participant,paused,enabled,mode,mainMember,model,effort,role,workMode,provider,parent,permission,request:command.id}));
