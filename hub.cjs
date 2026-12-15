@@ -3277,7 +3277,7 @@ async function cliTurn(participant, prompt, inputSeq){
     const contextHistory=session.thread?[]:all("SELECT messages.seq,messages.created,messages.remote_source,members.name,messages.body FROM messages JOIN members ON members.id=messages.author WHERE messages.room=? AND (messages.recipient IS NULL OR messages.recipient=? OR messages.author=?) AND messages.retracted=0 AND messages.request NOT LIKE 'receipt:%' AND messages.seq<>? ORDER BY messages.seq DESC LIMIT 12",row.room,participant,participant,inputSeq??0).reverse().filter(item=>!receivedSeqs.has(item.seq));
     const alert=inputSeq?one('SELECT task,revision FROM handoff_alerts WHERE seq=?',inputSeq):null;
     const verificationAlert=alert&&input?.body.startsWith('작업 #'+alert.task+' 위임 요청: [검증 요청] ');
-    const handoffPolicy=verificationAlert?' This is a verification request for a task you already have permission to verify. Verify the result. If it meets the criteria, put [[HANDOFF_COMPLETE:'+alert.task+']] at the start of your reply and report what you verified.':alert?' This turn is a task handoff notification. Before doing work, reply exactly [[HANDOFF_ACCEPT]] to accept, or [[HANDOFF_DECLINE]] to decline. Use only that control line.':'';
+    const handoffPolicy=verificationAlert?' This is a verification request for a task you already have permission to verify. Verify the result. If it meets the criteria, put [[HANDOFF_COMPLETE:'+alert.task+']] at the start of your reply and report what you verified.'+parentReturnNote(alert.task,participant):alert?' This turn is a task handoff notification. Before doing work, reply exactly [[HANDOFF_ACCEPT]] to accept, or [[HANDOFF_DECLINE]] to decline. Use only that control line.':'';
     const ago=created=>{const m=Math.max(0,Math.round((Date.now()-Date.parse(created))/60000));return !Number.isFinite(m)?undefined:m<1?'just now':m<60?m+'m ago':m<1440?Math.floor(m/60)+'h ago':Math.floor(m/1440)+'d ago';};
     // 최신 1개만 넉넉히, 나머지는 600자로 자르고 전문은 read_messages로 읽게 한다(매 턴 프롬프트 축소).
     // 최신 메시지와 직전 발언은 넉넉한 한도(6000자)로 자르고, 오래된 맥락은 1500자로 자른다. 잘리면 전문 읽기 안내가 붙는다.
@@ -5316,6 +5316,70 @@ function escalateCascade(room,rootSeq,fromMember,reason,detail,excludeIds=[]){
     rootSeq,room,fromMember,target.id,fromPool,target.pool,reason,seq,new Date().toISOString());
   return target;
 }
+// @arch 03#작업-이어가기
+// A work unit with open items can stop with nobody running and nothing queued: the supervisor answered a sub-task's
+// verification request (#7874, relay_root = that request) and the reply never led back to the parent #7839, so
+// the remaining two phases sat untouched until the user asked (#7877). When a room is quiet, give the unit's
+// supervisor one protected turn to continue; never while a turn runs, something is queued, the user has to answer
+// or approve, the target is out of quota, or the user has already moved on to a newer request. At most twice per unit.
+const UNIT_STALL_MS=Number(process.env.AGENT_ROOM_UNIT_STALL_MS)||5*60*1000, UNIT_RESUME_MAX=2;
+db.exec('CREATE TABLE IF NOT EXISTS unit_resumes(seq INTEGER PRIMARY KEY, count INTEGER NOT NULL, last_at TEXT NOT NULL, last_msg INTEGER)');
+// After verifying a delegated sub-task, the supervisor must go back to the parent request: the verification turn's
+// reply hangs off the verification message, not the parent, so nothing else brings it back (#7874 → #7839).
+function parentReturnNote(taskId,participant){
+  try{
+    const task=one('SELECT job_seq FROM handoff_tasks WHERE id=?',taskId);
+    const unit=task?.job_seq?one('SELECT * FROM work_units WHERE seq=? AND closed_at IS NULL',task.job_seq):null;
+    if(!unit)return '';
+    const open=unitItems(unit).map((i,k)=>({...i,n:k+1})).filter(i=>i.state==='open');
+    if(!open.length)return '';
+    const running=all("SELECT id FROM handoff_tasks WHERE job_seq=? AND id<>? AND status NOT IN ('done','cancelled','declined')",unit.seq,taskId).map(t=>'#'+t.id);
+    return ' This task belongs to parent request #'+unit.seq+', which still has open items: '+open.map(i=>i.n+'. '+String(i.text).slice(0,80)).join(' / ')+'. After the verification, '+(running.length?'other sub-tasks ('+running.join(', ')+') are still open: wait for them (finish wait) unless an open item does not depend on them.':'go back to #'+unit.seq+' in this same turn: continue the next open item or delegate it, and check_item/close_work on that request.');
+  }catch{return '';}
+}
+function unitSupervisor(unit){
+  const ok=id=>id&&one("SELECT 1 FROM members m JOIN cli_sessions c ON c.member=m.id WHERE m.id=? AND m.room=? AND m.state='approved'",id,unit.room);
+  const task=one("SELECT verifier FROM handoff_tasks WHERE job_seq=? AND verifier IS NOT NULL ORDER BY id DESC LIMIT 1",unit.seq);
+  if(ok(task?.verifier))return task.verifier;
+  const lead=one("SELECT m.author FROM messages m JOIN members mem ON mem.id=m.author WHERE m.relay_root=? AND m.retracted=0 AND mem.parent IS NULL AND m.author NOT LIKE 'human:%' AND m.author NOT LIKE 'system:%' AND m.request NOT LIKE 'interim:%' ORDER BY (m.request LIKE 'delegation:%') DESC, m.seq DESC LIMIT 1",unit.seq);
+  return ok(lead?.author)?lead.author:null;
+}
+function stalledUnitReason(unit,now=Date.now()){
+  const open=unitItems(unit).filter(i=>i.state==='open');
+  if(!open.length)return 'no open items';
+  if(unit.kind==='meeting')return 'meeting';
+  if(now-Date.parse(unit.created||0)>24*3600000)return 'old';
+  if(['pending','rejected'].includes(readReview(unit)?.state))return 'review';
+  if(one("SELECT 1 FROM messages WHERE room=? AND seq>? AND author=? AND recipient IS NULL AND retracted=0",unit.room,unit.seq,'human:'+unit.room))return 'user moved on';
+  if(one("SELECT 1 FROM deliveries d JOIN messages m ON m.seq=d.seq WHERE m.room=? AND d.state IN ('queued','submitting','working','accepted','ranking','coordination_wait','coordination_speaking','coordination_done') LIMIT 1",unit.room))return 'active delivery';
+  if(all("SELECT id FROM members WHERE room=?",unit.room).some(m=>cliBusy.has(m.id)))return 'agent busy';
+  if(one("SELECT 1 FROM agent_questions WHERE room=? AND answered IS NULL LIMIT 1",unit.room))return 'question';
+  if([...approvals.values()].some(a=>a.room===unit.room&&a.state==='pending'))return 'approval';
+  if(one("SELECT 1 FROM reply_plans WHERE room=? AND state IN ('coordinating','opinions','ranking') LIMIT 1",unit.room))return 'coordination';
+  const last=one('SELECT MAX(created) AS at FROM messages WHERE room=?',unit.room)?.at;
+  if(last&&now-Date.parse(last)<UNIT_STALL_MS)return 'recent activity';
+  const done=one('SELECT count,last_at FROM unit_resumes WHERE seq=?',unit.seq);
+  if(done&&done.count>=UNIT_RESUME_MAX)return 'resume limit';
+  if(done&&now-Date.parse(done.last_at)<UNIT_STALL_MS)return 'recently resumed';
+  return null;
+}
+function checkStalledUnits(now=Date.now()){
+  for(const unit of all("SELECT * FROM work_units WHERE closed_at IS NULL AND kind<>'meeting'")){
+    if(stalledUnitReason(unit,now))continue;
+    const target=unitSupervisor(unit);
+    if(!target||one('SELECT paused FROM members WHERE id=?',target)?.paused||quotaExhausted(target)||(cliCooldown.get(target)||0)>Date.now())continue;
+    const n=(one('SELECT count FROM unit_resumes WHERE seq=?',unit.seq)?.count||0)+1;
+    const items=unitItems(unit).map((i,k)=>({...i,n:k+1})).filter(i=>i.state==='open');
+    const request=String(one('SELECT body FROM messages WHERE seq=?',unit.seq)?.body||'').replace(/\s+/g,' ').trim();
+    const body=['[작업 #'+unit.seq+' 이어가기 · '+n+'/'+UNIT_RESUME_MAX+'] 남은 항목이 '+items.length+'개인데 진행 중인 턴도 대기도 없어 멈춘 것 같아요.',
+      '요청: '+(request.length>200?request.slice(0,200)+'… (전문은 read_room seq '+unit.seq+')':request),
+      '남은 항목:',...items.map(i=>i.n+'. '+i.text),
+      '이어서 하세요(필요하면 delegate). 누군가의 결과를 기다리는 중이면 finish wait로 이유를 남기고, 할 수 없는 항목은 check_item dropped로 사유를 적고, 다 끝나면 close_work 하세요.'].join('\n');
+    const seq=queueStepTurn(unit.room,stepAuthor(unit.room,'resume','작업 이어가기'),body,unit.seq,target,'unit-resume:'+unit.seq+':'+n);
+    run('INSERT INTO unit_resumes(seq,count,last_at,last_msg) VALUES(?,?,?,?) ON CONFLICT(seq) DO UPDATE SET count=excluded.count,last_at=excluded.last_at,last_msg=excluded.last_msg',unit.seq,n,new Date(now).toISOString(),seq);
+  }
+}
+setInterval(()=>{try{checkStalledUnits();}catch(error){console.error('stalled unit check failed',error.message);}},Number(process.env.AGENT_ROOM_UNIT_STALL_CHECK_MS)||60000).unref();
 setInterval(()=>{try{checkStalledReviews();}catch(error){console.error('cross review check failed',error.message);}},Number(process.env.AGENT_ROOM_REVIEW_CHECK_MS)||60000).unref();
 // A room's project is often the folder that holds the repo (E:\agentroomfolder → agent-room-release). Docs live in
 // the repo, so when the project itself has no docs/architecture, use the one child folder that does.
@@ -5730,7 +5794,7 @@ function dispatchQueuedTurns(){
   const isWake=row=>row.request.startsWith('wait-wake:');
   // Cross review requests and their notes back must run as their own turn: merged into chat or pushed aside by a newer
   // message they became context_only and the unit closed with "no verdict" (솔's review of v1.0.129).
-  const isReview=row=>/^unit-review(?:-back)?:/.test(row.request);
+  const isReview=row=>/^unit-(?:review(?:-back)?|resume):/.test(row.request);
   const isCascade=row=>/^unit-cascade:/.test(row.request);
   const isMeetingOpinion=row=>Boolean(one("SELECT 1 FROM reply_plans WHERE seq=? AND state='opinions' AND coordinate_mode='discuss'",row.seq));
   const isCoordSummary=row=>String(row.request||'').startsWith('coord-summary:');

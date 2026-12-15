@@ -108,6 +108,7 @@ $files += 'shared-sync-test.cjs'
 $files += 'insights-and-recovery-test.cjs'
 $files += 'model-stats-test.cjs'
 $files += 'meeting-participants-test.cjs'
+$files += 'unit-resume-test.cjs'
 $sourceArchive = Join-Path $stage 'source.tar'
 $files += @(git -C $repo ls-tree -r --name-only $sha -- docs/architecture)
 $files += 'docs/improvement-map.md'
@@ -200,6 +201,8 @@ try {
     Check 'shared sync outbox quarantine test'
     node model-stats-test.cjs
     Check 'model stats use the model each turn ran on'
+    node unit-resume-test.cjs
+    Check 'stalled work units resume once their room is quiet'
     node meeting-participants-test.cjs
     Check 'family-scoped meetings include every named family'
     node insights-and-recovery-test.cjs
