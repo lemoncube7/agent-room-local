@@ -157,8 +157,8 @@ function recommendModels(models) {
     } : null;
   };
   const coding = pick(
-    m => (m.passRatePct ?? 50) * 1.0 + (m.reviewPassPct ?? 70) * 0.5 - (m.interventionRatePct ?? 0) * 0.5 + (m.quotaPct ?? 50) * 0.15,
-    m => `성공률 ${m.passRatePct ?? '-'}% · 개입률 ${m.interventionRatePct ?? 0}% · 한도 ${m.quotaPct ?? '-'}%`
+    m => (m.passRatePct ?? 50) * 1.0 + (m.reviewPassPct ?? 70) * 0.5 - Math.min(m.interventionRatePct ?? 0, 100) * 0.5 + (m.quotaPct ?? 50) * 0.15,
+    m => `성공률 ${m.passRatePct ?? '-'}% · 100턴당 개입 ${m.interventionRatePct ?? 0} · 한도 ${m.quotaPct ?? '-'}%`
   );
   const review = pick(
     m => (m.reviewPassPct ?? m.passRatePct ?? 50) * 1.1 - (m.failRatePct ?? 0) * 0.8 + (m.quotaPct ?? 50) * 0.2,
@@ -249,6 +249,7 @@ function modelEfficiency(db, roomId = null, options = {}) {
       avgSeconds: e.durationN ? Math.round(e.durationSum / e.durationN / 1000) : null,
       reviewPassPct: pct(e.reviewPass, e.reviewPass + e.reviewReject),
       cacheHitPct: (e.inputTokens + e.cachedTokens) > 0 ? Math.round((e.cachedTokens / (e.inputTokens + e.cachedTokens)) * 100) : null,
+      // 100턴당 개입 횟수: 승인은 한 턴에 여러 번 나올 수 있어 100을 넘을 수 있다(비율이 아님). 추천 점수에서는 100으로 자른다.
       interventionRatePct: pct(e.userInterventions, e.turns),
       quotaPct: q ? q.minRemainingPct : null,
       quotaConfidence: q ? q.confidence : null,
