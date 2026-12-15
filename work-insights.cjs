@@ -165,12 +165,19 @@ function recommendModels(models) {
       .map(m => ({ m, t: m.byTaskType?.[type] }))
       .filter(({ m, t }) => t && t.turns >= 5 && (m.quotaPct == null || m.quotaPct > 0));
     if (!pool.length) {
-      byTaskType[type] = { status: 'insufficient_sample', message: '표본 부족 · 사용자 선택 유지', model: null, turns: 0 };
+      const maxTurns = arr.reduce((mx, m) => Math.max(mx, m.byTaskType?.[type]?.turns || 0), 0);
+      byTaskType[type] = {
+        status: 'insufficient_sample',
+        message: maxTurns ? `표본 부족 (${maxTurns}/5턴) · 사용자 선택 유지` : '표본 부족 · 사용자 선택 유지',
+        model: null,
+        turns: maxTurns
+      };
       continue;
     }
     pool.sort((a, b) => {
-      const sa = (a.t.passRatePct ?? 50) - (a.t.reworkRatePct ?? 0) * 0.5 - Math.min(a.m.interventionRatePct ?? 0, 100) * 0.35 + (a.m.quotaPct ?? 50) * 0.15;
-      const sb = (b.t.passRatePct ?? 50) - (b.t.reworkRatePct ?? 0) * 0.5 - Math.min(b.m.interventionRatePct ?? 0, 100) * 0.35 + (b.m.quotaPct ?? 50) * 0.15;
+      const lightPen = x => (type === 'light' ? Math.min(x.t.avgSeconds ?? 30, 120) * 0.15 : 0);
+      const sa = (a.t.passRatePct ?? 50) - (a.t.reworkRatePct ?? 0) * 0.5 - Math.min(a.m.interventionRatePct ?? 0, 100) * 0.35 + (a.m.quotaPct ?? 50) * 0.15 - lightPen(a);
+      const sb = (b.t.passRatePct ?? 50) - (b.t.reworkRatePct ?? 0) * 0.5 - Math.min(b.m.interventionRatePct ?? 0, 100) * 0.35 + (b.m.quotaPct ?? 50) * 0.15 - lightPen(b);
       return sb - sa;
     });
     const { m, t } = pool[0];
@@ -299,7 +306,8 @@ function modelEfficiency(db, roomId = null, options = {}) {
   if (hasTable('approval_logs')) countFor("SELECT room, member, created FROM approval_logs WHERE decision IN ('allowed','allowed_always','denied')");
   const typeStats = new Map();
   const hasMsgTbl = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='messages'").get());
-  const rawTurns = db.prepare(hasMsgTbl
+  const hasMsgBody = hasMsgTbl && new Set(db.prepare('PRAGMA table_info(messages)').all().map(c => c.name)).has('body');
+  const rawTurns = db.prepare(hasMsgBody
     ? `SELECT t.provider, t.model, COALESCE(t.effort,'') AS effort, t.phase, t.ok, t.duration_ms, ${cols.has('uncached_input') ? 't.uncached_input' : 't.input'} AS uncached_input, m.body FROM turn_usage t LEFT JOIN messages m ON m.seq = COALESCE(t.root, t.message)${scoped ? ' WHERE t.room = ?' : ''}`
     : `SELECT provider, model, COALESCE(effort,'') AS effort, phase, ok, duration_ms, ${cols.has('uncached_input') ? 'uncached_input' : 'input'} AS uncached_input, '' AS body FROM turn_usage${scoped ? ' WHERE room = ?' : ''}`).all(...args);
   for (const r of rawTurns) {

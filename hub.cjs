@@ -8,7 +8,7 @@ const http = require('node:http');
 const zlib = require('node:zlib');
 const {createHandoff}=require('./handoff.cjs');
 const {gitSnapshot,detectParallelConflicts,checkCommitScope}=require('./git-guard.cjs');
-const {createVerifyCache,formatCompactWorkSummary}=require('./verify-cache.cjs');
+const {createVerifyCache,computeVerifyFingerprint,formatCompactWorkSummary}=require('./verify-cache.cjs');
 const {createSuperviseMode}=require('./supervise-mode.cjs');
 const {resolveMeetingScope}=require('./meeting-scope.cjs');
 const {classifyHttpRequest}=require('./remote-request-security.cjs');
@@ -5780,7 +5780,9 @@ function unitReviewGate(unit,author,report){
   // Short on purpose (user seq 7385: the diff made the room message very long). The reviewer reads the diff with git
   // itself; the room shows only what changed in numbers, and the original request is one seq away.
   const request=String(one('SELECT body FROM messages WHERE seq=?',unit.seq)?.body||'').replace(/\s+/g,' ').trim();
-  const recentEvidence=verifyCache.recent(unit.room,8).filter(e=>e.exit_code===0&&e.pass_marker&&(!change?.repos?.[0]?.base||e.commit_sha==='nogit'||e.commit_sha.startsWith(change.repos[0].base.slice(0,7))));
+  const reviewRepo=change?.repos?.[0]?.repo||project;
+  const curFp=reviewRepo?computeVerifyFingerprint(reviewRepo):null;
+  const recentEvidence=verifyCache.recent(unit.room,8).filter(e=>e.exit_code===0&&e.pass_marker&&(!curFp||curFp.commitSha==='nogit'||(e.commit_sha===curFp.commitSha&&e.working_tree_hash===curFp.workingTreeHash)));
   const cacheNote=recentEvidence.length?'최근 통과 검증 근거('+recentEvidence[0].commit_sha.slice(0,7)+' · '+recentEvidence[0].at.slice(0,16)+'): '+recentEvidence[0].test_cmd+' → '+recentEvidence[0].pass_marker+(reasons.includes('high_impact')?' (핵심 변경 포함: 독립 재확인 필수)':''):'';
   const body=['[교차 검토 요청 · 작업 #'+unit.seq+' · '+round+'/'+REVIEW_MAX_ROUNDS+'회차] '+authorName+'의 작업 · 검토 이유: '+reasons.map(r=>REVIEW_REASON_TEXT[r]).join(', '),
     '요청: '+(request.length>200?request.slice(0,200)+'… (전문은 read_room seq '+unit.seq+')':request),
