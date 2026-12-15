@@ -326,13 +326,13 @@ const updaterLaunchCommand=(powershell,tag)=>buildUpdaterLaunchCommand(__dirname
 const checkUpdate=()=>checkReleaseUpdate(version);
 const approvals=new Map(), approvalTurns=new Map();
 const approvalLogFile=path.join(local,'approvals.log');
-function logApproval(item,decision){
+function logApproval(item,decision,by=null){
   const now=new Date().toISOString();
   const created=typeof item.created==='number'?new Date(item.created).toISOString():(item.created||now);
   const decided=decision==='pending'?null:now;
   try{
-    run('INSERT INTO approval_logs(id,room,member,name,tool,input,rule,decision,created,decided) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET decision=excluded.decision,decided=excluded.decided',
-      item.id,item.room,item.member,item.name,item.tool,item.input,item.rule??null,decision,created,decided);
+    run('INSERT INTO approval_logs(id,room,member,name,tool,input,rule,decision,created,decided,by_source,by_device) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET decision=excluded.decision,decided=excluded.decided,by_source=COALESCE(excluded.by_source,by_source),by_device=COALESCE(excluded.by_device,by_device)',
+      item.id,item.room,item.member,item.name,item.tool,item.input,item.rule??null,decision,created,decided,by?.source??null,by?.device??null);
     if(decision!=='pending'){
       const line=`[${now}] [${decision}] ${item.name} · ${item.tool}${item.rule?' ('+item.rule+')':''} | ${String(item.input||'').replace(/\s+/g,' ').slice(0,400)}\n`;
       fs.appendFileSync(approvalLogFile,line,'utf8');
@@ -4329,7 +4329,7 @@ function task({action,room,participant,name,text,request,replyTo,after=0,...extr
       const always=Boolean(extra.allow&&extra.always&&item.rule);
       if(always)run('INSERT OR IGNORE INTO approval_rules(member,rule) VALUES(?,?)',item.member,item.rule);
       item.state=extra.allow?'allowed':'denied';
-      logApproval(item,always?'allowed_always':item.state);
+      logApproval(item,always?'allowed_always':item.state,{source:remoteSource==='direct'?'direct':'site'});
       notifyStateChange();
       if(!extra.allow)notifyApprovalDenied(item,'원격에서 거부됨');
       return {ok:true};
@@ -5871,10 +5871,40 @@ function cookieValue(req,name){
   const part=(req.headers.cookie||'').split(/;\s*/).find(p=>p.startsWith(name+'='));
   return part?part.slice(name.length+1):'';
 }
+// @arch 05#연결된-기기
+// 직접 연결 기기마다 따로 쿠키(무작위 토큰, DB에는 해시만)를 줘서 기기별로 보고 끊을 수 있다.
+// 예전 방식(쿠키=직결 키)은 아직 통하지만 기기를 구분할 수 없어, 새로 연결한 기기부터 목록에 나온다.
+const deviceHash=token=>createHash('sha256').update(String(token)).digest('hex');
+function uaSummary(ua){
+  const s=String(ua||'');
+  const browser=/Edg\//.test(s)?'Edge':/OPR\/|Opera/.test(s)?'Opera':/Firefox\//.test(s)?'Firefox':/Chrome\//.test(s)?'Chrome':/Safari\//.test(s)?'Safari':'브라우저';
+  const os=/Android/.test(s)?'Android':/iPhone|iPad|iOS/.test(s)?'iOS':/Windows/.test(s)?'Windows':/Mac OS X|Macintosh/.test(s)?'Mac':/Linux/.test(s)?'Linux':'';
+  return browser+(os?' · '+os:'');
+}
+function directDeviceFrom(req){
+  const token=cookieValue(req,'agent_room_direct');
+  if(!token||token.length<32)return null;
+  const device=one('SELECT id,name,last_seen FROM remote_devices WHERE token_hash=?',deviceHash(token));
+  if(device&&Date.now()-device.last_seen>60000)try{run('UPDATE remote_devices SET last_seen=?,ua=? WHERE id=?',Date.now(),String(req.headers['user-agent']||'').slice(0,300),device.id);}catch{}
+  return device||null;
+}
+function listRemoteDevices(){
+  const cfg=readRemoteConfig();
+  const devices=all('SELECT id,name,ua,created,last_seen FROM remote_devices ORDER BY last_seen DESC').map(d=>({id:d.id,kind:'direct',name:d.name,lastSeen:d.last_seen,since:d.created,revocable:true}));
+  const rows=[...devices];
+  if(directModeEnabled(cfg)&&cfg.directKey)rows.push({id:'legacy',kind:'direct-legacy',name:'이전 방식으로 연결한 기기(구분 불가)',lastSeen:null,since:null,revocable:false});
+  if(cfg.site){
+    const hb=siteHeartbeat(cfg.site);
+    const lastMsg=one("SELECT created FROM messages WHERE remote_source='site' ORDER BY seq DESC LIMIT 1")?.created;
+    rows.push({id:'site',kind:'site',name:'원격 사이트(휴대폰·푸시 포함, 기기 구분 없음)',lastSeen:lastMsg?Date.parse(lastMsg):null,syncAt:hb.lastSyncAt||null,since:null,revocable:false});
+  }
+  return rows;
+}
 function browserAuthorized(req,isLocal=true){
   if(isLocal&&sameSecret(cookieValue(req,'agent_room'),browserKey))return true;
   const cfg=readRemoteConfig();
   if(directModeEnabled(cfg)&&cfg.directKey&&sameSecret(cookieValue(req,'agent_room_direct'),cfg.directKey))return true;
+  if(directModeEnabled(cfg)&&directDeviceFrom(req))return true;
   return false;
 }
 const readAuthorized=(req,isLocal=true)=>authorized(req)||browserAuthorized(req,isLocal);
@@ -6307,7 +6337,9 @@ const server=http.createServer(async(req,res)=>{
       }
       if(directModeEnabled(cfg)&&cfg.directKey&&sameSecret(key,cfg.directKey)){
         const secureAttr=proto==='https'?'; Secure':'';
-        return res.writeHead(302,{'Set-Cookie':'agent_room_direct='+cfg.directKey+'; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000'+secureAttr,'Location':'/','Cache-Control':'no-store'}).end();
+        const deviceToken=randomBytes(24).toString('hex');
+        run('INSERT INTO remote_devices(id,token_hash,ua,name,created,last_seen) VALUES(?,?,?,?,?,?)',randomUUID().slice(0,8),deviceHash(deviceToken),String(req.headers['user-agent']||'').slice(0,300),uaSummary(req.headers['user-agent']),Date.now(),Date.now());
+        return res.writeHead(302,{'Set-Cookie':'agent_room_direct='+deviceToken+'; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000'+secureAttr,'Location':'/','Cache-Control':'no-store'}).end();
       }
       return res.writeHead(403,{'Content-Type':'text/html; charset=utf-8'}).end(lockedPage);
     }
@@ -6431,7 +6463,7 @@ const server=http.createServer(async(req,res)=>{
       return;
     }
     let result;
-    const localOnlyControlActions=new Set(['open_file','pick_folder','open_cli','login_cli','login_provider','detect_clis','reset_cli_cache','connect_cli','install_cli','reset_room_project','set_room_permission','set_project','set_open_mode','remote_sync','rotate_direct_key','trigger_site_update','apply_update','restart_hub','delete_room','prepare_room','remote_share','remote_share_all','set_app_setting','remote_link_export','remote_link_import']);
+    const localOnlyControlActions=new Set(['open_file','pick_folder','open_cli','login_cli','login_provider','detect_clis','reset_cli_cache','connect_cli','install_cli','reset_room_project','set_room_permission','set_project','set_open_mode','remote_sync','rotate_direct_key','trigger_site_update','apply_update','restart_hub','delete_room','prepare_room','remote_share','remote_share_all','set_app_setting','remote_link_export','remote_link_import','list_remote_devices','revoke_remote_device']);
     if(browser&&localOnlyControlActions.has(args.action)&&!isLocalSession)return res.writeHead(403).end();
     if(browser&&['public_share_create','public_share_list','public_share_revoke'].includes(args.action)){
       result=await managePublicShare(args,isLocalSession);
@@ -6543,9 +6575,14 @@ const server=http.createServer(async(req,res)=>{
         restartHubProcess(res);
         return;
       }
+      else if(args.action==='list_remote_devices'){result={remoteDevices:listRemoteDevices()};}
+      else if(args.action==='revoke_remote_device'){
+        if(typeof args.id!=='string'||!args.id||!run('DELETE FROM remote_devices WHERE id=?',args.id).changes)throw Error('연결을 끊을 기기를 찾지 못했어요.');
+        result={remoteDevices:listRemoteDevices()};
+      }
       else if(args.action==='rotate_direct_key'){
         const cur=readRemoteConfig();
-        saveRemoteConfig({...cur,directKey:randomBytes(24).toString('hex')});
+        saveRemoteConfig({...cur,directKey:randomBytes(24).toString('hex')});run('DELETE FROM remote_devices');
       }
       else if(args.action==='trigger_site_update'){
         const tag=typeof args.tag==='string'&&/^v?\d+\.\d+\.\d+$/.test(args.tag.trim())?(args.tag.trim().startsWith('v')?args.tag.trim():'v'+args.tag.trim()):('v'+version);
@@ -6757,7 +6794,7 @@ const server=http.createServer(async(req,res)=>{
         if(!item||item.state!=='pending'||typeof args.allow!=='boolean')throw Error('이미 처리됐거나 만료된 승인 요청이에요.');
         if(args.allow&&args.always===true&&item.rule)run('INSERT OR IGNORE INTO approval_rules(member,rule) VALUES(?,?)',item.member,item.rule);
         item.state=args.allow?'allowed':'denied';
-        logApproval(item,args.allow&&args.always===true?'allowed_always':item.state);
+        logApproval(item,args.allow&&args.always===true?'allowed_always':item.state,isLocalSession?{source:'pc'}:{source:'direct',device:directDeviceFrom(req)?.name||'이전 방식 연결'});
         if(!args.allow)notifyApprovalDenied(item,'사용자가 거부함');
       }
       else if(args.action==='delete_approval_rule'){
@@ -6929,7 +6966,7 @@ const server=http.createServer(async(req,res)=>{
       // Agents may redeploy the user's own remote Site to the installed version (seq 6380), same as the update dialog button.
       else if(args.action==='trigger_site_update')result={siteUpdateJob:await runDedicatedSiteUpdate('v'+version,'manual')};
       else if(args.action==='remote_sync'){applyRemoteSyncConfig(args);result={remoteSync:remoteSyncState()};}
-      else if(args.action==='rotate_direct_key'){const cur=readRemoteConfig();saveRemoteConfig({...cur,directKey:randomBytes(24).toString('hex')});result={remoteSync:remoteSyncState()};}
+      else if(args.action==='rotate_direct_key'){const cur=readRemoteConfig();saveRemoteConfig({...cur,directKey:randomBytes(24).toString('hex')});run('DELETE FROM remote_devices');result={remoteSync:remoteSyncState()};}
       else{restartHubProcess(res);return;}
     } else if(req.url==='/tool'&&args.action==='room_tool'){
       result=runRoomTool({turn:args.turn,name:String(args.name||''),args:args.args&&typeof args.args==='object'?args.args:{}});

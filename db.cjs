@@ -96,6 +96,8 @@ function initDb(rootDir) {
 
   db.exec('CREATE TABLE IF NOT EXISTS approval_rules(member TEXT NOT NULL,rule TEXT NOT NULL,PRIMARY KEY(member,rule))');
   db.exec('CREATE TABLE IF NOT EXISTS approval_logs(id TEXT PRIMARY KEY,room TEXT NOT NULL,member TEXT NOT NULL,name TEXT NOT NULL,tool TEXT NOT NULL,input TEXT NOT NULL,rule TEXT,decision TEXT NOT NULL,created TEXT NOT NULL,decided TEXT); CREATE INDEX IF NOT EXISTS approval_logs_room ON approval_logs(room,created DESC);');
+  for (const column of ['by_source', 'by_device']) if (!hasCol('approval_logs', column)) db.exec(`ALTER TABLE approval_logs ADD COLUMN ${column} TEXT`);
+  db.exec('CREATE TABLE IF NOT EXISTS remote_devices(id TEXT PRIMARY KEY,token_hash TEXT NOT NULL UNIQUE,ua TEXT,name TEXT,created INTEGER NOT NULL,last_seen INTEGER NOT NULL)');
   db.exec('CREATE TABLE IF NOT EXISTS desktop_bindings(member TEXT PRIMARY KEY, thread TEXT NOT NULL UNIQUE, pipe TEXT, since INTEGER NOT NULL)');
   db.exec('CREATE TABLE IF NOT EXISTS remote_rooms (room TEXT PRIMARY KEY, since INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS remote_options (enabled INTEGER NOT NULL)');
   // Rooms are private by default: only the one-time legacy migration shares existing rooms,

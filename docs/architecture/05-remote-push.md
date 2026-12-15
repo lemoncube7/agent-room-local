@@ -214,3 +214,13 @@ sequenceDiagram
 - 2026-12-10 · **긴 공유 대화와 반응형 공개 화면** — 공개 공유의 한도를 500건에서 10000건 및 24 MiB로 넓히고 저장을 100건씩 나누며, 공개 화면이 긴 문자열과 좁은 화면에서 가로로 넘치지 않게 한다. (파일: hub.cjs, remote-site/handler.mjs, remote-site/release.json, remote-site/smoke-test.mjs, remote-site/share-layout-test.mjs) · 요청 #6964
 - 2026-12-10 · **긴 대화 공개 공유 및 화면 폭** — 공개 공유를 최대 10000건과 24MiB까지 지원하고 저장 요청을 100건 단위로 나누며 긴 URL과 메시지가 좁은 화면에서 넘치지 않도록 한다. (파일: hub.cjs, remote-site/handler.mjs, remote-site/release.json, remote-site/smoke-test.mjs, remote-site/share-layout-test.mjs) · 요청 #6964
 <!-- 공유 방 삭제: 진행 중인 동기화를 최대 15초 기다리고 그동안 새 동기화와 공유 방 조작을 차단한다. 시간이 넘으면 그래도 지운다(seq 7306). -->
+
+### 연결된 기기
+
+직접 연결(`directKey`) 기기마다 따로 쿠키를 줘서 기기별로 보고 끊을 수 있다(작업 #137).
+
+- **저장:** `?key=`로 들어올 때 허브가 무작위 토큰을 만들어 쿠키 `agent_room_direct`로 주고, DB `remote_devices`에는 **해시만**(`token_hash`)·기기 이름(User-Agent 요약, 예: `Chrome · Android`)·처음/마지막 접속 시각을 둔다. 예전 방식(쿠키 값이 직결 키)은 계속 통하지만 기기를 구분할 수 없어 목록에 "이전 방식" 한 줄로만 나온다.
+- **보기·끊기:** 설정의 "연결된 기기"(`list_remote_devices`, `revoke_remote_device`). 끊으면 그 기기의 토큰이 지워져 바로 401이 된다. 직접 연결 주소를 새로 만들면(`rotate_direct_key`) 기기 목록도 모두 지운다. 원격 사이트는 기기 구분이 없어 한 줄(마지막 사이트 경유 메시지·마지막 동기화 시각)로만 보이고, 웹 푸시 구독은 사이트(D1)에 있어 이 PC에서는 보거나 끊지 않는다.
+- **보안:** 두 동작 모두 `localOnlyControlActions`라 이 PC 화면이 아니면 403. 목록에는 키·토큰·해시를 내보내지 않는다.
+- **승인 기록:** `approval_logs.by_source`(`pc`·`direct`·`site`)와 `by_device`(직접 연결 기기 이름)에 누가 승인했는지 남기고 승인 기록 창에 "승인한 곳"으로 보인다.
+- **시험:** `remote-devices-test.cjs`.

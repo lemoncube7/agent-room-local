@@ -264,7 +264,7 @@ assert.equal(JSON.parse(ctrlCommands.find(c=>c.id===approvalCommand).text).alway
  const hubDb=new DatabaseSync(':memory:');
  hubDb.exec('CREATE TABLE approval_rules(member TEXT NOT NULL,rule TEXT NOT NULL,PRIMARY KEY(member,rule))');
  const approvals=new Map(),approvalTurns=new Map([['turn',{room:A,participant:'agent',name:'Agent'}]]);
- const context={approvalTurns,approvals,randomUUID:()=>approval,one:(sql,...args)=>hubDb.prepare(sql).get(...args),run:(sql,...args)=>hubDb.prepare(sql).run(...args),logApproval(){},notifyStateChange(){},notifyApprovalDenied(){},remoteConfigured:()=>false,room:A,extra:null};
+ const context={approvalTurns,approvals,randomUUID:()=>approval,one:(sql,...args)=>hubDb.prepare(sql).get(...args),run:(sql,...args)=>hubDb.prepare(sql).run(...args),logApproval(){},remoteSource:"site",notifyStateChange(){},notifyApprovalDenied(){},remoteConfigured:()=>false,room:A,extra:null};
  vm.createContext(context);
  const approvalStart=hubSource.indexOf('function approvalTool(');
  assert(approvalStart>=0);
