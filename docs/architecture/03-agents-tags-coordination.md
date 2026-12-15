@@ -589,6 +589,13 @@ stateDiagram-v2
 - **한 번만:** `assignment_rechecks`(seq, 시각, 대상)에 기록해 같은 메시지는 다시 배정하지 않는다. 맡길 사람이 없으면 방에 "⚠ seq N: 배정된 에이전트가 모두 답하지 않았어요" 한 줄만 남긴다.
 - **시험:** `assignment-recheck-test.cjs`.
 
+## 한도 예산 배정
+판정 AI가 단순 잔량 %만 보지 않고 5시간·주간 잔량, 초기화까지 남은 시간, 시간 대비 소진 속도(`paceRatio`), 주간 여유분, 기존 세션 맥락(`ctx:warm`)을 함께 보고 자율 배정하도록 `usage-budget.cjs`를 연동한다(#8155 2단계).
+
+- **배정 힌트 (`evaluatePoolBudget`):** 초기화 임박(20분 이내) 시 남은 단기 한도를 적극 활용(`prefer`), 80%+/2시간 이상 남으면 중요 작업 위주(`conserve`), 90%+/1시간 이상 남으면 대형 신규 작업 자제(`avoid`), 시간 대비 소진 빠름(`pace >= 1.35x`)이면 일반 작업 분산(`spread`), 주간 잔량 부족(15% 이하·12시간 이상 남음)이면 단기 여유와 무관하게 절약(`conserve`). 사용자 직접 지명과 기본 판정 규칙을 강제로 덮어쓰지 않는다.
+- **사용량 관리 설정 (`appSettings.usageBudget`):** 배정 전략(`performance`/`balanced`/`save`/`custom`), 초기화 시점·주간 잔량·맥락·복구 후 자동 재개(`autoResumeOnReset`) 토글, 계열별 선호도(`claude`/`agy`/`codex`)를 `local/app-settings.json`에 저장하고 판정 `rulesKey`에 반영한다.
+- **시험:** `usage-budget-test.cjs`.
+
 ## 변경 기록
 
 - 2026-12-10 · **판정 AI의 작업 단위 초안** — 자동 순위 판정의 선택적 workItems로 공개 개발 요청의 체크리스트를 첫 턴 전에 연다. 참여 순위가 양수인 담당자만 제안할 수 있으며 배정·권한은 바꾸지 않는다. 첫 담당 턴에서 원문과 체크리스트를 대조하고, 근거가 비어 있는 완료는 카드에 별도 경고한다. (파일: hub.cjs, work-unit-test.cjs) · 요청 #6870
