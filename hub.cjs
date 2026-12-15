@@ -3630,6 +3630,11 @@ async function cliTurn(participant, prompt, inputSeq){
     const receivedSeqs=new Set(received.map(item=>item.seq));
     const contextHistory=session.thread?[]:all("SELECT messages.seq,messages.created,messages.remote_source,members.name,messages.body FROM messages JOIN members ON members.id=messages.author WHERE messages.room=? AND (messages.recipient IS NULL OR messages.recipient=? OR messages.author=?) AND messages.retracted=0 AND messages.request NOT LIKE 'receipt:%' AND messages.seq<>? ORDER BY messages.seq DESC LIMIT 12",row.room,participant,participant,inputSeq??0).reverse().filter(item=>!receivedSeqs.has(item.seq));
     const alert=inputSeq?one('SELECT task,revision FROM handoff_alerts WHERE seq=?',inputSeq):null;
+    // @arch 03#요청별-컨텍스트-차등화
+    // 단순 질의 판정(요청별 컨텍스트 차등화, #8048): 사람이 보낸 160자 이하의 한 줄 질문·상태 확인이고, 작업·구현을 시키는 말이 없고,
+    // 조율·위임·검증 알림이 아니며, 내가 맡은 열린 작업 카드가 없고, 첨부가 없을 때만. 이런 턴은 작업 카드 상세를 '#id · 담당 · 상태' 한 줄로,
+    // 과거 참조 문맥을 최대 4건으로 줄인다. 그 밖(개발·작업·장기 턴)은 그대로 둔다. 고정 지침(방 규칙·역할·결정 목록)의 순서는 건드리지 않는다.
+    const simpleQuery=isSimpleQuery(input,alert,Boolean(one("SELECT 1 FROM handoff_tasks WHERE room=? AND owner=? AND status='open' LIMIT 1",row.room,participant)));
     const verificationAlert=alert&&input?.body.startsWith('작업 #'+alert.task+' 위임 요청: [검증 요청] ');
     const handoffPolicy=verificationAlert?' This is a verification request for a task you already have permission to verify. Verify the result. If it meets the criteria, put [[HANDOFF_COMPLETE:'+alert.task+']] at the start of your reply and report what you verified.'+parentReturnNote(alert.task,participant):alert?' This turn is a task handoff notification. Before doing work, reply exactly [[HANDOFF_ACCEPT]] to accept, or [[HANDOFF_DECLINE]] to decline. Use only that control line.':'';
     const ago=created=>{const m=Math.max(0,Math.round((Date.now()-Date.parse(created))/60000));return !Number.isFinite(m)?undefined:m<1?'just now':m<60?m+'m ago':m<1440?Math.floor(m/60)+'h ago':Math.floor(m/1440)+'d ago';};
@@ -3637,7 +3642,8 @@ async function cliTurn(participant, prompt, inputSeq){
     // 최신 메시지와 직전 발언은 넉넉한 한도(6000자)로 자르고, 오래된 맥락은 1500자로 자른다. 잘리면 전문 읽기 안내가 붙는다.
     const shortBody=(m,full)=>clipContext(m.body,full,m.seq);
     const msgText=(list)=>list.map((m,index)=>'['+['seq '+m.seq,ago(m.created),m.name,remoteSourceLabel(m.remote_source)].filter(Boolean).join(' · ')+']\n'+shortBody(m,index===list.length-1)).join('\n\n');
-    const historyBlock=contextHistory.length?'\n\nRecent shared room messages (reference only):\n'+msgText(contextHistory):'';
+    const historyShown=simpleQuery?contextHistory.slice(-4):contextHistory;
+    const historyBlock=historyShown.length?'\n\nRecent shared room messages (reference only):\n'+msgText(historyShown):'';
     const retractedNotices=all("SELECT messages.seq,messages.body FROM deliveries JOIN messages USING(seq) WHERE deliveries.member=? AND deliveries.state='retract_notice' ORDER BY messages.seq DESC LIMIT 10",participant).reverse();
     const retractBlock=retractedNotices.length?'\nThe user RETRACTED these earlier messages. Ignore them and do not act on them: '+JSON.stringify(retractedNotices.map(item=>clipContext(item.body,false))):'';
     const receivedBlock=received.length?'\n\nRoom messages that arrived since your last turn'+(skippedCount?' (the newest '+received.length+'; '+skippedCount+' older unseen messages are omitted as stale (seq '+skippedFrom+'–'+(skipBefore-1)+'); do not act on them, but if you need that context read it with the read_messages tool using after='+(skippedFrom-1)+')':'')+'. They are reference context: act on the current request at the end, and only on an older message if it is clearly still addressed to you and not already handled:\n'+msgText(received):'';
@@ -3684,7 +3690,7 @@ async function cliTurn(participant, prompt, inputSeq){
     // 에이전트가 스스로 만든 작업은 이후 턴에서 아무도 상기시켜 주지 않아 열린 채 남았다. 내가 맡은 열린 작업이 있으면 매 턴 닫는 방법을 알려 준다.
     const ownOpenTasks=activeTasks.filter(t=>t.owner===participant&&t.status==='open');
     const closeTasksHint=ownOpenTasks.length?'\nYou own open task'+(ownOpenTasks.length>1?'s':'')+' '+ownOpenTasks.map(t=>'#'+t.id).join(', ')+'. If this reply finishes a task or it is no longer needed, write [[HANDOFF_COMPLETE:<id>]] on its own line (a verifier, if set, is asked automatically). To offer the whole task, use [[HANDOFF_OFFER:<id>:<peer name>]]. To offer an independent part and verify its result yourself, use [[HANDOFF_SPLIT:<id>|<revision>|<peer name>|<next action>|<file scope>|<done criteria>]]. Put an offer on its own line. Any approved peer in this room can accept, including agents outside your subagent tree. Include relevant message references in the next action. Do not leave a task open that you will not finish.':'';
-    const tasksBlock=jobStatusBlock(participant,row.room)+(activeTasks.length?'\nActive room tasks: '+JSON.stringify(activeTasks.map(t=>({id:t.id,title:t.title,status:t.status,owner:t.owner_name||'unassigned',revision:t.revision,...(t.owner_node?{ownerPC:getMeshStatus().nodes.find(n=>n.node_id===t.owner_node)?.label||t.owner_node}:{}),...(t.verifier_name?{verifier:t.verifier_name}:{}),...(t.offered_name?{offeredTo:t.offered_name}:{}),...(t.done_when?{doneWhen:t.done_when}:{}),...(t.files?{files:t.files}:{}),next:t.next})))+closeTasksHint:'');
+    const tasksBlock=jobStatusBlock(participant,row.room)+(activeTasks.length?'\nActive room tasks: '+(simpleQuery?activeTasks.map(t=>'#'+t.id+' · '+(t.owner_name||'unassigned')+' · '+t.status).join(' | '):JSON.stringify(activeTasks.map(t=>({id:t.id,title:t.title,status:t.status,owner:t.owner_name||'unassigned',revision:t.revision,...(t.owner_node?{ownerPC:getMeshStatus().nodes.find(n=>n.node_id===t.owner_node)?.label||t.owner_node}:{}),...(t.verifier_name?{verifier:t.verifier_name}:{}),...(t.offered_name?{offeredTo:t.offered_name}:{}),...(t.done_when?{doneWhen:t.done_when}:{}),...(t.files?{files:t.files}:{}),next:t.next}))))+closeTasksHint:'');
     const policyHash=[...replyPolicy].reduce((h,ch)=>(Math.imul(h,31)+ch.charCodeAt(0))|0,7)>>>0;
     const compact=Boolean(session.thread);
     const policyOutdated=compact&&Number(session.policy_version||0)!==policyHash;
@@ -6623,6 +6629,15 @@ function schedulePostUpdateCheck(){
   const timer=setTimeout(()=>{if(!draining)void runPostUpdateCheck(from).catch(error=>logHubFault('post-update-check',error));},Number(process.env.AGENT_ROOM_POST_CHECK_DELAY_MS||5000));
   timer.unref?.();
 }
+// 단순 질의 판정 (cliTurn): 위 주석 참고. 순수 함수라 시험(context-efficiency-test)에서 소스로 꺼내 검사한다.
+function isSimpleQuery(input,alert,hasOwnOpenTask){
+  const body=String(input?.body||'').trim();
+  if(!input||!String(input.author||'').startsWith('human:')||alert||hasOwnOpenTask)return false;
+  if(body.length===0||body.length>160||/\n/.test(body)||String(input.request||'').startsWith('agent-flow:'))return false;
+  if(/^\//.test(body)||/\[\[|```/.test(body))return false;
+  if(/(고쳐|수정|구현|추가해|만들|배포해|배포하|삭제해|삭제하|실행해|커밋|리팩|작성해|적용해|바꿔|진행해|해줘|해 줘|하자|시작해|시작하)/.test(body))return false;
+  return /[?？]|뭐|어디|언제|왜|상태|알려|확인|얼마|몇|누구|있어|됐|돼/.test(body);
+}
 async function applyUpdateRelease(requestedTag,caller=null){
   if(process.platform!=='win32')throw Error('자동 설치는 Windows에서 사용할 수 있어요.');
   if(updating)throw Error('이미 업데이트를 준비하고 있어요.');
@@ -7598,7 +7613,7 @@ const server=http.createServer(async(req,res)=>{
       }
       else if(args.action==='model_efficiency'){
         if(!isLocalSession&&(!args.room||!selectedRemoteRooms().some(entry=>entry.room===args.room)))return res.writeHead(403).end();
-        result={ok:true,models:insights.modelEfficiency(db,args.room||null)};
+        {const models=insights.modelEfficiency(db,args.room||null,{limits:readLimits()});result={ok:true,models,recommendations:insights.recommendModels(models)};}
       }
       else if(args.action==='diagnose_stuck'){
         if(!one('SELECT id FROM rooms WHERE id=?',args.room))throw Error('Invalid room.');

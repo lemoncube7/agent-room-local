@@ -1,6 +1,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
+const { agentQuotaSummary, parseQuotaResetAt } = require('./limits.cjs');
 
 // @arch 06#상태-응답-줄이기
 function requestTimeline(db, seq) {
@@ -112,12 +113,77 @@ function requestTimeline(db, seq) {
 }
 
 // @arch 06#상태-응답-줄이기
-function modelEfficiency(db, roomId = null) {
+function quotaResetFor(provider, model, limits) {
+  const raw = limits?.[provider]?.windows;
+  if (!raw || typeof raw !== 'object') return null;
+  const entries = provider === 'agy'
+    ? ((!model || /gemini/i.test(model))
+      ? [raw['gemini-5h'], raw['gemini-weekly']]
+      : [raw['3p-5h'], raw['3p-weekly']])
+    : Object.values(raw);
+  const now = Date.now();
+  let earliest = null;
+  for (const w of entries) {
+    if (!w || typeof w !== 'object') continue;
+    const ms = parseQuotaResetAt(w.resets_at ?? w.resetsAt);
+    if (Number.isFinite(ms) && ms > now && (earliest === null || ms < earliest)) earliest = ms;
+  }
+  return earliest ? new Date(earliest).toISOString() : null;
+}
+
+function recommendModels(models) {
+  const eligible = (Array.isArray(models) ? models : []).filter(m => m.turns >= 5 && (m.quotaPct == null || m.quotaPct > 0));
+  if (!eligible.length) {
+    return {
+      status: 'insufficient_sample',
+      message: '표본 부족 · 사용자 선택 유지 (모델별 5턴 이상 누적 시 참고 추천을 표시합니다)',
+      coding: null,
+      review: null,
+      light: null
+    };
+  }
+  const pick = (scoreFn, reasonFn) => {
+    const sorted = [...eligible].sort((a, b) => scoreFn(b) - scoreFn(a));
+    const best = sorted[0];
+    return best ? {
+      provider: best.provider,
+      model: best.model,
+      effort: best.effort || '',
+      turns: best.turns,
+      passRatePct: best.passRatePct,
+      interventionRatePct: best.interventionRatePct,
+      quotaPct: best.quotaPct,
+      reason: reasonFn(best)
+    } : null;
+  };
+  const coding = pick(
+    m => (m.passRatePct ?? 50) * 1.0 + (m.reviewPassPct ?? 70) * 0.5 - (m.interventionRatePct ?? 0) * 0.5 + (m.quotaPct ?? 50) * 0.15,
+    m => `성공률 ${m.passRatePct ?? '-'}% · 개입률 ${m.interventionRatePct ?? 0}% · 한도 ${m.quotaPct ?? '-'}%`
+  );
+  const review = pick(
+    m => (m.reviewPassPct ?? m.passRatePct ?? 50) * 1.1 - (m.failRatePct ?? 0) * 0.8 + (m.quotaPct ?? 50) * 0.2,
+    m => `검토 통과 ${m.reviewPassPct ?? m.passRatePct ?? '-'}% · 한도 ${m.quotaPct ?? '-'}%`
+  );
+  const light = pick(
+    m => (m.passRatePct ?? 50) * 0.6 + (m.cacheHitPct ?? 0) * 0.25 + (m.quotaPct ?? 50) * 0.2 - Math.min(m.avgSeconds ?? 30, 120) * 0.3,
+    m => `평균 ${m.avgSeconds ?? '-'}초 · 캐시 ${m.cacheHitPct ?? '-'}% · 한도 ${m.quotaPct ?? '-'}%`
+  );
+  return {
+    status: 'ready',
+    message: '참고용 추천 (사용자 모델 설정은 자동 변경하지 않습니다)',
+    coding,
+    review,
+    light
+  };
+}
+
+function modelEfficiency(db, roomId = null, options = {}) {
   // Every number comes from turn_usage, which stores the model/effort that actually ran each turn (#7838). The old
   // version joined deliveries to the agent's *current* model, so switching Sol→Astra moved Sol's history into Astra.
   const scoped = typeof roomId === 'string' && roomId.trim() ? roomId.trim() : null;
   const where = scoped ? 'WHERE room = ?' : '';
   const args = scoped ? [scoped] : [];
+  const limits = options?.limits || null;
   const rows = db.prepare(`SELECT provider, model, COALESCE(effort,'') AS effort, phase, COUNT(*) AS turns,
       SUM(COALESCE(input,0)) AS inputTokens, SUM(COALESCE(cached,0)) AS cachedTokens, SUM(COALESCE(output,0)) AS outputTokens,
       SUM(CASE WHEN ok=1 THEN 1 ELSE 0 END) AS okTurns, SUM(CASE WHEN ok=0 THEN 1 ELSE 0 END) AS failTurns,
@@ -128,7 +194,7 @@ function modelEfficiency(db, roomId = null) {
   const keyOf = (p, m, e) => (p || 'unknown') + ':' + (m || 'default') + ':' + (e || '');
   const getEntry = (p, m, e) => {
     const k = keyOf(p, m, e);
-    if (!models.has(k)) models.set(k, { provider: p || '', model: m || '기본', effort: e || '', turns: 0, inputTokens: 0, cachedTokens: 0, outputTokens: 0, okTurns: 0, failTurns: 0, judgedTurns: 0, durationSum: 0, durationN: 0, revisions: 0, reviewPass: 0, reviewReject: 0, phases: {} });
+    if (!models.has(k)) models.set(k, { provider: p || '', model: m || '기본', effort: e || '', turns: 0, inputTokens: 0, cachedTokens: 0, outputTokens: 0, okTurns: 0, failTurns: 0, judgedTurns: 0, durationSum: 0, durationN: 0, revisions: 0, reviewPass: 0, reviewReject: 0, userInterventions: 0, phases: {} });
     return models.get(k);
   };
   for (const r of rows) {
@@ -148,15 +214,48 @@ function modelEfficiency(db, roomId = null) {
     const e = getEntry(m.provider, m.model, m.effort);
     for (const h of r.history) { if (h.pass) e.reviewPass++; else e.reviewReject++; }
   }
+  // 사용자 개입(모델에 1씩): errors are NOT swallowed — a wrong column name must fail loudly (#8048).
+  //  1) work_units: 그 요청이 열려 있는 동안(created~closed_at, 안 닫혔으면 지금까지) 같은 방에 들어온 추가 사용자 메시지.
+  //     사람 메시지는 relay_root가 NULL이라 단위의 시간 범위로 센다. 그 단위에서 마지막으로 답한 모델에 센다.
+  //  2) agent_questions: 에이전트가 사용자에게 한 질문 → 그 에이전트의 직전 턴 모델.
+  //  3) approval_logs: 사용자가 처리한 승인 요청(자동 허용·만료는 제외) → 그 에이전트의 직전 턴 모델.
+  const roomArgs = scoped ? [scoped] : [];
+  const hasTable = name => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name)); // 표가 없는 오래된 DB만 건너뛴다. 열 이름 오류는 그대로 던진다.
+  const lastTurnOfUnit = db.prepare("SELECT provider, model, COALESCE(effort,'') AS effort FROM turn_usage WHERE root = ? AND phase IN ('execution','revision') ORDER BY id DESC LIMIT 1");
+  const anyTurnOfUnit = db.prepare("SELECT provider, model, COALESCE(effort,'') AS effort FROM turn_usage WHERE root = ? ORDER BY id DESC LIMIT 1");
+  const followups = !(hasTable('work_units') && hasTable('messages')) ? null : db.prepare("SELECT COUNT(*) AS n FROM messages WHERE room = ? AND seq > ? AND author LIKE 'human:%' AND retracted = 0 AND created >= ? AND (? IS NULL OR created <= ?)");
+  for (const u of !(hasTable('work_units') && hasTable('messages')) ? [] : db.prepare('SELECT seq, room, created, closed_at FROM work_units' + (scoped ? ' WHERE room = ?' : '')).all(...roomArgs)) {
+    const n = followups.get(u.room, u.seq, u.created, u.closed_at, u.closed_at).n;
+    if (!n) continue;
+    const m = lastTurnOfUnit.get(u.seq) || anyTurnOfUnit.get(u.seq);
+    if (m) getEntry(m.provider, m.model, m.effort).userInterventions += n;
+  }
+  const beforeTurn = db.prepare("SELECT provider, model, COALESCE(effort,'') AS effort FROM turn_usage WHERE room = ? AND member = ? AND recorded_at <= ? ORDER BY id DESC LIMIT 1");
+  const countFor = (sql) => {
+    for (const q of db.prepare(sql + (scoped ? ' AND room = ?' : '')).all(...roomArgs)) {
+      const m = beforeTurn.get(q.room, q.member, q.created);
+      if (m) getEntry(m.provider, m.model, m.effort).userInterventions++;
+    }
+  };
+  if (hasTable('agent_questions')) countFor('SELECT room, member, created FROM agent_questions WHERE 1=1');
+  if (hasTable('approval_logs')) countFor("SELECT room, member, created FROM approval_logs WHERE decision IN ('allowed','allowed_always','denied')");
   const pct = (n, d) => d ? Math.round((n / d) * 100) : null;
-  return [...models.values()].map(e => ({
-    ...e,
-    passRatePct: pct(e.okTurns, e.judgedTurns),
-    failRatePct: pct(e.failTurns, e.judgedTurns),
-    avgSeconds: e.durationN ? Math.round(e.durationSum / e.durationN / 1000) : null,
-    reviewPassPct: pct(e.reviewPass, e.reviewPass + e.reviewReject),
-    cacheHitPct: (e.inputTokens + e.cachedTokens) > 0 ? Math.round((e.cachedTokens / (e.inputTokens + e.cachedTokens)) * 100) : null
-  })).sort((a, b) => b.turns - a.turns);
+  const list = [...models.values()].map(e => {
+    const q = limits && e.provider ? agentQuotaSummary(e.provider, e.model, limits) : null;
+    return {
+      ...e,
+      passRatePct: pct(e.okTurns, e.judgedTurns),
+      failRatePct: pct(e.failTurns, e.judgedTurns),
+      avgSeconds: e.durationN ? Math.round(e.durationSum / e.durationN / 1000) : null,
+      reviewPassPct: pct(e.reviewPass, e.reviewPass + e.reviewReject),
+      cacheHitPct: (e.inputTokens + e.cachedTokens) > 0 ? Math.round((e.cachedTokens / (e.inputTokens + e.cachedTokens)) * 100) : null,
+      interventionRatePct: pct(e.userInterventions, e.turns),
+      quotaPct: q ? q.minRemainingPct : null,
+      quotaConfidence: q ? q.confidence : null,
+      quotaResetAt: limits && e.provider ? quotaResetFor(e.provider, e.model, limits) : null
+    };
+  }).sort((a, b) => b.turns - a.turns);
+  return list;
 }
 
 // @arch 06#상태-응답-줄이기
@@ -206,4 +305,4 @@ function diagnoseStuck(db, roomId, runtime) {
   return out;
 }
 
-module.exports = { requestTimeline, modelEfficiency, diagnoseStuck };
+module.exports = { requestTimeline, modelEfficiency, recommendModels, diagnoseStuck };

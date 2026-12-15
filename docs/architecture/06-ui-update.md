@@ -260,3 +260,12 @@ PC 화면을 연 뒤 5초에 확인하고 이후 15분 간격과 화면 복귀 �
 - PC(`#important-btn`·`#important-dialog`)와 원격 화면(`#remote-important-btn`·`#remote-important-dialog`) 상단에 미확인 필독 개수를 표시하고, 확인·이력 조회·원문 메시지 이동을 지원한다.
 - 방 설정(`#ranking-dialog`, `#remote-settings-dialog`)에 `실행 감독`·`의사결정·소통 담당` 선택과 에이전트 카드 역할 배지(`실행 감독`/`의사결정`/`감독·결정`)를 추가했다.
 - 에이전트 카드(`renderActivity`)는 `temp_effort`가 적용 중일 때 `⚡ 추론 임시: ...` 배지를 표시한다.
+
+### 모델 효율: 사용자 개입·한도·추천
+
+`work-insights.cjs`의 `modelEfficiency(db, room, {limits})`는 평소처럼 배열을 돌려주고, 추천은 `recommendModels`가 따로 만든다. hub의 `model_efficiency` 액션이 `{models, recommendations}`를 돌려준다.
+
+- **개입(사용자 개입 횟수·비율):** ① `work_units` 단위별로 그 요청이 열려 있는 동안(`created`~`closed_at`) 같은 방에 들어온 추가 사용자 메시지(처음 요청은 제외, 사람 메시지는 `relay_root`가 비어 있어 시간 범위로 센다)를 그 단위에서 마지막으로 답한 모델에, ② `agent_questions`, ③ 사용자가 처리한 `approval_logs`(허용·거부)를 그 에이전트의 직전 턴 모델에 센다. 열 이름이 틀리면 조용히 0이 되지 않고 오류가 난다.
+- **한도·초기화:** 기존 `readLimits()` 값으로 모델마다 남은 한도(`quotaPct`)와 다음 초기화 시각(`quotaResetAt`)을 붙인다.
+- **추천 요약 (코딩·검토·가벼운 일):** 모델별 5턴 이상이고 한도가 남은 것만 비교한다. 해당이 없으면 "표본 부족"으로 보류한다. 화면에 "참고용 · 모델 설정은 바꾸지 않음"이라고 밝히며 설정을 자동으로 바꾸지 않는다.
+- **시험:** `context-efficiency-test.cjs`.

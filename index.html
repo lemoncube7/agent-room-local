@@ -1158,16 +1158,20 @@ function showModelEfficiency(room){
   if(!list.length){body.replaceChildren(el('p','아직 집계된 사용량 기록이 없어요.'));return;}
   const tbl=document.createElement('table');tbl.style.cssText='width:100%;border-collapse:collapse;font-size:12.5px';
   const hdr=document.createElement('tr');
-  for(const c of ['모델','턴','입력/출력 토큰','캐시율','성공률','실패율','평균 시간','교차 검토 통과','재작업']){const th=document.createElement('th');th.textContent=c;th.style.cssText='text-align:left;padding:6px;border-bottom:1px solid var(--line)';hdr.append(th);}
+  for(const c of ['모델','턴','입력/출력 토큰','캐시율','성공률','실패율','평균 시간','교차 검토 통과','재작업','개입','한도']){const th=document.createElement('th');th.textContent=c;th.style.cssText='text-align:left;padding:6px;border-bottom:1px solid var(--line)';hdr.append(th);}
   tbl.append(hdr);
   for(const m of list){
    const tr=document.createElement('tr');
-   for(const v of [(m.model||m.provider)+(m.effort?' · '+m.effort:''),String(m.turns),`${Number(m.inputTokens).toLocaleString()} / ${Number(m.outputTokens).toLocaleString()}`,m.cacheHitPct!=null?m.cacheHitPct+'%':'-',m.passRatePct!=null?m.passRatePct+'%':'-',m.failRatePct!=null?m.failRatePct+'%':'-',m.avgSeconds!=null?m.avgSeconds+'초':'-',m.reviewPassPct!=null?m.reviewPassPct+'% ('+(m.reviewPass+m.reviewReject)+'회)':'-',String(m.revisions||0)]){
+   for(const v of [(m.model||m.provider)+(m.effort?' · '+m.effort:''),String(m.turns),`${Number(m.inputTokens).toLocaleString()} / ${Number(m.outputTokens).toLocaleString()}`,m.cacheHitPct!=null?m.cacheHitPct+'%':'-',m.passRatePct!=null?m.passRatePct+'%':'-',m.failRatePct!=null?m.failRatePct+'%':'-',m.avgSeconds!=null?m.avgSeconds+'초':'-',m.reviewPassPct!=null?m.reviewPassPct+'% ('+(m.reviewPass+m.reviewReject)+'회)':'-',String(m.revisions||0),String(m.userInterventions||0)+(m.interventionRatePct!=null?' ('+m.interventionRatePct+'%)':''),m.quotaPct!=null?m.quotaPct+'% 남음'+(m.quotaResetAt?' · 초기화 '+new Date(m.quotaResetAt).toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}):''):'-']){
     const td=document.createElement('td');td.textContent=v;td.style.cssText='padding:6px;border-bottom:1px solid var(--line)';tr.append(td);
    }
    tbl.append(tr);
   }
-  body.replaceChildren(tbl);
+  const rec=d.recommendations||{},recBox=el('div','');recBox.style.cssText='display:grid;gap:4px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;margin-bottom:8px';
+  recBox.append(el('b','추천 요약 · 참고용 · 모델 설정은 바꾸지 않음'));
+  if(rec.status!=='ready')recBox.append(el('small',rec.message||'표본 부족'));
+  else for(const [label,r] of [['코딩',rec.coding],['검토',rec.review],['가벼운 일',rec.light]])recBox.append(el('small',label+': '+(r?(r.model||r.provider)+(r.effort?' · '+r.effort:'')+' — '+r.reason:'표본 부족')));
+  body.replaceChildren(recBox,tbl);
  });
 }
 function showStuckDiagnosis(room){
