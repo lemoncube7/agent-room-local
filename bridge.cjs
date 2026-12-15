@@ -390,7 +390,9 @@ const roomTools=[
   {name:'rotate_session',description:'After this turn ends cleanly, archive your current CLI session and start a fresh session with a structured self-handoff, then automatically continue the same work. Never interrupts the running turn.',
     inputSchema:{type:'object',properties:{goal:text('Current objective / goal'),done:text('What you already completed and verified'),failed:text('Approaches that failed or should not be repeated'),open:text('Unverified items, open questions, or blockers'),next:text('Exact next action to take in the new session'),reason:text('Short reason for rotating session')},required:['goal','next'],additionalProperties:false}},
   {name:'important',description:'Mark a must-read notice for the user (나) without stopping your work. Use only for critical completion, discovered defects/risks, or design decisions the user must see.',
-    inputSchema:{type:'object',properties:{summary:text('Concise 1-2 sentence summary of why this is must-read for the user')},required:['summary'],additionalProperties:false}}
+    inputSchema:{type:'object',properties:{summary:text('Concise 1-2 sentence summary of why this is must-read for the user')},required:['summary'],additionalProperties:false}},
+  {name:'check_git_scope',description:'Before committing, check staged files and working tree against your task file scope, baseline snapshot, and peer active tasks to avoid committing someone else\'s staged or edited files.',
+    inputSchema:{type:'object',properties:{files:text('Comma-separated files you intend to commit (optional if your active task has files)'),task_id:{type:'integer',minimum:1,description:'Optional handoff task id'}},additionalProperties:false}}
 ];
 async function invokeRoom(req){
   if(req.id===undefined)return;

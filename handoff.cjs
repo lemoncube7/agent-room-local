@@ -1,5 +1,5 @@
 'use strict';
-function createHandoff({db,all,one,run,member,notify,startAccepted,isLocalNode=()=>false,checkEditor=()=>{},forcedVerifier=()=>null,nodesForRoom=()=>[]}){
+function createHandoff({db,all,one,run,member,notify,startAccepted,isLocalNode=()=>false,checkEditor=()=>{},forcedVerifier=()=>null,nodesForRoom=()=>[],captureBaseline=()=>null}){
   db.exec(`
     CREATE TABLE IF NOT EXISTS handoff_tasks (
       id INTEGER PRIMARY KEY, room TEXT NOT NULL, title TEXT NOT NULL, summary TEXT NOT NULL,
@@ -38,6 +38,7 @@ function createHandoff({db,all,one,run,member,notify,startAccepted,isLocalNode=(
   // Collaborative job (협업 작업 묶음): the user request seq a task was spawned from. Tasks sharing it form one job.
   if(!hasCol('job_seq'))db.exec('ALTER TABLE handoff_tasks ADD COLUMN job_seq INTEGER');
   db.exec('CREATE INDEX IF NOT EXISTS handoff_job ON handoff_tasks(job_seq)');
+  if(!hasCol('baseline_json'))db.exec('ALTER TABLE handoff_tasks ADD COLUMN baseline_json TEXT');
   function execution(task){
     if(task.status==='done')return {...task,execution_state:'done',execution_reason:null};
     if(task.status==='verifying')return {...task,execution_state:'verifying',execution_reason:null};
@@ -57,8 +58,9 @@ function createHandoff({db,all,one,run,member,notify,startAccepted,isLocalNode=(
   // Called inside the coordination transaction. The execution is the original room delivery.
   function recordCoordinated(room,seq,owner,next,files){
     const updated=now();
-    const result=run(`INSERT OR IGNORE INTO handoff_tasks(room,title,summary,next,owner,status,revision,updated,files,mesh_uid,execution_seq,execution_member,job_seq,verifier)
-      VALUES(?,?,'',?,?,'open',1,?,?,lower(hex(randomblob(16))),?,?,?,?)`,room,next.slice(0,120),next,owner,updated,files,seq,owner,seq,forcedVerifier(room,owner));
+    const baseline=captureBaseline(room,owner);
+    const result=run(`INSERT OR IGNORE INTO handoff_tasks(room,title,summary,next,owner,status,revision,updated,files,mesh_uid,execution_seq,execution_member,job_seq,verifier,baseline_json)
+      VALUES(?,?,'',?,?,'open',1,?,?,lower(hex(randomblob(16))),?,?,?,?,?)`,room,next.slice(0,120),next,owner,updated,files,seq,owner,seq,forcedVerifier(room,owner),baseline?JSON.stringify(baseline):null);
     if(result.changes)run('INSERT INTO handoff_history(task,action,actor,note,created) VALUES(?,?,?,?,?)',Number(result.lastInsertRowid),'handoff_create','human:'+room,'coordination:'+seq,updated);
   }
   function history(id,room){
@@ -101,8 +103,9 @@ function createHandoff({db,all,one,run,member,notify,startAccepted,isLocalNode=(
         const files=field(input.files,1000,true);
         const doneWhen=field(input.doneWhen,1000,true);
         const title=field(input.title??next.slice(0,120),120,true);
-        id=Number(run(`INSERT INTO handoff_tasks(room,title,summary,next,owner,verifier,done_when,files,status,revision,updated,parent_task,offered_to)
-          VALUES(?,?,?,?,?,?,?,?,'offered',1,?,?,?)`,room,title,field(input.summary??'',8000),next,parent.owner,forcedVerifier(room,target.id)??parent.owner,doneWhen,files,now(),parent.id,target.id).lastInsertRowid);
+        const baseline=captureBaseline(room,target.id);
+        id=Number(run(`INSERT INTO handoff_tasks(room,title,summary,next,owner,verifier,done_when,files,status,revision,updated,parent_task,offered_to,baseline_json)
+          VALUES(?,?,?,?,?,?,?,?,'offered',1,?,?,?,?)`,room,title,field(input.summary??'',8000),next,parent.owner,forcedVerifier(room,target.id)??parent.owner,doneWhen,files,now(),parent.id,target.id,baseline?JSON.stringify(baseline):null).lastInsertRowid);
         run('UPDATE handoff_tasks SET revision=revision+1,updated=? WHERE id=?',now(),parent.id);
         run('INSERT INTO handoff_history(task,action,actor,note,created) VALUES(?,?,?,?,?)',parent.id,action,actor,'#'+id,now());
         notify(room,target.id,id,title,[next,'담당 범위: '+files,'완료 기준: '+doneWhen].join('\n'),1);
@@ -115,8 +118,9 @@ function createHandoff({db,all,one,run,member,notify,startAccepted,isLocalNode=(
         // Retried tool calls or repeated tags must not create the same open card twice.
         const dup=one("SELECT id FROM handoff_tasks WHERE room=? AND status<>'done' AND title=? AND next=? AND COALESCE(owner,'')=? AND COALESCE(files,'')=? AND COALESCE(done_when,'')=?",room,field(input.title,120,true),field(input.next,2000,true),owner||'',files,doneWhen);
         if(dup){db.exec('ROLLBACK');return {task:one('SELECT * FROM handoff_tasks WHERE id=?',dup.id),duplicate:true};}
-        id=Number(run("INSERT INTO handoff_tasks(room,title,summary,next,owner,verifier,done_when,files,status,revision,updated) VALUES(?,?,?,?,?,?,?,?,'open',1,?)",room,
-          field(input.title,120,true),field(input.summary??'',8000),field(input.next,2000,true),owner,verifier,doneWhen,files,now()).lastInsertRowid);
+        const baseline=captureBaseline(room,owner);
+        id=Number(run("INSERT INTO handoff_tasks(room,title,summary,next,owner,verifier,done_when,files,status,revision,updated,baseline_json) VALUES(?,?,?,?,?,?,?,?,'open',1,?,?)",room,
+          field(input.title,120,true),field(input.summary??'',8000),field(input.next,2000,true),owner,verifier,doneWhen,files,now(),baseline?JSON.stringify(baseline):null).lastInsertRowid);
         onCreate?.(id,owner);
       }else{
         const row=one('SELECT * FROM handoff_tasks WHERE id=? AND room=?',id,room);

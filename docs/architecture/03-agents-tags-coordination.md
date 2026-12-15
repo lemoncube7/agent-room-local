@@ -556,6 +556,11 @@ stateDiagram-v2
 - `checkStalledUnits`는 기존 감독(`unitSupervisor`)이 일시정지·한도 소진·쿨다운이거나 최대 재개(`UNIT_RESUME_MAX`) 후에도 멈춰 있을 때, `pickAlternateDiagnoser`(방의 `exec_supervisor` 우선, `decision_lead` 후순위)로 다른 쉬는 에이전트에게 보호된 `unit-diagnose:<seq>:<n>` 턴을 보내 상태를 판단·인계하게 합니다.
 - 사용자 회수(`retracted`), 열린 질문·승인 대기·조율·활성 턴은 장애로 오판하지 않도록 보호합니다. 검사: `work-integrity-test.cjs`.
 
+## 공동 편집 커밋 보호
+- `git-guard.cjs`가 Git 저장소 스냅샷(`gitSnapshot`, `windowsHide: true`), 담당 파일 파싱(`parseFileScope`), 병렬 편집 충돌 감지(`detectParallelConflicts`), 커밋 범위 검사(`checkCommitScope`)를 담당합니다.
+- `handoff.cjs`는 `handoff_tasks.baseline_json`에 작업 생성·조율 시점의 `HEAD`·`staged`·`unstaged` 기준선을 기록하고, `hub.cjs` `cliTurn`은 같은 방 동료의 열린/검증 대기 작업과 담당 파일이 겹치면 턴 프롬프트에 충돌 경고를 표시합니다.
+- `bridge.cjs`·`hub.cjs`의 `check_git_scope` MCP 도구는 커밋 전 스테이징 목록을 기준선·동료 작업·담당 범위와 대조해 타인 변경이나 범위 밖 스테이징이 섞이면 `safeToCommit: false`로 커밋 보류 및 조율을 권고합니다. 검사: `git-guard-test.cjs`, `room-mcp-test.cjs`.
+
 ## 변경 기록
 
 - 2026-12-10 · **판정 AI의 작업 단위 초안** — 자동 순위 판정의 선택적 workItems로 공개 개발 요청의 체크리스트를 첫 턴 전에 연다. 참여 순위가 양수인 담당자만 제안할 수 있으며 배정·권한은 바꾸지 않는다. 첫 담당 턴에서 원문과 체크리스트를 대조하고, 근거가 비어 있는 완료는 카드에 별도 경고한다. (파일: hub.cjs, work-unit-test.cjs) · 요청 #6870

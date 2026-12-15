@@ -7,6 +7,7 @@ const path = require('node:path');
 const http = require('node:http');
 const zlib = require('node:zlib');
 const {createHandoff}=require('./handoff.cjs');
+const {gitSnapshot,detectParallelConflicts,checkCommitScope}=require('./git-guard.cjs');
 const {createSuperviseMode}=require('./supervise-mode.cjs');
 const {resolveMeetingScope}=require('./meeting-scope.cjs');
 const {classifyHttpRequest}=require('./remote-request-security.cjs');
@@ -2552,6 +2553,17 @@ function runRoomTool({turn,name,args={}}){
         if(!t.importantSummaries.includes(summary))t.importantSummaries.push(summary);
         return {ok:true,summary,note:'필독 알림으로 등록됩니다. 작업은 멈추지 않고 계속 진행할 수 있어요.'};
       }
+      case 'check_git_scope':{
+        const project=one('SELECT project FROM cli_sessions WHERE member=?',participant)?.project;
+        if(!project||!fs.existsSync(project))return {ok:false,error:'This agent has no project folder.'};
+        const task=args.task_id
+          ?one('SELECT * FROM handoff_tasks WHERE id=? AND room=?',args.task_id,room)
+          :one("SELECT * FROM handoff_tasks WHERE room=? AND owner=? AND status<>'done' ORDER BY id DESC LIMIT 1",room,participant);
+        const plannedFiles=args.files!==undefined?args.files:(task?.files||'');
+        let baseline=null;try{baseline=JSON.parse(task?.baseline_json||'null');}catch{}
+        const peerTasks=all("SELECT t.id,t.owner,t.status,t.files,o.name AS owner_name FROM handoff_tasks t LEFT JOIN members o ON o.id=t.owner WHERE t.room=? AND t.status<>'done' AND (t.owner IS NULL OR t.owner<>?)",room,participant);
+        return checkCommitScope({project,plannedFiles,baseline,peerTasks,currentMember:participant});
+      }
       default:return {ok:false,error:'Unknown Agent Room tool.'};
     }
   }catch(error){return {ok:false,error:error.message};}
@@ -3653,7 +3665,10 @@ async function cliTurn(participant, prompt, inputSeq){
     const memoBlock=roomMemo?'\nPinned room memo (shared rules & decisions): '+roomMemo+assistantSnap:'';
     const activeTasks=all("SELECT t.id,t.title,t.next,t.status,t.owner,t.owner_node,t.revision,t.done_when,t.files,o.name AS owner_name,f.name AS offered_name,v.name AS verifier_name FROM handoff_tasks t LEFT JOIN members o ON o.id=t.owner LEFT JOIN members f ON f.id=t.offered_to LEFT JOIN members v ON v.id=t.verifier WHERE t.room=? AND t.status<>'done' AND (t.owner=? OR t.offered_to=? OR t.updated>?) ORDER BY t.id DESC LIMIT 10",row.room,participant,participant,new Date(Date.now()-86400000).toISOString());
     const claimedFiles=activeTasks.filter(t=>t.owner&&t.owner!==participant&&t.files).flatMap(t=>t.files.split(',').map(s=>s.trim()).filter(Boolean).map(file=>({file,owner:t.owner_name||'peer',taskId:t.id})));
-    const lockBlock=claimedFiles.length?'\nFiles claimed by peers\' open tasks (coordinate before editing): '+JSON.stringify(claimedFiles):'';
+    const myOwnFiles=activeTasks.filter(t=>t.owner===participant&&t.files).map(t=>t.files).join(',');
+    const parallelConflicts=myOwnFiles?detectParallelConflicts(activeTasks,participant,myOwnFiles):[];
+    const conflictNote=parallelConflicts.length?'\n⚠️ 병렬 편집 충돌 경고 (커밋 전 check_git_scope로 범위 확인·조율 필수): '+parallelConflicts.map(c=>'작업 #'+c.taskId+' · '+c.ownerName+' · '+c.file).join(', '):'';
+    const lockBlock=(claimedFiles.length?'\nFiles claimed by peers\' open tasks (coordinate before editing): '+JSON.stringify(claimedFiles):'')+conflictNote;
     const turnPriority=inputSeq?one('SELECT priority FROM deliveries WHERE seq=? AND member=?',inputSeq,participant)?.priority:null;
     const hasLaterPeer=turnPriority>=1&&peerDeliveries.some(p=>p.priority>turnPriority&&p.state==='queued');
     const discussPolicy=turnPriority>=2&&!alert?(' You are responding sequentially (priority '+turnPriority+') after earlier peers. Build on, contrast with, or refine their points—do not repeat what was already said.'+(hasLaterPeer?'':' You are the final speaker in this sequence; briefly synthesize the consensus and any open disagreements if helpful.')):'';
@@ -4576,7 +4591,12 @@ const supervise=createSuperviseMode({db,one,all,run,storeMessage:(...args)=>stor
     const row=one('SELECT m.role,c.provider,c.model FROM members m JOIN cli_sessions c ON c.member=m.id WHERE m.id=?',id);
     return row&&{role:row.role,model:row.model||row.provider,quotaPct:agentQuotaSummary(row.provider,row.model,readLimits())?.minRemainingPct??null,busy:cliBusy.has(id)};
   }});
-const handoff=createHandoff({db,all,one,run,member,checkEditor:assertMeshEditor,forcedVerifier:(room,owner)=>supervise.verifierFor(room,owner),isLocalNode:id=>getMeshStatus().nodeId===id,nodesForRoom(room){const mesh=getMeshStatus();return mesh.enabled&&mesh.room===room?mesh.nodes:[];},startAccepted(task,target){
+const handoff=createHandoff({db,all,one,run,member,checkEditor:assertMeshEditor,forcedVerifier:(room,owner)=>supervise.verifierFor(room,owner),isLocalNode:id=>getMeshStatus().nodeId===id,nodesForRoom(room){const mesh=getMeshStatus();return mesh.enabled&&mesh.room===room?mesh.nodes:[];},captureBaseline(room,owner){
+  const project=(owner&&one('SELECT project FROM cli_sessions WHERE member=?',owner)?.project)||one("SELECT c.project FROM cli_sessions c JOIN members m ON m.id=c.member WHERE m.room=? AND m.state='approved' LIMIT 1",room)?.project;
+  if(!project)return null;
+  const snap=gitSnapshot(project);
+  return snap.isGit?{head:snap.head,staged:snap.staged,unstaged:snap.unstaged,capturedAt:new Date().toISOString()}:null;
+},startAccepted(task,target){
   if(!one('SELECT 1 FROM cli_sessions WHERE member=?',target))return null;
   const label=task.parent_task?'하위 작업 #'+task.id+' · 상위 #'+task.parent_task:'작업 #'+task.id+' 위임 수락';
   const body=['['+label+'] '+task.next,task.files&&'담당 범위: '+task.files,task.done_when&&'완료 기준: '+task.done_when,task.summary,'끝나면 결과와 검증 근거를 보고하고 [[HANDOFF_COMPLETE:'+task.id+']]로 완료를 요청하세요.'].filter(Boolean).join('\n');
