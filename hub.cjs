@@ -5933,6 +5933,43 @@ function checkStalledUnits(now=Date.now()){
   }
 }
 setInterval(()=>{try{checkStalledUnits();}catch(error){console.error('stalled unit check failed',error.message);}},Number(process.env.AGENT_ROOM_UNIT_STALL_CHECK_MS)||60000).unref();
+// @arch 03#자동-배정-결과-확인
+// 판정 AI가 priority 1로 배정했는데 배정받은 에이전트가 모두 no_reply·failed·uncertain으로 끝나 아무도 답하지 않은 사람 메시지를
+// 한 번만 방의 실행 감독(exec_supervisor)에게, 없으면 아직 시도하지 않은 에이전트에게 다시 배정한다(지난 14일에 11건이 주인 없이 남음, #8048).
+db.exec('CREATE TABLE IF NOT EXISTS assignment_rechecks(seq INTEGER PRIMARY KEY,at TEXT NOT NULL,target TEXT)');
+const NO_REPLY_WANTED=/답장\s*(?:안|하지)\s*해도|답장\s*(?:필요|없)|참고만\s*해|no\s*reply|노\s*리플라이|답하지\s*마|답\s*안\s*해도/i;
+function recheckUnansweredAssignments(now=Date.now()){
+  const minAge=Number(process.env.AGENT_ROOM_RECHECK_AFTER_MS)||60000;
+  const since=new Date(now-24*3600000).toISOString();
+  const END=new Set(['no_reply','failed','uncertain']);
+  for(const msg of all("SELECT seq,room,body,request,created FROM messages WHERE author LIKE 'human:%' AND retracted=0 AND created>? AND request NOT LIKE 'receipt:%' AND request NOT LIKE 'agent-flow:%' AND seq NOT IN (SELECT seq FROM assignment_rechecks) ORDER BY seq",since)){
+    if(NO_REPLY_WANTED.test(String(msg.body||'')))continue;
+    const assigned=all('SELECT member,state,priority FROM deliveries WHERE seq=?',msg.seq).filter(r=>(r.priority||0)>=1);
+    if(!assigned.length||!assigned.every(r=>END.has(r.state)))continue; // 아직 진행 중이거나 한 명이라도 답했다
+    if(all('SELECT state FROM deliveries WHERE seq=?',msg.seq).some(r=>r.state==='answered'))continue;
+    if(one("SELECT 1 FROM reply_plans WHERE seq=? AND (coordinate_mode IS NOT NULL OR state IN ('pending','ranking','opinions','coordinating'))",msg.seq))continue; // 회의·조율
+    if(one("SELECT 1 FROM work_units WHERE seq=? AND kind='meeting'",msg.seq))continue;
+    if(one("SELECT 1 FROM messages WHERE relay_root=? AND retracted=0 AND author NOT LIKE 'human:%' AND author NOT LIKE 'system:%' AND request NOT LIKE 'interim:%' LIMIT 1",msg.seq))continue; // 그 뒤 에이전트 답이 이미 있음
+    const endedAt=one('SELECT MAX(at) AS at FROM delivery_history WHERE seq=?',msg.seq)?.at||msg.created;
+    if(now-Date.parse(endedAt)<minAge)continue; // 판정 직후의 일시적인 상태를 잡지 않는다
+    const tried=new Set(assigned.map(r=>r.member));
+    const cfg=one('SELECT exec_supervisor FROM room_ranking WHERE room=?',msg.room);
+    const usable=id=>Boolean(id)&&!tried.has(id)&&stepCandidates(msg.room,[]).some(c=>c.id===id)&&(cliCooldown.get(id)||0)<=now;
+    let target=usable(cfg?.exec_supervisor)?cfg.exec_supervisor:null;
+    if(!target)target=stepCandidates(msg.room,[...tried]).find(c=>usable(c.id)&&!cliBusy.has(c.id))?.id||stepCandidates(msg.room,[...tried]).find(c=>usable(c.id))?.id||null;
+    run('INSERT OR IGNORE INTO assignment_rechecks(seq,at,target) VALUES(?,?,?)',msg.seq,new Date(now).toISOString(),target);
+    if(!target){
+      storeMessage(msg.room,stepAuthor(msg.room,'recheck','배정 확인'),'⚠ seq '+msg.seq+': 배정된 에이전트가 모두 답하지 않았어요. 다시 맡길 에이전트도 없어요.',msg.seq);
+      notifyStateChange();
+      continue;
+    }
+    const text=String(msg.body||'').replace(/\s+/g,' ').trim();
+    queueStepTurn(msg.room,stepAuthor(msg.room,'recheck','배정 확인'),
+      '[자동 재배정] 처음 배정된 에이전트가 답하지 않아 다시 배정됨 (seq '+msg.seq+').\n사용자 메시지: '+(text.length>600?text.slice(0,600)+'… (전문은 read_room seq '+msg.seq+')':text)+'\n이 메시지에 답하거나, 이미 처리됐다면 그 이유를 짧게 알려 주세요.',
+      msg.seq,target,'assign-recheck:'+msg.seq);
+  }
+}
+setInterval(()=>{try{recheckUnansweredAssignments();}catch(error){console.error('assignment recheck failed',error.message);}},Number(process.env.AGENT_ROOM_RECHECK_CHECK_MS)||60000).unref();
 setInterval(()=>{try{checkStalledReviews();}catch(error){console.error('cross review check failed',error.message);}},Number(process.env.AGENT_ROOM_REVIEW_CHECK_MS)||60000).unref();
 // A room's project is often the folder that holds the repo (E:\agentroomfolder → agent-room-release). Docs live in
 // the repo, so when the project itself has no docs/architecture, use the one child folder that does.
