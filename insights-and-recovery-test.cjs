@@ -18,6 +18,13 @@ async function until(check, label, ms = 30000) {
   throw Error('Timed out: ' + label);
 }
 
+async function stopHub(proc) {
+  if (!proc || proc.exitCode !== null || proc.signalCode !== null) return;
+  const exitP = once(proc, 'exit');
+  proc.kill();
+  await Promise.race([exitP, sleep(3000)]);
+}
+
 async function testBridgeWriteSpoolResult() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ar-spool-write-'));
   const origRename = fs.renameSync;
@@ -47,7 +54,9 @@ async function testBridgeWriteSpoolResult() {
 }
 
 async function main() {
-  await testBridgeWriteSpoolResult();
+  const hardTimer = setTimeout(() => { console.error('insights-and-recovery-test timed out'); process.exit(1); }, 90000);
+  try {
+    await testBridgeWriteSpoolResult();
   // 1. limits.cjs confidence classification
   const measured = limits.agentQuotaSummary('codex', 'gpt-6.2-sol', { codex: { windows: { five_hour: { utilization: 0.25, resets_at: Date.now() + 3600000 } } } });
   assert.equal(measured.confidence, 'measured');
@@ -147,12 +156,19 @@ async function main() {
     }
 
     // 3. Real hub recovery from leftover .result.json.tmp (>800ms old) on restart
-    const c1 = once(hub, 'exit'); hub.kill(); await c1;
-    const spoolId = lastSeq + '-' + mId;
+    await stopHub(hub);
+    const recMember = 'm-recover-1';
+    const dbRec = new DatabaseSync(path.join(root, 'local/rooms.db'));
+    dbRec.exec('PRAGMA busy_timeout=5000');
+    dbRec.prepare("INSERT INTO members(id,room,name,state) VALUES(?,?,?,'approved')").run(recMember, privateRoom, '복구테스트');
+    dbRec.prepare("INSERT INTO cli_sessions(member,provider,model,project,thread) VALUES(?,'codex','gpt-6.2-sol',?,'mock-thread')").run(recMember, root);
+    dbRec.prepare("INSERT INTO deliveries(seq,member,state,priority) VALUES(?,?,'working',1)").run(lastSeq, recMember);
+    dbRec.close();
+    const spoolId = lastSeq + '-' + recMember;
     const jobFile = path.join(root, 'local/spool', spoolId + '.job.json');
     const resultFile = path.join(root, 'local/spool', spoolId + '.result.json');
     const tmpFile = resultFile + '.tmp';
-    fs.writeFileSync(jobFile, JSON.stringify({ room: privateRoom, seq: lastSeq, participant: mId, session: null, provider: 'codex', model: 'gpt-6.2-sol', resultFile, pidFile: path.join(root, 'local/spool', spoolId + '.pid') }));
+    fs.writeFileSync(jobFile, JSON.stringify({ inputSeq: lastSeq, participant: recMember, project: root, prompt: '', session: 'mock-thread', provider: 'codex', model: 'gpt-6.2-sol', resultFile, pidFile: path.join(root, 'local/spool', spoolId + '.pid') }));
     fs.writeFileSync(tmpFile, JSON.stringify({ ok: true, result: { id: 'tmp-sess', reply: 'tmp-recovered-reply' } }));
     const past = new Date(Date.now() - 2500);
     fs.utimesSync(tmpFile, past, past);
@@ -167,14 +183,15 @@ async function main() {
       }, 'recovered reply from .result.json.tmp');
       assert.equal(recovered.body, 'tmp-recovered-reply');
     } finally {
-      const c2 = once(hub2, 'exit'); hub2.kill(); await c2;
+      await stopHub(hub2);
     }
 
     console.log('Passed: writeSpoolResult retry/fallback, hub .result.json.tmp recovery, limits confidence, before= pagination to seq 1, diagnose_stuck, and remote 403 enforcement.');
   } finally {
-    if (hub.exitCode === null) { const closed = once(hub, 'exit'); hub.kill(); await closed; }
+    await stopHub(hub);
     await sleep(400);
     try { removeTempRoot(root); } catch {}
   }
+  } finally { clearTimeout(hardTimer); }
 }
 main().catch(err => { console.error(err); process.exitCode = 1; });
