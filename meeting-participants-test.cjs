@@ -118,3 +118,11 @@ const {resolveMeetingScope:scope}=require('./meeting-scope.cjs');
   const r=scope('반중력계 회의해',paused);assert.deepEqual(r.present,['수소']);assert.equal(r.missing[0].name,'네온');
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});
+
+// #8048 6단계: 독립 의견 단계는 담당·분담 발언 금지, 이후 라운드는 이견·근거 중심.
+{
+  const src=require('node:fs').readFileSync(require('node:path').join(__dirname,'hub.cjs'),'utf8');
+  require('node:assert').match(src,/\[Independent opinion phase\][^']*Do not assign owners, split work/,'opinion phase forbids owner/split proposals');
+  require('node:assert').match(src,/\(round>1\|\|opinions\.length\)\?'brief Korean reply focused on remaining disagreements/,'later rounds focus on disagreements with evidence');
+  console.log('Passed: meeting opinion phase excludes work division; later rounds focus on disagreements.');
+}
