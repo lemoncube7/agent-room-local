@@ -108,6 +108,12 @@ const {resolveMeetingScope:scope}=require('./meeting-scope.cjs');
   assert.deepEqual(scope('계열별 대표 한 명씩 회의해',M).target,['오퍼스','수소','솔']);
   assert.equal(scope('오늘 회의 결과 알려줘',M),null,'no family word → untouched');
   assert.equal(scope('코덱스 빼고 배포해',M),null,'exclusion without "everyone" → untouched');
+  // A mention or a refusal of a meeting must not start one (#7874 review).
+  assert.equal(scope('회의 말고 클로드계가 바로 고쳐',M).wantsMeeting,false);
+  assert.equal(scope('어제 회의에서 클로드계가 말한 거 정리해줘',M).wantsMeeting,false);
+  assert.equal(scope('클로드계는 회의 하지 마',M).wantsMeeting,false);
+  assert.equal(scope('클로드계와 반중력계가 어떻게 하면 좋을지 회의해볼래?',M).wantsMeeting,true);
+  assert.equal(scope('반중력계끼리 의견 모아 봐',M).wantsMeeting,true);
   const paused=M.map(m=>m.id==='네온'?{...m,available:false,reason:'일시정지'}:m);
   const r=scope('반중력계 회의해',paused);assert.deepEqual(r.present,['수소']);assert.equal(r.missing[0].name,'네온');
 }
