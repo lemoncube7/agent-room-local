@@ -1152,11 +1152,11 @@ function showModelEfficiency(room){
   if(!list.length){body.replaceChildren(el('p','아직 집계된 사용량 기록이 없어요.'));return;}
   const tbl=document.createElement('table');tbl.style.cssText='width:100%;border-collapse:collapse;font-size:12.5px';
   const hdr=document.createElement('tr');
-  for(const c of ['모델','턴','입력/출력 토큰','캐시율','응답률','실패율']){const th=document.createElement('th');th.textContent=c;th.style.cssText='text-align:left;padding:6px;border-bottom:1px solid var(--line)';hdr.append(th);}
+  for(const c of ['모델','턴','입력/출력 토큰','캐시율','성공률','실패율','평균 시간','교차 검토 통과','재작업']){const th=document.createElement('th');th.textContent=c;th.style.cssText='text-align:left;padding:6px;border-bottom:1px solid var(--line)';hdr.append(th);}
   tbl.append(hdr);
   for(const m of list){
    const tr=document.createElement('tr');
-   for(const v of [m.model||m.provider,String(m.turns),`${Number(m.inputTokens).toLocaleString()} / ${Number(m.outputTokens).toLocaleString()}`,m.cacheHitPct!=null?m.cacheHitPct+'%':'-',m.passRatePct!=null?m.passRatePct+'%':'-',m.failRatePct!=null?m.failRatePct+'%':'-']){
+   for(const v of [(m.model||m.provider)+(m.effort?' · '+m.effort:''),String(m.turns),`${Number(m.inputTokens).toLocaleString()} / ${Number(m.outputTokens).toLocaleString()}`,m.cacheHitPct!=null?m.cacheHitPct+'%':'-',m.passRatePct!=null?m.passRatePct+'%':'-',m.failRatePct!=null?m.failRatePct+'%':'-',m.avgSeconds!=null?m.avgSeconds+'초':'-',m.reviewPassPct!=null?m.reviewPassPct+'% ('+(m.reviewPass+m.reviewReject)+'회)':'-',String(m.revisions||0)]){
     const td=document.createElement('td');td.textContent=v;td.style.cssText='padding:6px;border-bottom:1px solid var(--line)';tr.append(td);
    }
    tbl.append(tr);

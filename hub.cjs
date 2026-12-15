@@ -3356,10 +3356,10 @@ async function cliTurn(participant, prompt, inputSeq){
     try{result=await invokeCli(session.project,fullPrompt,session.thread,session.provider,session.model,session.effort,turnOptions);}
     catch(error){
       if(prevSig)promptBlockMemo.set(participant,prevSig);else promptBlockMemo.delete(participant);
-      recordTurnUsage(row.room,inputSeq,usagePhase,session.provider,session.model,error.usage);
+      recordTurnUsage(row.room,inputSeq,usagePhase,session.provider,session.model,error.usage,turnExtra(false,error.cliCode||'error'));
       throw error;
     }
-    recordTurnUsage(row.room,inputSeq,usagePhase,session.provider,session.model,result.usage);
+    recordTurnUsage(row.room,inputSeq,usagePhase,session.provider,session.model,result.usage,turnExtra(!result.issue,result.issue||null));
     if(!result.issue)result={...result,reply:foldRoomToolTags(participant,result.reply)};
     for(let step=0;!result.issue;step++){
       const call=parseTextTool(result.reply);
@@ -3386,6 +3386,8 @@ async function cliTurn(participant, prompt, inputSeq){
     // Clear retry throttling and network notices only after a clean turn.
     if(!result.issue){cliCooldown.delete(participant);limitNotified.delete(participant);cliRepeatErrors.delete(participant);}
     for(const item of retractedNotices)run("UPDATE deliveries SET state='retracted' WHERE seq=? AND member=? AND state='retract_notice'",item.seq,participant);
+    const turnStarted=Date.now();
+    const turnExtra=(ok,code)=>({member:participant,effort:session.effort||null,ok,durationMs:Date.now()-turnStarted,code:code||null});
     if(inputSeq&&one('SELECT retracted FROM messages WHERE seq=?',inputSeq)?.retracted){
       run('UPDATE cli_sessions SET thread=?, last_cli_error=?, turns=turns+?, input_tokens=input_tokens+?, output_tokens=output_tokens+?, cost_usd=cost_usd+?, last_usage=?, policy_version=? WHERE member=?',
         result.id,result.issue?JSON.stringify(result.issue):null,result.usage?.turns||1,result.usage?.inputTokens||0,result.usage?.outputTokens||0,result.usage?.costUsd||0,JSON.stringify(result.usage||null),nextPolicyVersion,participant);
@@ -4937,7 +4939,9 @@ db.exec(`CREATE TABLE IF NOT EXISTS turn_usage(
 );
 CREATE INDEX IF NOT EXISTS turn_usage_room_root ON turn_usage(room,root);
 CREATE INDEX IF NOT EXISTS turn_usage_root ON turn_usage(root);`);
-function recordTurnUsage(room,seq,phase,provider,model,usage){
+// Per-turn outcome so model statistics use the model that actually ran the turn, not the agent's current model (#7838).
+for(const col of ['member TEXT','effort TEXT','ok INTEGER','duration_ms INTEGER','code TEXT'])try{db.exec('ALTER TABLE turn_usage ADD COLUMN '+col);}catch{}
+function recordTurnUsage(room,seq,phase,provider,model,usage,extra={}){
   try{
     if(!one('SELECT 1 FROM rooms WHERE id=?',room))return;
     const request=seq?one('SELECT request,author FROM messages WHERE seq=? AND room=?',seq,room):null;
@@ -4949,9 +4953,10 @@ function recordTurnUsage(room,seq,phase,provider,model,usage){
     const tokens=value=>Number.isSafeInteger(value)&&value>=0?value:null;
     const input=tokens(usage?.inputTokens),output=tokens(usage?.outputTokens);
     const measured=input!==null&&output!==null&&input+output>0;
-    run('INSERT INTO turn_usage(room,root,message,strategy,phase,provider,model,input,cached,output,recorded_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+    run('INSERT INTO turn_usage(room,root,message,strategy,phase,provider,model,input,cached,output,recorded_at,member,effort,ok,duration_ms,code) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
       room,root,seq??null,strategy,phase,provider,model??null,measured?input:null,
-      measured?tokens(usage?.cachedInputTokens):null,measured?output:null,new Date().toISOString());
+      measured?tokens(usage?.cachedInputTokens):null,measured?output:null,new Date().toISOString(),
+      extra.member??null,extra.effort??null,typeof extra.ok==='boolean'?(extra.ok?1:0):null,Number.isFinite(extra.durationMs)?Math.round(extra.durationMs):null,extra.code??null);
   }catch(error){console.error('Agent Room usage accounting:',error.message);}
 }
 const usageTotals='COUNT(*) AS runs, COUNT(input) AS measured, COUNT(cached) AS cacheMeasured, SUM(input) AS input, SUM(cached) AS cached, SUM(output) AS output';

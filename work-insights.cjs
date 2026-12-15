@@ -113,41 +113,48 @@ function requestTimeline(db, seq) {
 
 // @arch 06#상태-응답-줄이기
 function modelEfficiency(db, roomId = null) {
+  // Every number comes from turn_usage, which stores the model/effort that actually ran each turn (#7838). The old
+  // version joined deliveries to the agent's *current* model, so switching Sol→Astra moved Sol's history into Astra.
   const scoped = typeof roomId === 'string' && roomId.trim() ? roomId.trim() : null;
-  const usageRows = scoped
-    ? db.prepare(`SELECT provider, model, phase, COUNT(*) AS turns, SUM(COALESCE(input,0)) AS inputTokens, SUM(COALESCE(cached,0)) AS cachedTokens, SUM(COALESCE(output,0)) AS outputTokens FROM turn_usage WHERE room = ? GROUP BY provider, model, phase`).all(scoped)
-    : db.prepare(`SELECT provider, model, phase, COUNT(*) AS turns, SUM(COALESCE(input,0)) AS inputTokens, SUM(COALESCE(cached,0)) AS cachedTokens, SUM(COALESCE(output,0)) AS outputTokens FROM turn_usage GROUP BY provider, model, phase`).all();
-
-  const deliveryRows = scoped
-    ? db.prepare(`SELECT c.provider, c.model, d.state, COUNT(*) AS n FROM deliveries d JOIN messages m ON m.seq = d.seq JOIN cli_sessions c ON c.member = d.member WHERE m.room = ? AND COALESCE(d.priority,1) > 0 GROUP BY c.provider, c.model, d.state`).all(scoped)
-    : db.prepare(`SELECT c.provider, c.model, d.state, COUNT(*) AS n FROM deliveries d JOIN cli_sessions c ON c.member = d.member WHERE COALESCE(d.priority,1) > 0 GROUP BY c.provider, c.model, d.state`).all();
-
+  const where = scoped ? 'WHERE room = ?' : '';
+  const args = scoped ? [scoped] : [];
+  const rows = db.prepare(`SELECT provider, model, COALESCE(effort,'') AS effort, phase, COUNT(*) AS turns,
+      SUM(COALESCE(input,0)) AS inputTokens, SUM(COALESCE(cached,0)) AS cachedTokens, SUM(COALESCE(output,0)) AS outputTokens,
+      SUM(CASE WHEN ok=1 THEN 1 ELSE 0 END) AS okTurns, SUM(CASE WHEN ok=0 THEN 1 ELSE 0 END) AS failTurns,
+      SUM(CASE WHEN ok IS NOT NULL THEN 1 ELSE 0 END) AS judgedTurns,
+      SUM(CASE WHEN duration_ms IS NOT NULL THEN duration_ms ELSE 0 END) AS durationSum, SUM(CASE WHEN duration_ms IS NOT NULL THEN 1 ELSE 0 END) AS durationN
+    FROM turn_usage ${where} GROUP BY provider, model, COALESCE(effort,''), phase`).all(...args);
   const models = new Map();
-  const keyOf = (p, m) => (p || 'unknown') + ':' + (m || 'default');
-  const getEntry = (p, m) => {
-    const k = keyOf(p, m);
-    if (!models.has(k)) models.set(k, { provider: p || '', model: m || '기본', turns: 0, inputTokens: 0, cachedTokens: 0, outputTokens: 0, answered: 0, failed: 0, totalDeliveries: 0, phases: {} });
+  const keyOf = (p, m, e) => (p || 'unknown') + ':' + (m || 'default') + ':' + (e || '');
+  const getEntry = (p, m, e) => {
+    const k = keyOf(p, m, e);
+    if (!models.has(k)) models.set(k, { provider: p || '', model: m || '기본', effort: e || '', turns: 0, inputTokens: 0, cachedTokens: 0, outputTokens: 0, okTurns: 0, failTurns: 0, judgedTurns: 0, durationSum: 0, durationN: 0, revisions: 0, reviewPass: 0, reviewReject: 0, phases: {} });
     return models.get(k);
   };
-  for (const r of usageRows) {
-    const e = getEntry(r.provider, r.model);
-    e.turns += Number(r.turns) || 0;
-    e.inputTokens += Number(r.inputTokens) || 0;
-    e.cachedTokens += Number(r.cachedTokens) || 0;
-    e.outputTokens += Number(r.outputTokens) || 0;
-    e.phases[r.phase || 'reply'] = (e.phases[r.phase || 'reply'] || 0) + (Number(r.turns) || 0);
+  for (const r of rows) {
+    const e = getEntry(r.provider, r.model, r.effort);
+    for (const f of ['turns', 'inputTokens', 'cachedTokens', 'outputTokens', 'okTurns', 'failTurns', 'judgedTurns', 'durationSum', 'durationN']) e[f] += Number(r[f]) || 0;
+    e.phases[r.phase || 'execution'] = (e.phases[r.phase || 'execution'] || 0) + (Number(r.turns) || 0);
+    if (r.phase === 'revision') e.revisions += Number(r.turns) || 0;
   }
-  for (const d of deliveryRows) {
-    const e = getEntry(d.provider, d.model);
-    const n = Number(d.n) || 0;
-    e.totalDeliveries += n;
-    if (d.state === 'answered') e.answered += n;
-    else if (d.state === 'failed' || d.state === 'start_failed' || d.state === 'uncertain') e.failed += n;
+  // Cross review verdicts count for the model the author ran on that unit (its last execution turn there).
+  const units = db.prepare(`SELECT seq, review FROM work_units WHERE review IS NOT NULL${scoped ? ' AND room = ?' : ''}`).all(...args);
+  const authorModel = db.prepare(`SELECT provider, model, COALESCE(effort,'') AS effort FROM turn_usage WHERE root = ? AND member = ? AND phase IN ('execution','revision') ORDER BY id DESC LIMIT 1`);
+  for (const u of units) {
+    let r = null; try { r = JSON.parse(u.review); } catch {}
+    if (!r?.author || !Array.isArray(r.history) || !r.history.length) continue;
+    const m = authorModel.get(u.seq, r.author);
+    if (!m) continue;
+    const e = getEntry(m.provider, m.model, m.effort);
+    for (const h of r.history) { if (h.pass) e.reviewPass++; else e.reviewReject++; }
   }
+  const pct = (n, d) => d ? Math.round((n / d) * 100) : null;
   return [...models.values()].map(e => ({
     ...e,
-    passRatePct: e.totalDeliveries ? Math.round((e.answered / e.totalDeliveries) * 100) : null,
-    failRatePct: e.totalDeliveries ? Math.round((e.failed / e.totalDeliveries) * 100) : null,
+    passRatePct: pct(e.okTurns, e.judgedTurns),
+    failRatePct: pct(e.failTurns, e.judgedTurns),
+    avgSeconds: e.durationN ? Math.round(e.durationSum / e.durationN / 1000) : null,
+    reviewPassPct: pct(e.reviewPass, e.reviewPass + e.reviewReject),
     cacheHitPct: (e.inputTokens + e.cachedTokens) > 0 ? Math.round((e.cachedTokens / (e.inputTokens + e.cachedTokens)) * 100) : null
   })).sort((a, b) => b.turns - a.turns);
 }
