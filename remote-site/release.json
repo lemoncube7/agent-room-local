@@ -1,5 +1,5 @@
 {
-  "siteVersion": "1.0.46",
+  "siteVersion": "1.0.47",
   "minimumRelayVersion": "1.0.7",
   "migration": "0003_remote_command_id.sql"
 }
