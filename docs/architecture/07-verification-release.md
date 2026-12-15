@@ -47,4 +47,18 @@
 - **새 파일을 추가하면 `release.ps1`의 `$files` 목록에도 넣는다.** 빠지면 릴리스 ZIP에서 누락된다. (`update.ps1`은 ZIP 안의 파일을 모두 설치하므로 목록은 `release.ps1` 쪽이 기준이다.)
 - 원격 페이지·Worker를 바꿨다면 새 버전 설치 뒤 Cloudflare 자동 설정을 다시 실행해 Worker를 재배포해야 폰에 반영된다. 수동 `wrangler deploy`를 쓴다면 `wrangler.toml` 기본 이름(`agent-room-remote`)이 아니라 `local/remote-config.json`의 `site` 호스트명(`agent-room-<12hex>`)으로 `--name`을 지정한다.
 
+## 장애 복구 시험 범위 (#136, 2차 · 2026-12-15)
+
+4가지 장애 상황별로 기존 시험이 덮는 범위와 이번에 직접 돌린 결과(종료 코드 · 마지막 Passed 줄)를 적는다. 빈칸은 새 시험으로 메웠다.
+
+| 상황 | 덮는 시험 (결과) | 덮지 못한 것 / 빈칸 |
+|---|---|---|
+| **(a) 허브 재시작 중 턴 복구** (상주 호스트·분리 실행) | `agent-host-test` rc 0 — 재시작해도 턴이 한 번만 실행되고 답이 한 번만 저장, 호스트 pid 유지. `insights-and-recovery-test` rc 0 — `.result.json.tmp` 복구·결과 재저장. `flow-regression-test` rc 0 — 재시작 뒤 위임 작업 유지. | 실제 설치본 재시작은 시험 밖(수동 확인). |
+| **(b) 통신 장애 후 동기화 재개** (원격 사이트·직접 연결) | `shared-sync-test` rc 0 — 재연결·중복 재생·대기열 격리. `remote-direct-order-test` rc 0 — 사이트 우선, 직접 연결 실패 시 사이트로 되돌림. `shared-pull-ack-test` rc 0 — 상대 PC에 못 닿아도 확인 응답으로 커밋. `shared-direct-test` rc 0 — 확인 응답 유실 뒤 대기열 복구. `direct-tunnel-keep-test` rc 0 — 업데이트 재시작 뒤 터널 유지. | **빈칸:** 원격 중계(`remote-sync.cjs`)가 사이트 장애 뒤 재시도 간격을 늘려 다시 붙는지는 시험 없음. 중계는 https 출처만 받아 로컬 모의 서버로 돌릴 수 없음. |
+| **(c) 절전 복귀** (시계 건너뜀: 타이머·한도 초기화·대기 해제) | `hub-resilience-test` rc 0 (`all passed`) — 절전 간격을 무응답으로 세지 않음(`skipSleepGap`). `quota-return-test` rc 0 — 한도 복귀 브리핑 한 번. `paused-requeue-test` rc 0 — 멈춘 동안 온 메시지 재개. **새 시험** `sleep-resume-test.cjs` rc 0 (4건) — 리셋 시각 존중, 긴 절전 뒤 해제, 같은 창 재기록 시 해제 시각 유지, 시계 뒤로 보정 시 해제가 늦어짐(알려진 한계). | 시계 뒤로 보정 시 쿨다운이 벽시계 차이만큼 늘어나는 점은 **결함 후보**(재현: `sleep-resume-test.cjs`의 네 번째 시험, 원인: `recordQuotaLimit`가 `Date.now()` 기준으로 해제 시각을 잡음). |
+| **(d) CLI 멈춤·죽음** (빈 응답·시간 초과) | `cli-failure-retry-test.cjs`(**새 시험**) rc 0 (4건) — 빈 응답은 한 번 재시도 후 `empty_response`('턴 2회')로 실패 표시, `cli_error`는 재시도 없음, "Verification Required"는 계정 문제로 진단. `cascade-strategy-test` rc 0 — 실패 사유에 따른 다른 한도 풀로 1회 승급. `unit-resume-test` rc 0 — 멈춘 작업 단위에 보호 턴 최대 2회. | 시간 초과(timeout) 경로의 행 감지는 시험 없음(무응답 깨우기는 `hub-resilience-test`만 확인). |
+
+- 실행 결과 요약: 기존 시험 15개 모두 rc 0. `window-hide-test` rc 0, `doc-sync-test` rc 0.
+- 결함 보고는 한 건(위 (c) 시계 뒤로 보정). 원인 후보만 적고 `hub.cjs`는 고치지 않았다.
+
 > 상위 목차: [ARCHITECTURE.md](../../ARCHITECTURE.md)
