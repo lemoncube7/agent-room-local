@@ -1055,6 +1055,21 @@ function stripEffortTags(text){
 const pendingSessionRotations=new Map();
 // @arch 03#세션-교체-및-자기-인계
 // 에이전트가 현재 턴 종료 후 기존 세션을 보관(session_history)하고 새 세션으로 교체·자기 인계한다.
+// @arch 03#캐시-친화적-세션-관리
+// 세션 교체 비용·이득 안내(추정): 교체하면 첫 턴에 캐시 없이 다시 읽는 양 vs 맥락이 커진 만큼 매 턴 줄어드는 양. 값을 모르면 '측정값 없음'.
+function sessionRotationCostNote(participant){
+  const s=one('SELECT turns,input_tokens FROM cli_sessions WHERE member=?',participant);
+  const rows=all('SELECT input,cached FROM turn_usage WHERE member=? AND input IS NOT NULL ORDER BY id DESC LIMIT 10',participant);
+  const fmt=n=>Number(n).toLocaleString('en-US');
+  const turns=Number(s?.turns||0),total=Number(s?.input_tokens||0);
+  const sizes=rows.map(r=>Number(r.input||0)+Number(r.cached||0)).filter(n=>n>0);
+  const inSum=rows.reduce((a,r)=>a+Number(r.input||0),0),cachedSum=rows.reduce((a,r)=>a+Number(r.cached||0),0);
+  const hit=inSum+cachedSum>0?Math.round(cachedSum/(inSum+cachedSum)*100):null;
+  const now=sizes.length?sizes[0]:null,fresh=sizes.length>1?Math.min(...sizes):null;
+  const rebuild=now!=null?'첫 턴에 약 '+fmt(now)+' 토큰을 캐시 없이 다시 읽어요':'다시 쌓는 비용 측정값 없음';
+  const gain=now!=null&&fresh!=null&&now>fresh?'맥락을 줄여 매 턴 약 '+fmt(now-fresh)+' 토큰('+Math.round((now-fresh)/now*100)+'%)을 아낄 수 있어요':'맥락이 커진 만큼의 이득은 측정값 없음';
+  return '비용·이득(추정): 지금 세션 '+(turns||'측정값 없음')+(turns?'턴':'')+' · 누적 입력 '+(total?fmt(total)+' 토큰':'측정값 없음')+' · 최근 캐시 적중 '+(hit!=null?hit+'%':'측정값 없음')+'. 교체하면 '+rebuild+'. '+gain+'.';
+}
 function requestSelfSessionRotation(participant,room,rootSeq,args={}){
   const session=one('SELECT provider,model,thread,session_rotations,session_rotate_root FROM cli_sessions WHERE member=?',participant);
   if(!session)throw Error('CLI session not found.');
@@ -1078,7 +1093,7 @@ function requestSelfSessionRotation(participant,room,rootSeq,args={}){
     requestedAt:new Date().toISOString()
   };
   pendingSessionRotations.set(participant,req);
-  return {ok:true,goal:req.goal,next:req.next,reason:req.reason,rotationCount:nextCount};
+  return {ok:true,goal:req.goal,next:req.next,reason:req.reason,rotationCount:nextCount,costNote:sessionRotationCostNote(participant),needsUserApproval:true};
 }
 function stripRotateSessionTags(text){
   const requests=[];
@@ -1165,7 +1180,8 @@ function requestSessionRotationApproval(participant,row,session,req,activeThread
     `이유: ${req.reason||'세션 정리'}`,
     `목표: ${req.goal}`,
     ...(req.done?[`완료: ${req.done}`]:[]),
-    `다음 행동: ${req.next}`
+    `다음 행동: ${req.next}`,
+    sessionRotationCostNote(participant)
   ].join('\n');
   run("INSERT INTO agent_questions(id,room,member,question,details,created,options,kind) VALUES(?,?,?,?,?,?,?,?)",
     'rot:'+randomUUID(),row.room,participant,qText,details,now,JSON.stringify(['승인: 새 세션으로 교체','거절: 현재 세션 유지']),'choice');
@@ -3778,7 +3794,7 @@ async function cliTurn(participant, prompt, inputSeq){
       ?(sendCompactPolicy?coreRules+questionPolicy:coreRulesBrief)
       :'\n\n'+(policyOutdated?'(Room policy updated; it replaces the earlier one.)\n':'')+replyPolicy+'\n'+questionPolicy;
     const selfHandoffBlock=session.pending_handoff?buildSelfHandoffContext(participant,row.room,session.pending_handoff,input,inputSeq):'';
-    fullPrompt=(compact&&!policyOutdated?shortContext:'')+audience+policyBlock+(sendDelegation?delegationPolicy:delegationReminder)+(sendStaticNotes?staticNotes:'')+multiP1Policy+handoffPolicy+discussPolicy+(interruptedTurns.delete(jobId)?' Your previous turn on this message was interrupted by an app restart. Check what was already done (files, git status) before continuing, and do not repeat completed work.':'')+statusBlock+memoOut+(sendTasks?tasksBlock:'')+(sendLock?lockBlock:'')+historyBlock+retractBlock+receivedBlock+answeredBlock+(sendDecisions?decBlock:'')+assignmentBlock+coordinationBlock+(origin?.remote_source?'\nOriginal request connection: '+remoteSourceLabel(origin.remote_source)+'.':'')+unitText+selfHandoffBlock+'\n\n'+prompt;
+    fullPrompt=(compact&&!policyOutdated?shortContext:'')+audience+policyBlock+(sendDelegation?delegationPolicy:delegationReminder)+(sendStaticNotes?staticNotes:'')+memoOut+(sendDecisions?decBlock:'')+multiP1Policy+handoffPolicy+discussPolicy+(interruptedTurns.delete(jobId)?' Your previous turn on this message was interrupted by an app restart. Check what was already done (files, git status) before continuing, and do not repeat completed work.':'')+statusBlock+(sendTasks?tasksBlock:'')+(sendLock?lockBlock:'')+historyBlock+retractBlock+receivedBlock+answeredBlock+assignmentBlock+coordinationBlock+(origin?.remote_source?'\nOriginal request connection: '+remoteSourceLabel(origin.remote_source)+'.':'')+unitText+selfHandoffBlock+'\n\n'+prompt;
     const opinionPhase=inputSeq&&one("SELECT 1 FROM reply_plans WHERE seq=? AND state='opinions'",inputSeq);
     const discussionReply=opinionPhase||input?.request.startsWith('coord-summary:');
     const approvedMeeting=input?.author==='human:'+row.room&&meetingForStart(row.room,inputSeq,input.body);

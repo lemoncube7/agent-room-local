@@ -193,12 +193,16 @@ async function main() {
     assert.ok(mcpRotate[0].includes('rotate_session'));
     assert.match(mcpRotate[1], /checklist:OK/);
     assert.match(mcpRotate[2], /rotate_session:OK/);
+    assert.match(mcpRotate[2], /costNote/, 'rotate_session response carries the cost/benefit note');
+    assert.match(mcpRotate[2], /needsUserApproval/, 'rotate_session response says the user must approve');
     assert.match(mcpRotate[3], /rotate_session:ERR/, 'duplicate rotate_session in same turn must be rejected');
 
     // Must NOT have rotated yet!
     assert.equal(readTurns().length, 1, 'must NOT auto-rotate before user approval');
     const q1 = (await state()).questions.find(q => q.room === room && q.id.startsWith('rot:'));
     assert.ok(q1, 'approval question card must exist');
+    assert.match(q1.details || '', /비용·이득\(추정\):.*교체하면/, 'approval card details carry the cost/benefit note');
+    assert.match(q1.details || '', /측정값 없음|캐시 적중/, 'unknown values say 측정값 없음');
 
     // Restart hub while awaiting approval -> pending_handoff and question card must survive restart!
     await stopHub();
@@ -322,6 +326,26 @@ async function main() {
     assert.equal(db.prepare('SELECT thread FROM cli_sessions WHERE member=?').get(agentId).thread, 'new-thread-3');
     const staleCardsAfterSuccess = (await state()).questions.filter(q => q.member === agentId && (q.id.startsWith('rot:') || q.id.startsWith('rest:')));
     assert.equal(staleCardsAfterSuccess.length, 0, 'successful rotation must close all stale rot:/rest: cards for that member');
+
+    // 8. 프롬프트 앞부분 보존: 정적·준정적 블록(고정 메모·결정 목록)이 매 턴 바뀌는 방 상태(Room status)보다 앞에 온다.
+    await control({ action: 'room_memo', room, memo: 'PINNED-MEMO-LINE 고정 메모' });
+    const pfxId = randomUUID();
+    db.prepare("INSERT INTO members(id,room,name,state,role) VALUES(?,?,'앞부분','approved','시험')").run(pfxId, room);
+    db.prepare("INSERT INTO cli_sessions(member,project,provider,model,thread,effort,permission_profile,turns,input_tokens) VALUES(?,?,'claude','claude-opus-4-6','pfx-thread','high','dev',1,100)").run(pfxId, root);
+    const pfxTurns = () => readTurns().filter(t => t.session === 'pfx-thread' && /PFX-(ONE|TWO|THREE)/.test(t.prompt));
+    await control({ action: 'user_message', room, text: '@앞부분 PFX-ONE' });
+    await until(async () => pfxTurns().length >= 1 && (await state()).members.every(m => !m.busy), 'prefix turn 1');
+    await control({ action: 'user_message', room, text: '@앞부분 PFX-TWO' });
+    await until(async () => pfxTurns().length >= 2 && (await state()).members.every(m => !m.busy), 'prefix turn 2');
+    await control({ action: 'user_message', room, text: '@앞부분 PFX-THREE' });
+    await until(async () => pfxTurns().length >= 3 && (await state()).members.every(m => !m.busy), 'prefix turn 3');
+    const [pa, pb] = pfxTurns().slice(-2).map(t => t.prompt); // 2번째와 3번째(둘 다 이어가는 세션)를 비교한다
+    const first = pfxTurns()[0].prompt; // 첫 턴에는 고정 메모가 통째로 들어간다
+    const memoAt = first.indexOf('PINNED-MEMO-LINE'), statusAt = first.indexOf('Room status (priority 1');
+    let common = 0; while (common < pa.length && common < pb.length && pa[common] === pb[common]) common++;
+    console.log('shared prompt prefix of two consecutive turns in one session: ' + common + ' chars (turn 2 = ' + pa.length + ', turn 1: memo at ' + memoAt + ', status at ' + statusAt + ')');
+    assert.ok(memoAt >= 0 && statusAt >= 0 && memoAt < statusAt, 'pinned memo must come before Room status: ' + memoAt + ' < ' + statusAt);
+    assert.ok(common > 0, 'consecutive warm turns share a prompt prefix');
 
     console.log('Passed: session rotation approval, restart persistence, rejection, result.issue rollback, silent turn, WAIT guard, session history restore, and approval race-condition guards.');
   } finally {
