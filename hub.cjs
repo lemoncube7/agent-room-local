@@ -984,9 +984,16 @@ const judgeLastSeq=new Map(); // room -> 판정 스레드가 이미 본 마지�
 const cliCooldown=new Map(), limitNotified=new Set(), judgeCooldown=new Map(), cliRepeatErrors=new Map(), pendingProjectSwitch=new Map();
 const pendingAgentEdits=new Map();
 const EFFORT_ORDER={low:1,medium:2,high:3,xhigh:4,max:5};
-function supportedEffortsFor(provider){
-  if(provider==='codex')return ['low','medium','high','xhigh'];
-  if(provider==='claude')return ['low','medium','high','max'];
+function supportedEffortsFor(provider,model){
+  const m=String(model||'').trim();
+  if(provider==='codex'){
+    if(!m||(/^(gpt-5\.[2-9]|gpt-[6-9]|o[34])/i.test(m)&&!/(mini|nano|spark)/i.test(m)))return ['low','medium','high','xhigh'];
+    return ['low','medium','high'];
+  }
+  if(provider==='claude'){
+    if(/opus/i.test(m))return ['low','medium','high','max'];
+    return ['low','medium','high'];
+  }
   return ['low','medium','high'];
 }
 // @arch 03#자율-추론-강도
@@ -999,7 +1006,7 @@ function requestSelfEffortChange(participant,room,rootSeq,args={}){
   const nextEffort=normalizeEffort(String(args.effort||'').trim().toLowerCase());
   if(!nextEffort)throw Error('변경할 추론 강도(low/medium/high 등)를 지정해 주세요.');
   const supported=supportedEffortsFor(session.provider,session.model);
-  if(!supported.includes(nextEffort))throw Error(`${session.provider} 모델은 '${nextEffort}' 추론 강도를 지원하지 않아요 (지원: ${supported.join(', ')}).`);
+  if(!supported.includes(nextEffort))throw Error(`${session.provider}${session.model?'/'+session.model:''} 모델은 '${nextEffort}' 추론 강도를 지원하지 않아요 (지원: ${supported.join(', ')}).`);
   const minE=session.effort_min||'low', maxE=session.effort_max||'high';
   if(EFFORT_ORDER[nextEffort]<(EFFORT_ORDER[minE]||1)||EFFORT_ORDER[nextEffort]>(EFFORT_ORDER[maxE]||3)){
     throw Error(`허용된 추론 강도 범위(${minE}~${maxE})를 벗어났어요.`);
@@ -1030,7 +1037,7 @@ function stripEffortTags(text){
   return {text:cleaned,changes};
 }
 function editAgent(args){
-  const agent=one("SELECT provider,model,effort,permission_profile,members.name FROM cli_sessions JOIN members ON members.id=cli_sessions.member WHERE member=? AND room=? AND state='approved'",args.participant,args.room);
+  const agent=one("SELECT provider,model,effort,permission_profile,auto_effort,effort_min,effort_max,temp_effort,members.name FROM cli_sessions JOIN members ON members.id=cli_sessions.member WHERE member=? AND room=? AND state='approved'",args.participant,args.room);
   if(!agent)throw Error('Connected CLI agent not found.');
   if(cliBusy.has(args.participant)){
     const changes=Object.fromEntries(Object.entries(args).filter(([,value])=>value!==undefined));
@@ -1056,11 +1063,24 @@ function editAgent(args){
     }
     nextParent=want;
   }
+  const nextEffort=args.effort===undefined?agent.effort:normalizeEffort(args.effort);
   const autoEffort=args.autoEffort===undefined?undefined:(args.autoEffort?1:0);
   const effortMin=args.effortMin===undefined?undefined:(normalizeEffort(args.effortMin)||'low');
   const effortMax=args.effortMax===undefined?undefined:(normalizeEffort(args.effortMax)||'high');
-  run('UPDATE cli_sessions SET model=?,effort=?,permission_profile=?,auto_effort=COALESCE(?,auto_effort),effort_min=COALESCE(?,effort_min),effort_max=COALESCE(?,effort_max) WHERE member=?',
-    model,args.effort===undefined?agent.effort:normalizeEffort(args.effort),args.permission===undefined?agent.permission_profile:normalizePermission(args.permission),autoEffort??null,effortMin??null,effortMax??null,args.participant);
+  const effAuto=autoEffort??(agent.auto_effort??1);
+  const effMin=effortMin??(agent.effort_min||'low');
+  const effMax=effortMax??(agent.effort_max||'high');
+  const clearTemp=Boolean(agent.temp_effort)&&(
+    effAuto===0
+    ||(args.effort!==undefined&&nextEffort!==agent.effort)
+    ||!supportedEffortsFor(agent.provider,model).includes(agent.temp_effort)
+    ||EFFORT_ORDER[agent.temp_effort]<(EFFORT_ORDER[effMin]||1)
+    ||EFFORT_ORDER[agent.temp_effort]>(EFFORT_ORDER[effMax]||3)
+  );
+  run('UPDATE cli_sessions SET model=?,effort=?,permission_profile=?,auto_effort=COALESCE(?,auto_effort),effort_min=COALESCE(?,effort_min),effort_max=COALESCE(?,effort_max)'
+    +(clearTemp?',temp_effort=NULL,temp_effort_reason=NULL,temp_effort_scope=NULL':'')
+    +' WHERE member=?',
+    model,nextEffort,args.permission===undefined?agent.permission_profile:normalizePermission(args.permission),autoEffort??null,effortMin??null,effortMax??null,args.participant);
   cliCooldown.delete(args.participant);limitNotified.delete(args.participant);cliRepeatErrors.delete(args.participant);
   if(args.clearRules===true)run('DELETE FROM approval_rules WHERE member=?',args.participant);
   const uniqueName=uniqueMemberName(roomId,name,args.participant);
@@ -3303,7 +3323,18 @@ async function cliTurn(participant, prompt, inputSeq){
     const delegationReminder=residentChildren.length?'\nSubagents available: '+residentChildren.map(c=>c.name).join(', ')+' (delegate heavy/parallel work with the room tool delegate; do small quick edits yourself to save cache/turns).':'';
     const parentName=row.parent?one('SELECT name FROM members WHERE id=?',row.parent)?.name:'';
     const subagentPolicy=row.parent?'\nYou are a subagent of '+JSON.stringify(parentName||'your parent')+'. Your replies wake your parent by default so it can review them. When a reply does NOT need your parent (a progress note, a thought, something only the room should see), put [[NOT_CALL_PARENT]] on its own line in that reply and your parent will not be woken.':'';
-    const usedTempEffort=session.temp_effort||null, usedTempScope=session.temp_effort_scope||null;
+    const currentRoot=input?.relay_root??inputSeq??null;
+    const rawTempEffort=session.temp_effort||null, rawTempScope=session.temp_effort_scope||null;
+    const tempAllowed=Boolean(rawTempEffort)&&session.auto_effort!==0
+      &&supportedEffortsFor(session.provider,session.model).includes(rawTempEffort)
+      &&EFFORT_ORDER[rawTempEffort]>=(EFFORT_ORDER[session.effort_min||'low']||1)
+      &&EFFORT_ORDER[rawTempEffort]<=(EFFORT_ORDER[session.effort_max||'high']||3);
+    if(rawTempEffort&&!tempAllowed){
+      run('UPDATE cli_sessions SET temp_effort=NULL,temp_effort_reason=NULL,temp_effort_scope=NULL WHERE member=?',participant);
+    }
+    const rootMatches=rawTempScope!=='until_done'||!session.temp_effort_root||(currentRoot!=null&&currentRoot===session.temp_effort_root);
+    const usedTempEffort=tempAllowed&&rootMatches?rawTempEffort:null;
+    const usedTempScope=usedTempEffort?rawTempScope:null;
     const effectiveEffort=usedTempEffort||session.effort;
     const effortNote=session.auto_effort!==0
       ?'\nAutonomous effort: allowed ['+(session.effort_min||'low')+'..'+(session.effort_max||'high')+'] (supported: '+supportedEffortsFor(session.provider,session.model).join(', ')+'; current: '+(effectiveEffort||'default')+'). Use room tool set_effort (or [[EFFORT: level | reason | scope?]]) only when complexity clearly warrants changing effort for the next turn (auto-reverts afterward).'

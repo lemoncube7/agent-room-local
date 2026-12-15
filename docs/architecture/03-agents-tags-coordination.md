@@ -520,7 +520,8 @@ stateDiagram-v2
 
 ## 자율 추론 강도
 - 에이전트는 `room` MCP 도구 `set_effort` 또는 폴백 태그 `[[EFFORT: level | reason | scope?]]`로 자신의 추론 강도(`low`·`medium`·`high`·`xhigh`·`max`)를 일시 조절할 수 있습니다(`scope`: `next_turn` 기본 1턴 또는 `until_done` 작업 완료까지).
-- 에이전트 설정(`cli_sessions`)의 `auto_effort`(기본 허용)·`effort_min`·`effort_max` 범위와 제공자별 지원 강도(`codex`: `low~xhigh`, `claude`: `low~max`, `agy`: `low~high`) 안에서만 허용됩니다. 동일 루트 요청당 변경 횟수는 최대 2회로 제한됩니다.
+- 에이전트 설정(`cli_sessions`)의 `auto_effort`(기본 허용)·`effort_min`·`effort_max` 범위와 모델별 지원 강도(`supportedEffortsFor(provider, model)` — 미확인/경량 모델은 `low~high`로 보수 제한, `codex` 상위 모델 `xhigh`, `claude` `opus` 계열 `max`) 안에서만 허용됩니다. 사용자가 `editAgent`로 `auto_effort`를 끄거나 기본 강도·상하한·모델을 바꿔 기존 임시 강도가 어긋나면 즉시 `temp_effort`를 비워 사용자 설정을 우선 적용합니다.
+- 동일 루트 요청당 변경 횟수는 최대 2회로 제한되며, `until_done`은 `temp_effort_root`와 같은 요청에만 적용되어 다른 요청으로 전파되지 않습니다.
 - 진행 중인 턴이나 상주 호스트를 중단(`invalidateAgentHost`/kill)하지 않고 `temp_effort`만 갱신해 다음 턴부터 적용하며, `next_turn`은 다음 1턴 종료 시, `until_done`은 완료 또는 `closeUnit` 시 기본 `effort`로 자동 복귀합니다. 변경 내역은 `effort_logs`에 기록됩니다. 검사: `effort-control-test.cjs`.
 
 ## 변경 기록

@@ -111,6 +111,37 @@ exports.runCodex = async (project, prompt, session, provider, model, effort, opt
     fs.writeFileSync(path.join(project, 'mcp-disabled.json'), JSON.stringify(out));
     return { id: session || 't', reply: '비활성 확인' };
   }
+  if (provider === 'codex' && p.includes('EFFORT-RESERVE-WAIT')) {
+    const out = await mcp(options, [
+      ['set_effort', { effort: 'high', reason: '설정 덮어쓰기·요청 격리 테스트', scope: 'until_done' }]
+    ]);
+    fs.writeFileSync(path.join(project, 'mcp-reserve.json'), JSON.stringify(out));
+    return { id: session || 't', reply: '대기 예약\\n[[WAIT: 외부 확인 대기]]' };
+  }
+  if (provider === 'codex' && p.includes('EFFORT-OTHER-ROOT')) {
+    return { id: session || 't', reply: '다른 요청 확인' };
+  }
+  if (provider === 'codex' && p.includes('EFFORT-SPARK-UNSUPPORTED')) {
+    const out = await mcp(options, [
+      ['set_effort', { effort: 'xhigh', reason: '경량 모델 xhigh 시도' }]
+    ]);
+    fs.writeFileSync(path.join(project, 'mcp-spark.json'), JSON.stringify(out));
+    return { id: session || 't', reply: '스파크 확인' };
+  }
+  if (provider === 'claude' && p.includes('EFFORT-HAIKU-UNSUPPORTED')) {
+    const out = await mcp(options, [
+      ['set_effort', { effort: 'max', reason: '하이쿠 max 시도' }]
+    ]);
+    fs.writeFileSync(path.join(project, 'mcp-haiku.json'), JSON.stringify(out));
+    return { id: session || 't', reply: '하이쿠 확인' };
+  }
+  if (provider === 'claude' && p.includes('EFFORT-OPUS-SUPPORTED')) {
+    const out = await mcp(options, [
+      ['set_effort', { effort: 'max', reason: '오퍼스 max 허용' }]
+    ]);
+    fs.writeFileSync(path.join(project, 'mcp-opus.json'), JSON.stringify(out));
+    return { id: session || 't', reply: '오퍼스 확인' };
+  }
   return { id: session || 't', reply: provider === 'codex' ? '후속 턴 완료' : '[[AGENT_ROOM_NO_REPLY]]' };
 };
 `);
@@ -229,7 +260,43 @@ async function main() {
     assert.equal(codexMember.effort_min, 'low');
     assert.equal(codexMember.effort_max, 'high');
 
-    console.log('Passed: autonomous effort bounds, provider check, tag auto-continue, and auto-revert.');
+    // 7. until_done root isolation + user settings override (edit_agent lowering effortMax clears temp_effort)
+    await control({ action: 'edit_agent', room, participant: codexId, name: '코덱스', provider: 'codex', model: '', effort: 'medium', autoEffort: true, effortMin: 'low', effortMax: 'high', project: root, role: '', permission: 'dev' });
+    await control({ action: 'user_message', room, text: '@코덱스 EFFORT-RESERVE-WAIT' });
+    await until(async () => fs.existsSync(path.join(root, 'mcp-reserve.json')) && (await state()).members.every(m => !m.busy), 'reserve until_done');
+    const reservedMember = (await state()).members.find(m => m.id === codexId);
+    assert.equal(reservedMember.temp_effort, 'high', 'until_done WAIT must keep temp_effort for same root');
+
+    // Different root request must NOT inherit until_done temp_effort
+    await control({ action: 'user_message', room, text: '@코덱스 EFFORT-OTHER-ROOT' });
+    await until(async () => readTurns().length >= 9 && (await state()).members.every(m => !m.busy), 'other root turn');
+    const turnsAfterOther = readTurns();
+    assert.equal(turnsAfterOther[8].effort, 'medium', 'unrelated root must run at base effort, not until_done temp_effort');
+
+    // Lowering effortMax below temp_effort via edit_agent must immediately clear temp_effort
+    await control({ action: 'edit_agent', room, participant: codexId, name: '코덱스', provider: 'codex', model: '', effort: 'medium', autoEffort: true, effortMin: 'low', effortMax: 'medium', project: root, role: '', permission: 'dev' });
+    const afterClamp = (await state()).members.find(m => m.id === codexId);
+    assert.equal(afterClamp.temp_effort, null, 'edit_agent lowering effortMax must clear out-of-bounds temp_effort');
+
+    // 8. Per-model effort support differences (spark rejects xhigh; claude haiku rejects max; claude opus allows max)
+    await control({ action: 'edit_agent', room, participant: codexId, name: '코덱스', provider: 'codex', model: 'gpt-5.3-codex-spark', effort: 'medium', autoEffort: true, effortMin: 'low', effortMax: 'xhigh', project: root, role: '', permission: 'dev' });
+    await control({ action: 'user_message', room, text: '@코덱스 EFFORT-SPARK-UNSUPPORTED' });
+    await until(async () => fs.existsSync(path.join(root, 'mcp-spark.json')) && (await state()).members.every(m => !m.busy), 'spark unsupported');
+    assert.match(JSON.parse(fs.readFileSync(path.join(root, 'mcp-spark.json'), 'utf8'))[1], /set_effort:ERR/, 'codex-spark must reject xhigh');
+
+    const claudeId = randomUUID();
+    db.prepare("INSERT INTO members(id,room,name,state) VALUES(?,?,'클로드','approved')").run(claudeId, room);
+    db.prepare("INSERT INTO cli_sessions(member,project,provider,model,thread,effort,permission_profile,auto_effort,effort_min,effort_max) VALUES(?,?,'claude','claude-haiku-4-5',?,'medium','dev',1,'low','max')").run(claudeId, root, 'thread-' + claudeId);
+    await control({ action: 'user_message', room, text: '@클로드 EFFORT-HAIKU-UNSUPPORTED' });
+    await until(async () => fs.existsSync(path.join(root, 'mcp-haiku.json')) && (await state()).members.every(m => !m.busy), 'haiku unsupported');
+    assert.match(JSON.parse(fs.readFileSync(path.join(root, 'mcp-haiku.json'), 'utf8'))[1], /set_effort:ERR/, 'claude-haiku must reject max');
+
+    await control({ action: 'edit_agent', room, participant: claudeId, name: '클로드', provider: 'claude', model: 'claude-opus-4-6', effort: 'medium', autoEffort: true, effortMin: 'low', effortMax: 'max', project: root, role: '', permission: 'dev' });
+    await control({ action: 'user_message', room, text: '@클로드 EFFORT-OPUS-SUPPORTED' });
+    await until(async () => fs.existsSync(path.join(root, 'mcp-opus.json')) && (await state()).members.every(m => !m.busy), 'opus supported');
+    assert.match(JSON.parse(fs.readFileSync(path.join(root, 'mcp-opus.json'), 'utf8'))[1], /set_effort:OK/, 'claude-opus must allow max');
+
+    console.log('Passed: autonomous effort bounds, per-model check, root isolation, editAgent override, tag auto-continue, and auto-revert.');
   } finally {
     db.close();
     hub.kill();
