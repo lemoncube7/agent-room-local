@@ -112,7 +112,7 @@ async function main(){
         limits:state.limits||{},
         serviceStatus:state.serviceStatus||{},
         quotaNotices:(state.quotaNotices||[]).filter(n=>(n.rooms||[n.room]).some(room=>allowed.has(room))),
-        ranking:(state.ranking||[]).filter(r=>allowed.has(r.room)).map(({room,enabled,mode,main_member,supervisor,folded,attached})=>({room,enabled,mode,main_member,...(mode==='supervised'?{supervisor,folded:(folded||[]).slice(-60),attached}:{})})),
+        ranking:(state.ranking||[]).filter(r=>allowed.has(r.room)).map(({room,enabled,mode,main_member,exec_supervisor,decision_lead,supervisor,folded,attached})=>({room,enabled,mode,main_member,exec_supervisor:exec_supervisor||null,decision_lead:decision_lead||null,...(mode==='supervised'?{supervisor,folded:(folded||[]).slice(-60),attached}:{})})),
         workModes:state.rooms.filter(room=>allowed.has(room.id)).map(({id,work_mode})=>({room:id,workMode:work_mode==='chat'?'chat':'dev'})),
         // Direct (LAN/tunnel) links so the signed-in phone page can switch to the PC path without manual pasting.
         directLinks:(state.remoteSync?.directUrls||[]).map(({label,url})=>({label,url})).slice(0,6),
@@ -161,8 +161,8 @@ async function main(){
               try{
                 const allowedControls=['approval_decide','retry_agent','pause_agent','room_ranking','create','rename_room','edit_agent','set_work_mode','answer_question','dismiss_question','ack_important','new_agent','set_agent_parent'];
                 if(!allowedControls.includes(ctrl.control))throw Object.assign(Error('Unsupported control'),{status:400});
-                const {control,name,id,answer,allow,always,participant,paused,enabled,mode,mainMember,model,effort,role,workMode,provider,parent,permission}=ctrl;
-                const result=await request(hub.url+'/tool',post({Authorization:'Bearer '+hub.token},{action:'remote_control',room:command.room,control,name,id,answer,allow,always,participant,paused,enabled,mode,mainMember,model,effort,role,workMode,provider,parent,permission,request:command.id}));
+                const {control,name,id,answer,allow,always,participant,paused,enabled,mode,mainMember,execSupervisor,decisionLead,model,effort,role,workMode,provider,parent,permission}=ctrl;
+                const result=await request(hub.url+'/tool',post({Authorization:'Bearer '+hub.token},{action:'remote_control',room:command.room,control,name,id,answer,allow,always,participant,paused,enabled,mode,mainMember,execSupervisor,decisionLead,model,effort,role,workMode,provider,parent,permission,request:command.id}));
                 ok=result.scheduled?'scheduled':true;
               }catch(error){if(error.status!==400&&error.status!==403)throw error;}
             }

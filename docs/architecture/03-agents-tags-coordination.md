@@ -539,6 +539,14 @@ stateDiagram-v2
 - `important_notices` 테이블에 `seq`·요약·생성/확인 시각(`acked_at`)을 보관해 허브 재시작 후에도 미확인 상태와 확인 이력을 유지합니다.
 - PC(`index.html`)·직접 연결(`/api/room/direct`)·원격 사이트(`remote-sync.cjs`, `remote-site/handler.mjs`, `worker.mjs`, `page.html`) 상단에 미확인 개수를 표시하고 최초 1회 알림을 보내며, 클릭 시 해당 방·원문 메시지로 이동하고 `ack_important`로 확인 처리합니다. 원격 공유 범위(`remote_rooms`, `since`)를 준수합니다. 검사: `important-notice-test.cjs`.
 
+## 감독 의사결정 분리
+- 방 설정(`room_ranking`)에 `exec_supervisor`(실행 감독)와 `decision_lead`(의사결정·소통 담당)를 별도로 지정할 수 있으며(겸임·미지정 모두 호환), 방 복제(`duplicateRoom`)와 원격 동기화(`remote-sync.cjs`·`remote-site/handler.mjs`)에도 보존됩니다.
+- 자동 배정 판정(`rankAndQueue`), 에이전트 턴 프롬프트(`cliTurn`), 중단 복구(`unitSupervisor`)에서 일상 배정·검토·재작업·복구는 `exec_supervisor`로 연결하고 `decision_lead`는 정책/제품 결정이나 직접 지명 시에만 호출합니다. 검사: `role-separation-test.cjs`.
+
+## 호출 위임 구분
+- `call_agent(mode="call"|"after")`는 동료 호출·순서 대기에, `delegate`는 작업 카드 위임에 사용하며 `delegate`는 상주 서브에이전트·관리자 모드 관리자·방 `exec_supervisor`에게만 허용됩니다.
+- 권한 없는 일반 동료가 다른 독립 동료에게 `delegate`를 호출하면 임의 승격 없이 `independent_peer` 관계와 대안(`call_agent`, `[[HANDOFF_OFFER]]`)을 안내하며, 한 턴 내 중복 `call_agent`·`delegate` 호출을 방지합니다. 검사: `role-separation-test.cjs`.
+
 ## 변경 기록
 
 - 2026-12-10 · **판정 AI의 작업 단위 초안** — 자동 순위 판정의 선택적 workItems로 공개 개발 요청의 체크리스트를 첫 턴 전에 연다. 참여 순위가 양수인 담당자만 제안할 수 있으며 배정·권한은 바꾸지 않는다. 첫 담당 턴에서 원문과 체크리스트를 대조하고, 근거가 비어 있는 완료는 카드에 별도 경고한다. (파일: hub.cjs, work-unit-test.cjs) · 요청 #6870

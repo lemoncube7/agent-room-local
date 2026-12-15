@@ -151,7 +151,9 @@ function initDb(rootDir) {
     ['judge_effort', 'TEXT'],
     ['judge_prompt', 'TEXT'],
     ['mode', 'TEXT'],
-    ['main_member', 'TEXT']
+    ['main_member', 'TEXT'],
+    ['exec_supervisor', 'TEXT'],
+    ['decision_lead', 'TEXT']
   ]) {
     if (!rankingColumns.has(column)) db.exec(`ALTER TABLE room_ranking ADD COLUMN ${column} ${def}`);
   }

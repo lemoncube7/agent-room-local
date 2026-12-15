@@ -540,9 +540,14 @@ export async function handleRoom(request,env){
         if(!isId(payload.participant)||!isText(payload.name,120)||!['model','effort','role'].every(key=>typeof payload[key]==='string'&&payload[key].length<=120))return json({error:'Invalid agent settings'},400);
         if(!validParent(payload.parent)||payload.parent===payload.participant||!validPerm(payload.permission))return json({error:'Invalid agent settings'},400);
       }
+      if(payload.control==='room_ranking'){
+        if(!validParent(payload.execSupervisor)||!validParent(payload.decisionLead))return json({error:'Invalid room role configuration'},400);
+      }
       const parentVal='parent' in payload?(payload.parent||null):undefined;
       const permVal=payload.permission?payload.permission:undefined;
-      storedText=JSON.stringify({__control:true,provider:payload.provider,name:payload.name,model:payload.model,effort:payload.effort,role:payload.role,...(parentVal!==undefined?{parent:parentVal}:{}),...(permVal!==undefined?{permission:permVal}:{}),control:payload.control,id:payload.id_target,answer:payload.answer,allow:payload.allow,...(payload.always===true?{always:true}:{}),participant:payload.participant,paused:payload.paused,enabled:payload.enabled,mode:payload.mode,mainMember:payload.mainMember,workMode:payload.workMode});
+      const execSupVal='execSupervisor' in payload?(payload.execSupervisor||null):undefined;
+      const decLeadVal='decisionLead' in payload?(payload.decisionLead||null):undefined;
+      storedText=JSON.stringify({__control:true,provider:payload.provider,name:payload.name,model:payload.model,effort:payload.effort,role:payload.role,...(parentVal!==undefined?{parent:parentVal}:{}),...(permVal!==undefined?{permission:permVal}:{}),...(execSupVal!==undefined?{execSupervisor:execSupVal}:{}),...(decLeadVal!==undefined?{decisionLead:decLeadVal}:{}),control:payload.control,id:payload.id_target,answer:payload.answer,allow:payload.allow,...(payload.always===true?{always:true}:{}),participant:payload.participant,paused:payload.paused,enabled:payload.enabled,mode:payload.mode,mainMember:payload.mainMember,workMode:payload.workMode});
     }
   }else{
     const rawAttachments=Array.isArray(payload.attachments)?payload.attachments:[];
