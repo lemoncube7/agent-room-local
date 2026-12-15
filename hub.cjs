@@ -5581,7 +5581,7 @@ function recordTurnUsage(room,seq,phase,provider,model,usage,extra={}){
     run('INSERT INTO turn_usage(room,root,message,strategy,phase,provider,model,input,cached,output,recorded_at,member,effort,ok,duration_ms,code,cache_creation,uncached_input,usage_source,tool_stats) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
       room,root,seq??null,strategy,phase,provider,model??null,measured?input:null,
       measured?cached:null,measured?output:null,new Date().toISOString(),
-      extra.member??null,extra.effort??null,typeof extra.ok==='boolean'?(extra.ok?1:0):null,Number.isFinite(extra.durationMs)?Math.round(extra.durationMs):null,extra.code??null,
+      extra.member??null,extra.effort??null,typeof extra.ok==='boolean'?(extra.ok?1:0):null,Number.isFinite(extra.durationMs)?Math.round(extra.durationMs):null,extra.code==null?null:String(typeof extra.code==="object"?(extra.code.code??JSON.stringify(extra.code)):extra.code),
       measured?cacheCreation:null,measured?uncachedInput:null,usageSource,toolStatsJson);
   }catch(error){console.error('Agent Room usage accounting:',error.message);}
 }
