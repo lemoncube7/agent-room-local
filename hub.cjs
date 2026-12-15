@@ -1036,6 +1036,105 @@ function stripEffortTags(text){
   }).trim();
   return {text:cleaned,changes};
 }
+const pendingSessionRotations=new Map();
+// @arch 03#세션-교체-및-자기-인계
+// 에이전트가 현재 턴 종료 후 기존 세션을 보관(session_history)하고 새 세션으로 교체·자기 인계한다.
+function requestSelfSessionRotation(participant,room,rootSeq,args={}){
+  const session=one('SELECT provider,model,thread,session_rotations,session_rotate_root FROM cli_sessions WHERE member=?',participant);
+  if(!session)throw Error('CLI session not found.');
+  if(!session.thread)throw Error('현재 활성 CLI 세션이 아직 없어 세션을 교체할 수 없어요.');
+  if(pendingSessionRotations.has(participant))throw Error('이 턴에서 이미 세션 교체를 요청했어요.');
+  const sameRoot=rootSeq&&session.session_rotate_root===rootSeq;
+  const nextCount=(sameRoot?Number(session.session_rotations||0):0)+1;
+  if(rootSeq&&nextCount>2)throw Error('같은 요청에서는 세션을 최대 2회까지만 교체할 수 있어요.');
+  const goal=cleanToolText(args.goal||'',400);
+  const next=cleanToolText(args.next||'',500);
+  if(!goal||!next)throw Error('새 세션 이어받기에는 현재 목표(goal)와 다음 행동(next)이 필요해요.');
+  const req={
+    goal,
+    done:cleanToolText(args.done||'',500),
+    failed:cleanToolText(args.failed||'',400),
+    open:cleanToolText(args.open||'',400),
+    next,
+    reason:cleanToolText(args.reason||'',200)||'세션 정리 및 이어받기',
+    root:rootSeq||null,
+    nextCount,
+    requestedAt:new Date().toISOString()
+  };
+  pendingSessionRotations.set(participant,req);
+  return {ok:true,goal:req.goal,next:req.next,reason:req.reason,rotationCount:nextCount};
+}
+function stripRotateSessionTags(text){
+  const requests=[];
+  const cleaned=splitAgentTagLines(String(text??''),line=>{
+    const m=line.trim().match(/^\[\[ROTATE_SESSION:([^\]]+)\]\]$/i);
+    if(!m)return false;
+    const raw=m[1].trim();
+    if(raw.startsWith('{')){
+      try{requests.push(JSON.parse(raw));}
+      catch{requests.push({goal:raw,next:'이어서 작업 진행'});}
+    }else{
+      const [goal='',next='',done='',failed='',open='',reason='']=raw.split('|').map(s=>s.trim());
+      requests.push({goal,next,done,failed,open,reason});
+    }
+    return true;
+  }).trim();
+  return {text:cleaned,requests};
+}
+function buildSelfHandoffContext(participant,room,handoffJson,input,inputSeq){
+  let h;try{h=JSON.parse(handoffJson||'null');}catch{return '';}
+  if(!h||typeof h!=='object')return '';
+  const rootSeq=h.root||input?.relay_root||inputSeq||null;
+  const origMsg=rootSeq?one('SELECT seq,body FROM messages WHERE seq=?',rootSeq):null;
+  const unit=rootSeq?one('SELECT seq,checklist FROM work_units WHERE seq=?',rootSeq):null;
+  let checklistLines=[];
+  if(unit?.checklist){
+    try{
+      const items=JSON.parse(unit.checklist);
+      if(Array.isArray(items))checklistLines=items.map((it,i)=>`${i+1}. [${it.state||'open'}] ${it.text||''}`);
+    }catch{}
+  }
+  const ownedTasks=all("SELECT id,title,status,files,done_when FROM handoff_tasks WHERE room=? AND owner=? AND status<>'done' ORDER BY id DESC LIMIT 5",room,participant);
+  const latestHuman=one("SELECT seq,body FROM messages WHERE room=? AND author=? AND retracted=0 AND (recipient IS NULL OR recipient=?) ORDER BY seq DESC LIMIT 1",room,'human:'+room,participant);
+  const parts=['\n\n[Self-Handoff Context (New Session)]',
+    '- Reason: '+(h.reason||'세션 교체'),
+    '- Goal: '+(h.goal||'-'),
+    ...(h.done?['- Completed: '+h.done]:[]),
+    ...(h.failed?['- Failed/Avoid: '+h.failed]:[]),
+    ...(h.open?['- Unverified/Open: '+h.open]:[]),
+    '- Next action: '+(h.next||'-')];
+  if(origMsg)parts.push('- Original request (#'+origMsg.seq+'): '+clipContext(origMsg.body,false));
+  if(unit)parts.push('- Work unit #'+unit.seq+(checklistLines.length?' checklist:\n  '+checklistLines.join('\n  '):''));
+  if(ownedTasks.length)parts.push('- Owned tasks: '+JSON.stringify(ownedTasks.map(t=>({id:t.id,title:t.title,status:t.status,files:t.files||'',doneWhen:t.done_when||''}))));
+  if(latestHuman&&latestHuman.seq!==origMsg?.seq)parts.push('- Latest user instruction (#'+latestHuman.seq+'): '+clipContext(latestHuman.body,false));
+  return parts.join('\n');
+}
+function executeSessionRotation(participant,row,session,req,activeThread){
+  const prevThread=activeThread||session.thread;
+  if(!prevThread)return false;
+  const now=new Date().toISOString();
+  const sRow=one('SELECT turns,input_tokens,output_tokens,cost_usd FROM cli_sessions WHERE member=?',participant)||session;
+  const info=run("INSERT INTO session_history(member,room,provider,model,thread,reason,handoff_json,root,turns,input_tokens,output_tokens,cost_usd,status,created_at,archived_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'archived',?,?)",
+    participant,row.room,session.provider,session.model||null,prevThread,req.reason||'',JSON.stringify(req),req.root||null,
+    Number(sRow.turns||0),Number(sRow.input_tokens||0),Number(sRow.output_tokens||0),Number(sRow.cost_usd||0),req.requestedAt||now,now);
+  const historyId=Number(info.lastInsertRowid);
+  const pendingPayload={...req,fromThread:prevThread,historyId};
+  run('UPDATE cli_sessions SET thread=NULL,policy_version=0,session_rotations=?,session_rotate_root=?,pending_handoff=?,rollback_thread=?,rollback_history_id=? WHERE member=?',
+    req.nextCount,req.root||null,JSON.stringify(pendingPayload),prevThread,historyId,participant);
+  promptBlockMemo.delete(participant);
+  try{invalidateAgentHost(participant);}catch{}
+  notifyStateChange();
+  return true;
+}
+function rollbackFailedRotation(participant,room,session){
+  if(!session?.rollback_thread)return false;
+  run('UPDATE cli_sessions SET thread=?,pending_handoff=NULL,rollback_thread=NULL,rollback_history_id=NULL WHERE member=?',session.rollback_thread,participant);
+  if(session.rollback_history_id)run("UPDATE session_history SET status='rollback' WHERE id=?",session.rollback_history_id);
+  promptBlockMemo.delete(participant);
+  storeMessage(room,participant,'새 세션 생성에 실패해 이전 세션으로 자동 복귀했어요.');
+  notifyStateChange();
+  return true;
+}
 function editAgent(args){
   const agent=one("SELECT provider,model,effort,permission_profile,auto_effort,effort_min,effort_max,temp_effort,members.name FROM cli_sessions JOIN members ON members.id=cli_sessions.member WHERE member=? AND room=? AND state='approved'",args.participant,args.room);
   if(!agent)throw Error('Connected CLI agent not found.');
@@ -2323,6 +2422,12 @@ function runRoomTool({turn,name,args={}}){
         t.effortChanged=true;
         return {...res,note:'다음 턴부터 적용됩니다(현재 턴은 중단되지 않음). 바로 새 강도로 이어가려면 [[CONTINUE]]로 턴을 마무리하세요.'};
       }
+      case 'rotate_session':{
+        const t=needTurn();
+        const rootSeq=t.seq?(unitRootSeq(t.seq)||t.seq):null;
+        const res=requestSelfSessionRotation(participant,room,rootSeq,args);
+        return {...res,note:'현재 턴이 정상 종료된 뒤 기존 세션을 보관하고 새 세션으로 자동 이어갑니다.'};
+      }
       default:return {ok:false,error:'Unknown Agent Room tool.'};
     }
   }catch(error){return {ok:false,error:error.message};}
@@ -3450,7 +3555,8 @@ async function cliTurn(participant, prompt, inputSeq){
     const policyBlock=compact&&!policyOutdated
       ?(sendCompactPolicy?coreRules+questionPolicy:coreRulesBrief)
       :'\n\n'+(policyOutdated?'(Room policy updated; it replaces the earlier one.)\n':'')+replyPolicy+'\n'+questionPolicy;
-    fullPrompt=(compact&&!policyOutdated?shortContext:'')+audience+policyBlock+(sendDelegation?delegationPolicy:delegationReminder)+subagentPolicy+effortNote+structurePolicy+multiP1Policy+handoffPolicy+discussPolicy+(interruptedTurns.delete(jobId)?' Your previous turn on this message was interrupted by an app restart. Check what was already done (files, git status) before continuing, and do not repeat completed work.':'')+statusBlock+memoBlock+(sendTasks?tasksBlock:'')+(sendLock?lockBlock:'')+historyBlock+retractBlock+receivedBlock+answeredBlock+(sendDecisions?decBlock:'')+assignmentBlock+coordinationBlock+(origin?.remote_source?'\nOriginal request connection: '+remoteSourceLabel(origin.remote_source)+'.':'')+unitText+'\n\n'+prompt;
+    const selfHandoffBlock=session.pending_handoff?buildSelfHandoffContext(participant,row.room,session.pending_handoff,input,inputSeq):'';
+    fullPrompt=(compact&&!policyOutdated?shortContext:'')+audience+policyBlock+(sendDelegation?delegationPolicy:delegationReminder)+subagentPolicy+effortNote+structurePolicy+multiP1Policy+handoffPolicy+discussPolicy+(interruptedTurns.delete(jobId)?' Your previous turn on this message was interrupted by an app restart. Check what was already done (files, git status) before continuing, and do not repeat completed work.':'')+statusBlock+memoBlock+(sendTasks?tasksBlock:'')+(sendLock?lockBlock:'')+historyBlock+retractBlock+receivedBlock+answeredBlock+(sendDecisions?decBlock:'')+assignmentBlock+coordinationBlock+(origin?.remote_source?'\nOriginal request connection: '+remoteSourceLabel(origin.remote_source)+'.':'')+unitText+selfHandoffBlock+'\n\n'+prompt;
     const opinionPhase=inputSeq&&one("SELECT 1 FROM reply_plans WHERE seq=? AND state='opinions'",inputSeq);
     const discussionReply=opinionPhase||input?.request.startsWith('coord-summary:');
     const approvedMeeting=input?.author==='human:'+row.room&&meetingForStart(row.room,inputSeq,input.body);
@@ -3485,9 +3591,11 @@ async function cliTurn(participant, prompt, inputSeq){
     catch(error){
       if(prevSig)promptBlockMemo.set(participant,prevSig);else promptBlockMemo.delete(participant);
       recordTurnUsage(row.room,inputSeq,usagePhase,session.provider,session.model,error.usage,turnExtra(false,error.cliCode||'error'));
+      if(session.rollback_thread&&!stoppedForCli.has(participant)&&!(draining&&useWarm))rollbackFailedRotation(participant,row.room,session);
       throw error;
     }
     recordTurnUsage(row.room,inputSeq,usagePhase,session.provider,session.model,result.usage,turnExtra(!result.issue,result.issue||null));
+    if(result.issue&&session.rollback_thread&&!result.id)rollbackFailedRotation(participant,row.room,session);
     if(!result.issue)result={...result,reply:foldRoomToolTags(participant,result.reply)};
     for(let step=0;!result.issue;step++){
       const call=parseTextTool(result.reply);
@@ -3558,6 +3666,17 @@ async function cliTurn(participant, prompt, inputSeq){
         }
       }
       if(effortChangedInTurn&&!replyText.trim()&&!discussionReply&&!result.issue)replyText='추론 강도를 조절해 이어서 진행할게요.\n[[CONTINUE]]';
+    }
+    {
+      const rot=stripRotateSessionTags(replyText);
+      replyText=rot.text;
+      if(!discussionReply&&!result.issue&&rot.requests.length){
+        for(const rq of rot.requests){
+          try{requestSelfSessionRotation(participant,row.room,input?.relay_root??inputSeq??null,rq);}
+          catch(err){storeMessage(row.room,participant,'세션 교체 요청 실패: '+err.message);}
+        }
+      }
+      if(pendingSessionRotations.has(participant)&&!replyText.trim()&&!discussionReply&&!result.issue)replyText='세션을 교체해 이어서 진행할게요.';
     }
     const initialEndTag=replyText.match(leadingEndTag);
     if(initialEndTag)replyText=replyText.slice(initialEndTag[0].length).trimStart();
@@ -3631,7 +3750,9 @@ async function cliTurn(participant, prompt, inputSeq){
     if(!recipient&&!discussionReply&&!questionResult.asked&&!result.issue)for(const target of agentMentionTargets(body,peers,participant))called.add(target);
     const flowCommand=parseFlowCommand(body);
     const silent=!body;
-    run('UPDATE cli_sessions SET thread=?, last_cli_error=?, turns=turns+?, input_tokens=input_tokens+?, output_tokens=output_tokens+?, cost_usd=cost_usd+?, last_usage=?, policy_version=? WHERE member=?',
+    run('UPDATE cli_sessions SET thread=?, last_cli_error=?, turns=turns+?, input_tokens=input_tokens+?, output_tokens=output_tokens+?, cost_usd=cost_usd+?, last_usage=?, policy_version=?'
+      +(!result.issue&&(session.pending_handoff||session.rollback_thread)?', pending_handoff=NULL, rollback_thread=NULL, rollback_history_id=NULL':'')
+      +' WHERE member=?',
       result.id,result.issue?JSON.stringify(result.issue):null,result.usage?.turns||1,result.usage?.inputTokens||0,result.usage?.outputTokens||0,result.usage?.costUsd||0,JSON.stringify(result.usage||null),nextPolicyVersion,participant);
     if(result.issue?.code==='auth_expired')openLoginTerminal(session.provider,session.project);
     if(session.provider==='codex')void refreshCodexLimits();
@@ -3693,16 +3814,33 @@ async function cliTurn(participant, prompt, inputSeq){
         }
         if(!discussionReply&&!result.issue)supervise.afterReply({room:row.room,participant,input,seq,asked:questionResult.asked,endTag,completed:completedTaskIds.size});
         db.exec('COMMIT');
-        if(shouldNudge){
-          autoNudged.add(jobId);
-          setTimeout(()=>autoNudged.delete(jobId),10*60*1000).unref?.();
-          setImmediate(()=>void cliTurn(participant,'[Agent Room auto-continue] 방금 작업을 시작하겠다고 예고만 하고 실제 도구 실행 없이 턴이 끝났습니다. 지금 바로 도구를 실행해 작업을 수행하고 결과를 보고하세요.',inputSeq));
-          return;
-        }
       }catch(error){db.exec('ROLLBACK');throw error;}
+      const pendingRot=pendingSessionRotations.get(participant);
+      pendingSessionRotations.delete(participant);
+      const hasPendingApproval=warmApprovals.has(participant)||[...approvals.values()].some(a=>a.member===participant);
+      const canRotate=Boolean(pendingRot)&&!result.issue&&!draining&&!stoppedForCli.has(participant)&&!questionResult.asked&&endTag!=='WAIT'&&!hasPendingApproval;
+      if(canRotate&&executeSessionRotation(participant,row,session,pendingRot,result.id)){
+        setImmediate(()=>void cliTurn(participant,'[Agent Room session-handoff] 새 세션으로 교체되었습니다. 이어받기 맥락을 바탕으로 중단 없이 작업을 이어가세요.',inputSeq));
+        return;
+      }
+      if(shouldNudge){
+        autoNudged.add(jobId);
+        setTimeout(()=>autoNudged.delete(jobId),10*60*1000).unref?.();
+        setImmediate(()=>void cliTurn(participant,'[Agent Room auto-continue] 방금 작업을 시작하겠다고 예고만 하고 실제 도구 실행 없이 턴이 끝났습니다. 지금 바로 도구를 실행해 작업을 수행하고 결과를 보고하세요.',inputSeq));
+        return;
+      }
     }
+    const pendingSilentRot=pendingSessionRotations.get(participant);
+    pendingSessionRotations.delete(participant);
     const interimDelivered=silent&&jobId&&one('SELECT 1 FROM messages WHERE room=? AND author=? AND retracted=0 AND request GLOB ? LIMIT 1',row.room,participant,interimPrefix+'*');
     if(inputSeq)run('UPDATE deliveries SET state=? WHERE seq=? AND member=?',result.issue?'failed':silent&&!interimDelivered&&!questionResult.asked?'no_reply':'answered',inputSeq,participant);
+    const hasPendingApprovalSilent=warmApprovals.has(participant)||[...approvals.values()].some(a=>a.member===participant);
+    if(pendingSilentRot&&!result.issue&&!draining&&!stoppedForCli.has(participant)&&!questionResult.asked&&endTag!=='WAIT'&&!hasPendingApprovalSilent){
+      if(executeSessionRotation(participant,row,session,pendingSilentRot,result.id)){
+        setImmediate(()=>void cliTurn(participant,'[Agent Room session-handoff] 새 세션으로 교체되었습니다. 이어받기 맥락을 바탕으로 중단 없이 작업을 이어가세요.',inputSeq));
+        return;
+      }
+    }
     if(!result.issue&&usedTempEffort&&!effortChangedInTurn){
       if(usedTempScope==='next_turn'||(usedTempScope==='until_done'&&endTag!=='CONTINUE')){
         run('UPDATE cli_sessions SET temp_effort=NULL,temp_effort_reason=NULL,temp_effort_scope=NULL WHERE member=? AND temp_effort=?',participant,usedTempEffort);
@@ -3825,6 +3963,7 @@ async function cliTurn(participant, prompt, inputSeq){
     }
     cliBusy.delete(participant);
     activeRoomTurns.delete(participant);
+    pendingSessionRotations.delete(participant);
     const pendingLive=liveAcceptedTurns.get(participant);
     liveAcceptedTurns.delete(participant);
     // @arch 03#작업-중-지시

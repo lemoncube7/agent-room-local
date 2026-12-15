@@ -97,11 +97,17 @@ function initDb(rootDir) {
     ['temp_effort_reason', 'TEXT'],
     ['temp_effort_scope', 'TEXT'],
     ['temp_effort_root', 'INTEGER'],
-    ['temp_effort_changes', 'INTEGER NOT NULL DEFAULT 0']
+    ['temp_effort_changes', 'INTEGER NOT NULL DEFAULT 0'],
+    ['session_rotations', 'INTEGER NOT NULL DEFAULT 0'],
+    ['session_rotate_root', 'INTEGER'],
+    ['pending_handoff', 'TEXT'],
+    ['rollback_thread', 'TEXT'],
+    ['rollback_history_id', 'INTEGER']
   ]) {
     if (!hasCol('cli_sessions', column)) db.exec(`ALTER TABLE cli_sessions ADD COLUMN ${column} ${def}`);
   }
   db.exec('CREATE TABLE IF NOT EXISTS effort_logs(id INTEGER PRIMARY KEY AUTOINCREMENT, room TEXT NOT NULL, member TEXT NOT NULL, from_effort TEXT, to_effort TEXT NOT NULL, reason TEXT NOT NULL, scope TEXT NOT NULL, root INTEGER, at TEXT NOT NULL); CREATE INDEX IF NOT EXISTS effort_logs_room ON effort_logs(room, id DESC);');
+  db.exec('CREATE TABLE IF NOT EXISTS session_history(id INTEGER PRIMARY KEY AUTOINCREMENT, member TEXT NOT NULL, room TEXT NOT NULL, provider TEXT NOT NULL, model TEXT, thread TEXT NOT NULL, reason TEXT, handoff_json TEXT, root INTEGER, turns INTEGER NOT NULL DEFAULT 0, input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, cost_usd REAL NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT \'archived\', created_at TEXT NOT NULL, archived_at TEXT NOT NULL); CREATE INDEX IF NOT EXISTS session_history_member ON session_history(member, id DESC);');
 
   db.exec('CREATE TABLE IF NOT EXISTS approval_rules(member TEXT NOT NULL,rule TEXT NOT NULL,PRIMARY KEY(member,rule))');
   db.exec('CREATE TABLE IF NOT EXISTS approval_logs(id TEXT PRIMARY KEY,room TEXT NOT NULL,member TEXT NOT NULL,name TEXT NOT NULL,tool TEXT NOT NULL,input TEXT NOT NULL,rule TEXT,decision TEXT NOT NULL,created TEXT NOT NULL,decided TEXT); CREATE INDEX IF NOT EXISTS approval_logs_room ON approval_logs(room,created DESC);');

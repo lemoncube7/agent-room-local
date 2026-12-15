@@ -524,6 +524,12 @@ stateDiagram-v2
 - 동일 루트 요청당 변경 횟수는 최대 2회로 제한되며, `until_done`은 `temp_effort_root`와 같은 요청에만 적용되어 다른 요청으로 전파되지 않습니다.
 - 진행 중인 턴이나 상주 호스트를 중단(`invalidateAgentHost`/kill)하지 않고 `temp_effort`만 갱신해 다음 턴부터 적용하며, `next_turn`은 다음 1턴 종료 시, `until_done`은 완료 또는 `closeUnit` 시 기본 `effort`로 자동 복귀합니다. 변경 내역은 `effort_logs`에 기록됩니다. 검사: `effort-control-test.cjs`.
 
+## 세션 교체 및 자기 인계
+- 에이전트는 `room` MCP 도구 `rotate_session(goal, next, done?, failed?, open?, reason?)` 또는 폴백 태그 `[[ROTATE_SESSION: ...]]`로 현재 턴이 정상 종료된 뒤 세션을 교체하고 자기 인계로 작업을 자동 이어갈 수 있습니다.
+- 진행 중인 턴이나 호스트를 중간에 끊지 않으며, 턴 종료 시 기존 `thread`를 `session_history` 테이블에 보관(`archived`)한 뒤 `cli_sessions.thread`를 비우고(`NULL`) `policy_version=0`으로 초기화해 새 세션 첫 턴에서 전체 규칙과 허브가 보완한 자기 인계 맥락(원래 사용자 요청, 작업 단위·체크리스트, 담당 작업·파일, 최신 사용자 지시)을 함께 전달합니다.
+- 에이전트 ID·모델·역할·권한·작업 책임·사용량 누적·대화 기록은 그대로 유지되며, 새 세션 생성이 실패하면 `rollback_thread`로 자동 복귀(`status='rollback'`)합니다.
+- 중복 요청, 동일 요청 2회 초과 교체, 활성 세션 없음(`thread=NULL`), 사용자 중지(`stoppedForCli`)·질문/대기(`WAIT`)·승인 대기 중에는 교체를 막아 루프와 사용자 방해를 방지합니다. 검사: `session-rotate-test.cjs`.
+
 ## 변경 기록
 
 - 2026-12-10 · **판정 AI의 작업 단위 초안** — 자동 순위 판정의 선택적 workItems로 공개 개발 요청의 체크리스트를 첫 턴 전에 연다. 참여 순위가 양수인 담당자만 제안할 수 있으며 배정·권한은 바꾸지 않는다. 첫 담당 턴에서 원문과 체크리스트를 대조하고, 근거가 비어 있는 완료는 카드에 별도 경고한다. (파일: hub.cjs, work-unit-test.cjs) · 요청 #6870
