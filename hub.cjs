@@ -8,6 +8,7 @@ const http = require('node:http');
 const zlib = require('node:zlib');
 const {createHandoff}=require('./handoff.cjs');
 const {createSuperviseMode}=require('./supervise-mode.cjs');
+const {resolveMeetingScope}=require('./meeting-scope.cjs');
 const {classifyHttpRequest}=require('./remote-request-security.cjs');
 let getMeshStatus=()=>({enabled:false,role:'standalone',nodes:[]}), canUserRunDev=()=>true, startMesh=()=>{}, stopMesh=()=>{};
 try{({getMeshStatus,canUserRunDev,startMesh,stopMesh}=require('./node-mesh.cjs'));}catch{}
@@ -1045,6 +1046,17 @@ function queueAgentProjectSwitch(roomId,newProject){
     else{pendingProjectSwitch.delete(r.member);run('UPDATE cli_sessions SET project=? WHERE member=?',newProject,r.member);}
   }
 }
+// 회의 시작 줄: 누가 참여하고 누가 빠졌는지 보여 준다(계열 지정이 있으면 지정한 계열 기준).
+function announceMeetingTargets(plan,people,ranks,scope){
+  const names=ids=>ids.map(id=>people.find(p=>p.id===id)?.name||one('SELECT name FROM members WHERE id=?',id)?.name||id);
+  const joined=people.filter(p=>ranks.get(p.id)>0).map(p=>p.id);
+  const total=scope?scope.target.length:joined.length;
+  let text='👥 회의 참여 대상 '+total+'명: '+names(joined).join(' · ')+(scope?' ('+scope.labels.join(' + ')+')':'');
+  if(scope?.missing.length)text+='\n지금 참여하지 못함: '+scope.missing.map(x=>x.name+'('+x.reason+')').join(', ');
+  const author='system:'+plan.room;
+  run("INSERT OR IGNORE INTO members(id,room,name,state) VALUES(?,?,?,'human')",author,plan.room,'조율');
+  storeMessage(plan.room,author,text,plan.seq);
+}
 async function planReplies(plan){
   rankingRooms.add(plan.room);
   try{
@@ -1216,9 +1228,23 @@ async function planReplies(plan){
       const bestId=(best&&people.find(p=>p.name===best.name)?.id)||people[0].id;
       ranks.set(bestId,1);
     }
+    // 계열 지정("클로드계와 반중력계가 회의해")은 판정 AI가 일부만 고르는 일이 있어 허브가 문장에서 직접 정한다.
+    let scopeInfo=null;const scopeExcluded=new Set();
+    if(!isAgent&&!explicitNoReply&&!input.recipient&&people.length){
+      const roster=all("SELECT m.id,m.name,c.provider,m.paused FROM members m JOIN cli_sessions c ON c.member=m.id WHERE m.room=? AND m.state='approved' AND COALESCE(m.sub_kind,'resident')<>'task'",plan.room)
+        .map(r=>{const here=people.some(p=>p.id===r.id);return {id:r.id,name:r.name,provider:r.provider,available:here,reason:r.paused?'일시정지':quotaExhausted(r.id)?'한도 소진':'지금 응답할 수 없음'};});
+      const scope=resolveMeetingScope(String(input.body||''),roster);
+      if(scope&&(coordinate||forcedFlow||scope.wantsMeeting)){
+        const present=new Set(scope.present);
+        for(const p of people){if(present.has(p.id))ranks.set(p.id,1);else{ranks.set(p.id,0);scopeExcluded.add(p.id);}direct.delete(p.id);}
+        if(!coordinate&&!forcedFlow){coordinate=true;coordinateMode='discuss';opinionsFirst=true;wrapUp=true;}
+        if(status==='fallback')status='ready';
+        scopeInfo=scope;
+      }
+    }
     if(forcedFlow){
       // An explicit command starts with independent opinions from the available participants.
-      for(const person of people)if(!direct.has(person.id))ranks.set(person.id,1);
+      for(const person of people)if(!direct.has(person.id)&&!scopeExcluded.has(person.id))ranks.set(person.id,1);
       coordinate=true;opinionsFirst=true;coordinateMode=forcedFlow;wrapUp=true;
     }
     if(one('SELECT retracted FROM messages WHERE seq=?',plan.seq)?.retracted)return;
@@ -1241,6 +1267,7 @@ async function planReplies(plan){
         return rank>0&&instruction?[{member:person.id,name:person.name,rank:collectOpinions?1:rank,instruction}]:[];
       });
       run('UPDATE reply_plans SET state=?,coordinate_mode=?,wrap_up=?,instructions=?,judge_note=? WHERE seq=?',status,['opinions','coordinating'].includes(status)?coordinateMode:null,collectOpinions?0:wrapUp?1:0,JSON.stringify(assignments),judgeNote,plan.seq);
+      if(coordinate&&coordinateMode==='discuss'&&['opinions','coordinating'].includes(status)&&!isAgent)announceMeetingTargets(plan,people,ranks,scopeInfo);
       if(workItems.length&&status!=='fallback'&&!explicitNoReply&&String(input?.author||'').startsWith('human:')&&!input.recipient&&
         (!coordinate||coordinateMode==='work')&&one('SELECT work_mode FROM rooms WHERE id=?',plan.room)?.work_mode!=='chat'&&
         !one('SELECT 1 FROM work_units WHERE seq=?',plan.seq))setUnitChecklist(plan.seq,workItems,null,{fromJudge:true});
@@ -1259,6 +1286,12 @@ function advanceOpinionRounds(){
     db.exec('BEGIN');
     try{
       const coordinating=beginCoordination(plan.seq,respondents);
+      if(planDiscuss){
+        const silent=eligible.filter(row=>!respondents.has(row.member)).map(row=>one('SELECT name FROM members WHERE id=?',row.member)?.name||row.member);
+        const author='system:'+plan.room;
+        run("INSERT OR IGNORE INTO members(id,room,name,state) VALUES(?,?,?,'human')",author,plan.room,'조율');
+        storeMessage(plan.room,author,'🗣 의견 응답 '+respondents.size+'명 / 참여 대상 '+eligible.length+'명'+(silent.length?' (미응답: '+silent.join(', ')+')':''),plan.seq);
+      }
       run("UPDATE deliveries SET state='context_only',priority=0 WHERE seq=? AND priority=1 AND state='queued'",plan.seq);
       run("UPDATE reply_plans SET state=? WHERE seq=? AND state='opinions'",coordinating?'coordinating':'ready',plan.seq);
       if(!coordinating){
@@ -3353,6 +3386,8 @@ async function cliTurn(participant, prompt, inputSeq){
     const usagePhase=/^unit-review:/.test(input?.request||'')?'review':
       /^unit-review-back:/.test(input?.request||'')?'revision':/^unit-cascade:/.test(input?.request||'')?'cascade':/^job-review:/.test(input?.request||'')?'summary':'execution';
     let result;
+    const turnStarted=Date.now();
+    const turnExtra=(ok,code)=>({member:participant,effort:session.effort||null,ok,durationMs:Date.now()-turnStarted,code:code||null});
     try{result=await invokeCli(session.project,fullPrompt,session.thread,session.provider,session.model,session.effort,turnOptions);}
     catch(error){
       if(prevSig)promptBlockMemo.set(participant,prevSig);else promptBlockMemo.delete(participant);
@@ -3386,8 +3421,6 @@ async function cliTurn(participant, prompt, inputSeq){
     // Clear retry throttling and network notices only after a clean turn.
     if(!result.issue){cliCooldown.delete(participant);limitNotified.delete(participant);cliRepeatErrors.delete(participant);}
     for(const item of retractedNotices)run("UPDATE deliveries SET state='retracted' WHERE seq=? AND member=? AND state='retract_notice'",item.seq,participant);
-    const turnStarted=Date.now();
-    const turnExtra=(ok,code)=>({member:participant,effort:session.effort||null,ok,durationMs:Date.now()-turnStarted,code:code||null});
     if(inputSeq&&one('SELECT retracted FROM messages WHERE seq=?',inputSeq)?.retracted){
       run('UPDATE cli_sessions SET thread=?, last_cli_error=?, turns=turns+?, input_tokens=input_tokens+?, output_tokens=output_tokens+?, cost_usd=cost_usd+?, last_usage=?, policy_version=? WHERE member=?',
         result.id,result.issue?JSON.stringify(result.issue):null,result.usage?.turns||1,result.usage?.inputTokens||0,result.usage?.outputTokens||0,result.usage?.costUsd||0,JSON.stringify(result.usage||null),nextPolicyVersion,participant);
