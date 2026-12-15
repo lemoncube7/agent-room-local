@@ -1456,6 +1456,25 @@ function update(next,reqRoom=selected){
  quotaNoticesInit=true;
  seenQuotaNotices=new Set(quotaList.map(n=>n.id));
  const targetRoom=reqRoom||(next.rooms.some(r=>r.id===selected)?selected:next.rooms[0]?.id);
+ // Scrolled up while new messages arrive: the server sends only the newest 60, so the oldest drops out of the next
+ // snapshot. Keep those as loaded history, or the reader's position moves (#7953).
+ if(snapshot&&targetRoom&&targetRoom===selected&&next.messages?.length){
+  const hv=byId('messages');
+  if(hv&&hv.scrollHeight-hv.clientHeight-hv.scrollTop>=48){
+   const nextMin=Math.min(...next.messages.filter(m=>m.room===targetRoom).map(m=>m.seq));
+   const dropped=(snapshot.messages||[]).filter(m=>m.room===targetRoom&&m.seq<nextMin);
+   if(dropped.length&&Number.isFinite(nextMin)){
+    const prev=roomOlderHistory.get(targetRoom)||{messages:[],deliveries:[],replyPlans:[]};
+    const have=new Set(prev.messages.map(m=>m.seq)),ds=new Set(dropped.map(m=>m.seq));
+    roomOlderHistory.set(targetRoom,{
+     messages:[...prev.messages,...dropped.filter(m=>!have.has(m.seq))].sort((x,y)=>x.seq-y.seq),
+     deliveries:[...prev.deliveries,...(snapshot.deliveries||[]).filter(d=>ds.has(d.seq))],
+     replyPlans:[...prev.replyPlans,...(snapshot.replyPlans||[]).filter(p=>ds.has(p.seq))]
+    });
+    if(!roomHasMoreOlder.has(targetRoom))roomHasMoreOlder.set(targetRoom,Boolean(snapshot.hasMoreMessages));
+   }
+  }
+ }
  const older=targetRoom&&roomOlderHistory.get(targetRoom);
  if(older?.messages?.length){
   const liveSeqs=new Set((next.messages||[]).map(m=>m.seq));
@@ -2865,11 +2884,19 @@ function renderHistory(view,messages,roomChanged){
  const oldTop=view.scrollTop, follow=view.scrollHeight-view.clientHeight-oldTop<48;
  const anchor=[...view.children].find(node=>node.dataset.key&&node.offsetTop+node.offsetHeight>oldTop);
  const offset=anchor?anchor.offsetTop-oldTop:0;
+ // Reading older messages: only the newest chatLimit messages are drawn, so each new message used to drop the top
+ // one and the text under the reader's eyes moved (#7953, on a phone). While scrolled up, keep the window from sliding.
+ if(!roomChanged&&!follow){
+  const firstSeq=Number([...view.children].find(node=>node.dataset.key?.startsWith('message:'))?.dataset.key.slice(8));
+  if(firstSeq){const keep=messages.filter(m=>m.seq>=firstSeq).length;if(keep>chatLimit)chatLimit=keep;}
+ }
  const visibleMessages=messages.length>chatLimit?messages.slice(-chatLimit):messages;
  const status={ranking:'순위 판단 중',coordination_wait:'조율 순서 대기',coordination_speaking:'조율 발언 중',coordination_done:'조율 의견 제출',coordination_blocked:'조율 응답 실패',context_only:'문맥만 전달',context_seen:'문맥 확인',queued:'다음 턴 대기',accepted:'전달 접수',submitting:'전달 중',working:'응답 중',answered:'응답 완료',no_reply:'별도 답변 없음',uncertain:'전달 불확실',failed:'응답 실패',retracted:'철회됨',retract_notice:'다음 턴에 철회 알림'};
  const existing=new Map([...view.children].filter(node=>node.dataset.key?.startsWith('message:')).map(node=>[node.dataset.key,node]));
  const lastRenderedSeq=Number([...existing.keys()].at(-1)?.slice('message:'.length))||0;
- const newRemoteMessage=!document.hidden&&messages.some(m=>m.seq>lastRenderedSeq&&!m.retracted&&(m.remote_source||m.request?.startsWith('remote:')));
+ // Jump to the bottom only for the user's own new message sent from a phone/remote screen. Agent replies to a remote
+ // request also carry remote_source, so this used to yank the view down while the user read older messages (#7953).
+ const newRemoteMessage=!document.hidden&&messages.some(m=>m.seq>lastRenderedSeq&&!m.retracted&&m.author==='human:'+selected&&(m.remote_source||m.request?.startsWith('remote:')));
  const deliveryBySeq=new Map();
  for(const row of snapshot.deliveries){
   if(!deliveryBySeq.has(row.seq))deliveryBySeq.set(row.seq,[]);
