@@ -89,14 +89,22 @@ assert.equal(sonnetRow.uncachedInputTokens, 1200);
 assert.equal(sonnetRow.measuredTurns, 1);
 assert.equal(agyRow.uncollectedTurns, 1);
 
-// 5) agy cumulative-to-delta usage & flushedInterim control-tag preservation
-const agyTurn1 = applyAgyCumulativeDelta('conv-1', { inputTokens: 100000, cachedInputTokens: 150000, cacheCreationInputTokens: 2000, uncachedInputTokens: 5000, outputTokens: 1200, costUsd: 0 });
-assert.equal(agyTurn1.inputTokens, 100000);
-assert.equal(agyTurn1.cachedInputTokens, 100000, 'cached must never exceed input');
-const agyTurn2 = applyAgyCumulativeDelta('conv-1', { inputTokens: 108500, cachedInputTokens: 107000, cacheCreationInputTokens: 2500, uncachedInputTokens: 6500, outputTokens: 1900, costUsd: 0 });
-assert.equal(agyTurn2.inputTokens, 8500, 'second turn on same agy session records delta, not cumulative');
-assert.equal(agyTurn2.cachedInputTokens, 7000);
-assert.equal(agyTurn2.outputTokens, 700);
+// 5) agy cumulative-to-delta usage (including disk persistence across hub restart) & flushedInterim control-tag preservation
+const os = require('node:os');
+const tmpBaseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-room-agy-base-'));
+const tmpBaseFile = path.join(tmpBaseDir, 'agy-usage-baselines.json');
+try {
+  const agyTurn1 = applyAgyCumulativeDelta('conv-1', { inputTokens: 100000, cachedInputTokens: 150000, cacheCreationInputTokens: 2000, uncachedInputTokens: 5000, outputTokens: 1200, costUsd: 0 }, { baselineFile: tmpBaseFile, resetCache: true });
+  assert.equal(agyTurn1.inputTokens, 100000);
+  assert.equal(agyTurn1.cachedInputTokens, 100000, 'cached must never exceed input');
+  // Simulate hub restart via resetCache:true -> must reload baseline from disk and still compute delta!
+  const agyTurn2 = applyAgyCumulativeDelta('conv-1', { inputTokens: 108500, cachedInputTokens: 107000, cacheCreationInputTokens: 2500, uncachedInputTokens: 6500, outputTokens: 1900, costUsd: 0 }, { baselineFile: tmpBaseFile, resetCache: true });
+  assert.equal(agyTurn2.inputTokens, 8500, 'second turn across hub restart records delta from disk baseline, not cumulative');
+  assert.equal(agyTurn2.cachedInputTokens, 7000);
+  assert.equal(agyTurn2.outputTokens, 700);
+} finally {
+  fs.rmSync(tmpBaseDir, { recursive: true, force: true });
+}
 
 const fullAgyReply = '요약 본문\n[[ITEM: 2 done: 근거 2]]\n[[ITEM: 3 done: 아주 긴 근거 remote-site/smoke 통과]]\n[[CALL:수소 4]]\n[[DONE]]';
 const clippedInterim = fullAgyReply.slice(0, fullAgyReply.indexOf('smoke')); // mid-tag 4000-char style clip

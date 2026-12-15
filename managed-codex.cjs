@@ -59,8 +59,39 @@ function recordToolStat(target, name, { calls = 0, errors = 0, inputChars = 0, o
   row.estTokens = Math.round((row.inputChars + row.outputChars) / 4);
 }
 const agyCumulativeUsage = new Map();
-function applyAgyCumulativeDelta(sessionId, usage) {
+let agyUsageLoaded = false;
+const defaultAgyBaselineFile = () => path.join(__dirname, 'local', 'agy-usage-baselines.json');
+function loadAgyBaselines(file = defaultAgyBaselineFile()) {
+  try {
+    if (!fs.existsSync(file)) return;
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (raw && typeof raw === 'object') {
+      for (const [k, v] of Object.entries(raw)) {
+        if (v && typeof v === 'object') agyCumulativeUsage.set(k, v);
+      }
+    }
+  } catch {}
+}
+function saveAgyBaselines(file = defaultAgyBaselineFile()) {
+  try {
+    const dir = path.dirname(file);
+    if (!fs.existsSync(dir)) return;
+    const obj = Object.fromEntries(agyCumulativeUsage);
+    const tmp = file + '.tmp-' + process.pid;
+    fs.writeFileSync(tmp, JSON.stringify(obj));
+    try { fs.renameSync(tmp, file); } catch {
+      try { fs.writeFileSync(file, JSON.stringify(obj)); } finally { try { fs.unlinkSync(tmp); } catch {} }
+    }
+  } catch {}
+}
+function applyAgyCumulativeDelta(sessionId, usage, { baselineFile = null, resetCache = false } = {}) {
   if (!usage || typeof usage !== 'object') return usage;
+  if (resetCache) { agyCumulativeUsage.clear(); agyUsageLoaded = false; }
+  const storeFile = baselineFile || defaultAgyBaselineFile();
+  if (baselineFile || !agyUsageLoaded) {
+    loadAgyBaselines(storeFile);
+    if (!baselineFile) agyUsageLoaded = true;
+  }
   const cur = {
     inputTokens: Math.max(0, Number(usage.inputTokens) || 0),
     cachedInputTokens: Math.max(0, Number(usage.cachedInputTokens) || 0),
@@ -77,6 +108,7 @@ function applyAgyCumulativeDelta(sessionId, usage) {
     const firstKey = agyCumulativeUsage.keys().next().value;
     if (firstKey) agyCumulativeUsage.delete(firstKey);
   }
+  saveAgyBaselines(storeFile);
   if (!prev || cur.inputTokens < prev.inputTokens || cur.outputTokens < prev.outputTokens) {
     return { ...usage, ...cur };
   }
