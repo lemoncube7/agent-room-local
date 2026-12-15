@@ -46,7 +46,7 @@
 - 시험이 만든 임시 폴더를 지우지 않는다: 12-15 실측 `%TEMP%\agent-room-*` 6,182개·7.6GB(`agent-room-flow` 3,170개가 가장 많음). 시험 끝에서 지우고 남은 것을 한 번 청소.
 - 교차 검토 2회 반려 뒤 아무도 움직이지 않는다(네온 seq 7635): 작성자에게 다시 보내지 않고, 승급할 다른 한도 풀이 없으면 "사용자 확인 필요"로만 닫혔다. v1.0.140부터 작성자 이름으로 질문 카드를 띄운다(고치게 하기·이대로 끝내기·다른 에이전트에게 맡기기).
 - [반영 완료] 상주 호스트(`bridge.cjs` `writeSpoolResult`·`logHostError`, `hub.cjs` `.result.tmp` 복구) 결과 저장 실패 재시도·임시 결과 복구 반영(#7801).
-- [진행 중] `hub.cjs`·`index.html` 점진 분리(`work-insights.cjs` 추출 시작, 나머지 상태·턴 실행 영역은 안정화 후 추가 분리).
+- [진행 중] `hub.cjs`·`index.html` 점진 분리. 재평가(#139, `docs/structure-split-review.md`): 추천 순서 C(회의 판정 순수 함수) → A(`server` 경로) → B(턴 실행). D·E는 보류. 긴 대화·방 전환은 병목 없음(방 화면 40ms·50KB).
 - [반영 완료] 멈춘 작업 자동 진단(`work-insights.cjs` `diagnoseStuck`, `index.html` `showStuckDiagnosis` #7801).
 
 ### 2. 속도·가벼움
