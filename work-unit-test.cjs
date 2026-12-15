@@ -29,6 +29,21 @@ exports.cliCommand=()=>null;
 exports.runCodex=async(project,prompt,session)=>{
   const p=String(prompt);
   if(p.includes('Message to judge: MENTION-UNIT'))return {id:'judge',reply:JSON.stringify({ranks:[{name:'클로드',rank:1},{name:'검토자',rank:0}]})};
+  if(p.includes('You are the response-priority judge')){
+    const mtj=p.slice(p.lastIndexOf('Message to judge: '));
+    if(mtj.includes('FOLLOWUP-UNIT'))return {id:'judge',reply:JSON.stringify({ranks:[{name:'클로드',rank:1},{name:'검토자',rank:0}]})};
+    if(mtj.includes('FOLLOWUP-STEP1-NO-CALL')&&p.includes('even without @ or [[CALL]]'))return {id:'judge',reply:JSON.stringify({ranks:[{name:'클로드',rank:0},{name:'검토자',rank:1}]})};
+    if(mtj.includes('FOLLOWUP-TAIL-MARKER')&&p.includes('even without @ or [[CALL]]'))return {id:'judge',reply:JSON.stringify({ranks:[{name:'클로드',rank:1}]})};
+    if(mtj.includes('FOLLOWUP-ALL-DONE'))return {id:'judge',reply:JSON.stringify({ranks:[{name:'검토자',rank:0}]})};
+  }
+  if(!p.includes('You are the response-priority judge')){
+    const idx=p.lastIndexOf('Current request (seq'), cur=idx>=0?p.slice(idx):p;
+    if(cur.includes('FOLLOWUP-TAIL-MARKER'))return {id:session||'t',reply:'FOLLOWUP-ALL-DONE 모두 마쳤습니다.\\n[[DONE]]'};
+    if(cur.includes('FOLLOWUP-STEP3-RECHECK'))return {id:session||'t',reply:'재검토 통과예요. '+'표 내용 '.repeat(900)+'\\n배포 전에 할 것 (클로드): FOLLOWUP-TAIL-MARKER 두 가지 반영\\n[[DONE]]'};
+    if(cur.includes('FOLLOWUP-STEP2-FIX'))return {id:session||'t',reply:'[[CALL:검토자]]\\n보완 완료했습니다. FOLLOWUP-STEP3-RECHECK 부탁해요.\\n[[DONE]]'};
+    if(cur.includes('FOLLOWUP-STEP1-NO-CALL'))return {id:session||'t',reply:'[[CALL:클로드]]\\n1차 지적 반영 부탁합니다. FOLLOWUP-STEP2-FIX\\n[[DONE]]'};
+    if(cur.includes('FOLLOWUP-UNIT'))return {id:session||'t',reply:'초안 완료. 배포 전에 할 것 (검토자): FOLLOWUP-STEP1-NO-CALL 확인\\n[[DONE]]'};
+  }
   if(p.includes('MENTION-UNIT')&&!p.includes('You are the response-priority judge')){
     const fixture=${JSON.stringify(path.join(root,'mention-fixture'))};
     if(require('node:fs').existsSync(fixture)){
@@ -131,6 +146,12 @@ async function main(){
     fs.writeFileSync(path.join(root,'mention-fixture'),'');
     await control({action:'user_message',room,text:'MENTION-UNIT 실행'});
     await until(()=>db.prepare("SELECT 1 FROM messages WHERE room=? AND author=? AND body='MENTION-WOKE-REVIEWER'").get(room,reviewer),'mention wakes the initially context-only reviewer');
+    // 에이전트 답변 후속 판정 보강(seq 7818): 1차 직접 답변(member<>authorId) + 4번째 긴 후속 답변(replies>=4 해제 + 양끝 보존) 모두 [[CALL]] 없이 판정 모델이 동료를 깨운다.
+    await control({action:'user_message',room,text:'FOLLOWUP-UNIT 4회차 후속 판정 확인'});
+    await until(()=>reply('FOLLOWUP-ALL-DONE'),'judge-driven agent followup wakes peer on 1st and 4th(>3500 chars) replies without [[CALL]]');
+    const followRoot=db.prepare("SELECT seq FROM messages WHERE room=? AND body LIKE 'FOLLOWUP-UNIT %'").get(room).seq;
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM messages WHERE relay_root=?').get(followRoot).n,5,'full 5-step followup chain completed without stall');
+    assert.ok(db.prepare("SELECT COUNT(*) AS n FROM reply_plans p JOIN messages m ON m.seq=p.seq WHERE m.relay_root=? AND m.author NOT LIKE 'human:%'").get(followRoot).n>=2,'both 1st and 4th un-called agent replies were ranked');
     await control({action:'user_message',room,text:'AUTO-UNIT 두 항목 구현을 요청합니다.'});
     await until(()=>reply('AUTO-CHECKLIST-SEEN'),'judge checklist reaches the first turn');
     const auto=(await state()).jobs.find(j=>j.originalRequest.startsWith('AUTO-UNIT'));
