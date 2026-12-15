@@ -138,6 +138,7 @@ $files += 'git-guard-test.cjs'
 $files += 'context-efficiency-test.cjs'
 $files += 'assignment-recheck-test.cjs'
 $files += 'project-horizon-arch-test.cjs'
+$files += 'usage-instrumentation-test.cjs'
 $sourceArchive = Join-Path $stage 'source.tar'
 $files += @(git -C $repo ls-tree -r --name-only $sha -- docs/architecture)
 $files += 'docs/improvement-map.md'
@@ -256,6 +257,7 @@ try {
     RunTest 'work unit closing, alternate stall diagnosis, and impact-based cross-review' 'node work-integrity-test.cjs'
     RunTest 'parallel edit conflict warning and git commit scope guard' 'node git-guard-test.cjs'
     RunTest 'project horizon, unified arch path, and finished decision filtering' 'node project-horizon-arch-test.cjs'
+    RunTest 'token cache creation, uncached input, tool contribution, and measured/uncollected instrumentation' 'node usage-instrumentation-test.cjs'
     RunTest 'simple-query context, model interventions, limits and recommendations' 'node context-efficiency-test.cjs'
     RunTest 'unanswered assignment is re-assigned once' 'node assignment-recheck-test.cjs'
     foreach ($script in 'setup.ps1','start.ps1','update.ps1','build-exe.ps1') {

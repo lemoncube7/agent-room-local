@@ -48,13 +48,28 @@ function cliCommand(provider) {
   return [executable || provider];
 }
 
+function recordToolStat(target, name, { calls = 0, errors = 0, inputChars = 0, outputChars = 0 } = {}) {
+  const key = String(name || 'unknown').trim().slice(0, 80) || 'unknown';
+  target.toolStats ??= {};
+  const row = target.toolStats[key] || (target.toolStats[key] = { calls: 0, errors: 0, inputChars: 0, outputChars: 0, estTokens: 0, source: 'estimated' });
+  row.calls += calls;
+  row.errors += errors;
+  row.inputChars += inputChars;
+  row.outputChars += outputChars;
+  row.estTokens = Math.round((row.inputChars + row.outputChars) / 4);
+}
 function sumUsage(target,source,fallbackTurns=0){
   // Claude: input_tokens excludes cache reads/writes, so add them. Codex: input_tokens already includes
   // cached_input_tokens (a subset), so adding it again would double count.
   const cached=Number(source?.cache_read_input_tokens??source?.cache_read_tokens??source?.cached_input_tokens??0);
+  const cacheCreation=Number(source?.cache_creation_input_tokens??source?.cache_creation_tokens??0);
   const codexStyle=source?.cached_input_tokens!=null&&source?.cache_read_input_tokens==null;
-  const input=Number(source?.input_tokens??source?.inputTokens??0)+(codexStyle?0:cached+Number(source?.cache_creation_input_tokens??0));
+  const rawInput=Number(source?.input_tokens??source?.inputTokens??0);
+  const uncached=codexStyle?Math.max(0,rawInput-(Number.isFinite(cached)?cached:0)):rawInput;
+  const input=rawInput+(codexStyle?0:(Number.isFinite(cached)?cached:0)+(Number.isFinite(cacheCreation)?cacheCreation:0));
   target.cachedInputTokens=(target.cachedInputTokens||0)+(Number.isFinite(cached)?cached:0);
+  target.cacheCreationInputTokens=(target.cacheCreationInputTokens||0)+(Number.isFinite(cacheCreation)?cacheCreation:0);
+  target.uncachedInputTokens=(target.uncachedInputTokens||0)+(Number.isFinite(uncached)?uncached:0);
   const output=Number(source?.output_tokens??source?.outputTokens??0);
   const cost=Number(source?.total_cost_usd??source?.cost_usd??0);
   const turns=Number(source?.num_turns??fallbackTurns);
@@ -84,7 +99,19 @@ function parseCodex(stdout, session) {
     try { return [JSON.parse(line)]; } catch { return []; }
   });
   const usage={turns:0,inputTokens:0,outputTokens:0,costUsd:0};
-  for(const event of events)if(event.type==='turn.completed'&&event.usage)sumUsage(usage,event.usage,1);
+  for(const event of events){
+    if(event.type==='turn.completed'&&event.usage)sumUsage(usage,event.usage,1);
+    if(event.type==='item.completed'&&event.item){
+      const it=event.item;
+      if(['command_execution','mcp_tool_call','file_change','web_search'].includes(it.type)){
+        const tName=it.type==='mcp_tool_call'&&it.tool?(it.server?`mcp:${it.server}/${it.tool}`:it.tool):it.type;
+        const inLen=it.command?String(it.command).length:it.arguments?JSON.stringify(it.arguments).length:0;
+        const outLen=it.aggregated_output?String(it.aggregated_output).length:it.result?JSON.stringify(it.result).length:0;
+        const failed=it.type==='command_execution'?it.exit_code!==0:Boolean(it.error);
+        recordToolStat(usage,tName,{calls:1,errors:failed?1:0,inputChars:inLen,outputChars:outLen});
+      }
+    }
+  }
   if(!usage.turns)usage.turns=1;
   return {
     toolDiagnostics: events.filter(event=>event.type==='item.completed'&&event.item?.type==='command_execution'&&event.item.exit_code!==0).map(event=>event.item.aggregated_output||'').join('\n'),
@@ -581,11 +608,30 @@ function createStreamHost(provider,file,prefix,args,project,session,persistent=f
       if(provider==='claude'&&event.type==='assistant'&&!event.parent_tool_use_id&&Array.isArray(event.message?.content)){
         for(const block of event.message.content){
           if(block?.type==='text'&&block.text){turn.flushInterim();turn.pendingInterim=block.text;}
-          else if(block?.type==='tool_use'||block?.type==='thinking')turn.flushInterim();
+          else if(block?.type==='tool_use'){
+            turn.flushInterim();
+            const tName=block.name||'tool';
+            if(block.id)turn.toolNames.set(block.id,tName);
+            const inLen=block.input?JSON.stringify(block.input).length:0;
+            recordToolStat(turn.usage,tName,{calls:1,inputChars:inLen});
+          }else if(block?.type==='thinking')turn.flushInterim();
+        }
+      }
+      if(provider==='claude'&&event.type==='user'&&!event.parent_tool_use_id&&Array.isArray(event.message?.content)){
+        for(const block of event.message.content){
+          if(block?.type==='tool_result'&&block.tool_use_id){
+            const tName=turn.toolNames.get(block.tool_use_id)||'tool';
+            const outLen=typeof block.content==='string'?block.content.length:Array.isArray(block.content)?JSON.stringify(block.content).length:0;
+            recordToolStat(turn.usage,tName,{errors:block.is_error?1:0,outputChars:outLen});
+          }
         }
       }
       if(provider==='agy'&&(event.type==='step_update'||event.event==='step_update')){
         const su=(event.event==='step_update'&&event.step_update&&typeof event.step_update==='object')?event.step_update:event;
+        const agyTool=su.tool_info?.name||su.tool_name;
+        if(agyTool&&String(su.status||event.status||'').toUpperCase()==='DONE'){
+          recordToolStat(turn.usage,agyTool,{calls:1,outputChars:su.tool_info?.output?String(su.tool_info.output).length:0});
+        }
         const stepIdx=su.step_index??event.step_index??null;
         if(stepIdx!==null&&turn.agyStepIndex!==null&&stepIdx!==turn.agyStepIndex)turn.flushInterim();
         if(stepIdx!==null)turn.agyStepIndex=stepIdx;
@@ -658,7 +704,7 @@ function createStreamHost(provider,file,prefix,args,project,session,persistent=f
         const turn={
           traceId:provider==='claude'&&options.progressFile?child.pid+':'+(++attempts):null,
           tracePhases:new Set(),startedAt:performance.now(),resumeSession:Boolean(id),
-          sent:0,done:0,offset:0,parts:[],usage:{turns:0,inputTokens:0,outputTokens:0,costUsd:0},
+          sent:0,done:0,offset:0,parts:[],usage:{turns:0,inputTokens:0,outputTokens:0,costUsd:0},toolNames:new Map(),
           failure:'',pendingInterim:'',agyStepIndex:null,flushedInterims:[],lastEvent:Date.now(),startedWall:Date.now(),lastStatusAt:Date.now(),lastStep:'',nudgeSentAt:null,postResultEvent:false,timedOut:false,closing:false,
           inboxFile,closingFile,liveFile,writeProgress,resolve,reject,
           flushInterim(){
@@ -1466,4 +1512,4 @@ function discoverModels(project,provider){
   });
 }
 
-module.exports={_skipSleepGap:skipSleepGap,_buildStreamArgs:(...a)=>buildStreamArgs(...a),_createStreamHost:(...a)=>createStreamHost(...a),_createAcpHost:(...a)=>createAcpHost(...a),_setJudgeHostFactory:fn=>{judgeHostFactory=fn;},_setAgyJudgeCleaner:fn=>{agyJudgeCleaner=fn;},_setAgyJudgeCleanupReporter:fn=>{agyJudgeCleanupReporter=fn;},_judgeTuning:o=>{if(o.gapMs!==undefined)JUDGE_MAX_GAP_MS=o.gapMs;if(o.claudeReuse!==undefined)JUDGE_CLAUDE_REUSE=o.claudeReuse;},runCodex,runWarmTurn,prewarmJudge,runWarmJudge,invalidateWarm,invalidateWarmJudge,closeAllWarm,refreshCodexLimits,refreshAgyLimits,discoverModels,diagnoseCliFailure,cliCommand};
+module.exports={_skipSleepGap:skipSleepGap,_buildStreamArgs:(...a)=>buildStreamArgs(...a),_createStreamHost:(...a)=>createStreamHost(...a),_createAcpHost:(...a)=>createAcpHost(...a),_setJudgeHostFactory:fn=>{judgeHostFactory=fn;},_setAgyJudgeCleaner:fn=>{agyJudgeCleaner=fn;},_setAgyJudgeCleanupReporter:fn=>{agyJudgeCleanupReporter=fn;},_judgeTuning:o=>{if(o.gapMs!==undefined)JUDGE_MAX_GAP_MS=o.gapMs;if(o.claudeReuse!==undefined)JUDGE_CLAUDE_REUSE=o.claudeReuse;},runCodex,runWarmTurn,prewarmJudge,runWarmJudge,invalidateWarm,invalidateWarmJudge,closeAllWarm,refreshCodexLimits,refreshAgyLimits,discoverModels,diagnoseCliFailure,cliCommand,sumUsage,parseCodex,recordToolStat};

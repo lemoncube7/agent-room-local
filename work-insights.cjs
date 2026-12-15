@@ -184,8 +184,19 @@ function modelEfficiency(db, roomId = null, options = {}) {
   const where = scoped ? 'WHERE room = ?' : '';
   const args = scoped ? [scoped] : [];
   const limits = options?.limits || null;
+  const cols = new Set(db.prepare('PRAGMA table_info(turn_usage)').all().map(c => c.name));
+  const extraSelect = [
+    cols.has('cache_creation') ? 'SUM(COALESCE(cache_creation,0)) AS cacheCreationTokens' : '0 AS cacheCreationTokens',
+    cols.has('uncached_input') ? 'SUM(COALESCE(uncached_input,0)) AS uncachedInputTokens' : '0 AS uncachedInputTokens',
+    'SUM(CASE WHEN input IS NOT NULL THEN 1 ELSE 0 END) AS measuredTurns',
+    cols.has('usage_source')
+      ? "SUM(CASE WHEN COALESCE(usage_source,CASE WHEN input IS NOT NULL THEN 'measured' ELSE 'uncollected' END)='uncollected' THEN 1 ELSE 0 END) AS uncollectedTurns"
+      : 'SUM(CASE WHEN input IS NULL THEN 1 ELSE 0 END) AS uncollectedTurns',
+    cols.has('usage_source') ? "SUM(CASE WHEN usage_source='estimated' THEN 1 ELSE 0 END) AS estimatedTurns" : '0 AS estimatedTurns'
+  ].join(', ');
   const rows = db.prepare(`SELECT provider, model, COALESCE(effort,'') AS effort, phase, COUNT(*) AS turns,
       SUM(COALESCE(input,0)) AS inputTokens, SUM(COALESCE(cached,0)) AS cachedTokens, SUM(COALESCE(output,0)) AS outputTokens,
+      ${extraSelect},
       SUM(CASE WHEN ok=1 THEN 1 ELSE 0 END) AS okTurns, SUM(CASE WHEN ok=0 THEN 1 ELSE 0 END) AS failTurns,
       SUM(CASE WHEN ok IS NOT NULL THEN 1 ELSE 0 END) AS judgedTurns,
       SUM(CASE WHEN duration_ms IS NOT NULL THEN duration_ms ELSE 0 END) AS durationSum, SUM(CASE WHEN duration_ms IS NOT NULL THEN 1 ELSE 0 END) AS durationN
@@ -194,12 +205,12 @@ function modelEfficiency(db, roomId = null, options = {}) {
   const keyOf = (p, m, e) => (p || 'unknown') + ':' + (m || 'default') + ':' + (e || '');
   const getEntry = (p, m, e) => {
     const k = keyOf(p, m, e);
-    if (!models.has(k)) models.set(k, { provider: p || '', model: m || '기본', effort: e || '', turns: 0, inputTokens: 0, cachedTokens: 0, outputTokens: 0, okTurns: 0, failTurns: 0, judgedTurns: 0, durationSum: 0, durationN: 0, revisions: 0, reviewPass: 0, reviewReject: 0, userInterventions: 0, phases: {} });
+    if (!models.has(k)) models.set(k, { provider: p || '', model: m || '기본', effort: e || '', turns: 0, inputTokens: 0, cachedTokens: 0, cacheCreationTokens: 0, uncachedInputTokens: 0, outputTokens: 0, measuredTurns: 0, uncollectedTurns: 0, estimatedTurns: 0, okTurns: 0, failTurns: 0, judgedTurns: 0, durationSum: 0, durationN: 0, revisions: 0, reviewPass: 0, reviewReject: 0, userInterventions: 0, phases: {} });
     return models.get(k);
   };
   for (const r of rows) {
     const e = getEntry(r.provider, r.model, r.effort);
-    for (const f of ['turns', 'inputTokens', 'cachedTokens', 'outputTokens', 'okTurns', 'failTurns', 'judgedTurns', 'durationSum', 'durationN']) e[f] += Number(r[f]) || 0;
+    for (const f of ['turns', 'inputTokens', 'cachedTokens', 'cacheCreationTokens', 'uncachedInputTokens', 'outputTokens', 'measuredTurns', 'uncollectedTurns', 'estimatedTurns', 'okTurns', 'failTurns', 'judgedTurns', 'durationSum', 'durationN']) e[f] += Number(r[f]) || 0;
     e.phases[r.phase || 'execution'] = (e.phases[r.phase || 'execution'] || 0) + (Number(r.turns) || 0);
     if (r.phase === 'revision') e.revisions += Number(r.turns) || 0;
   }

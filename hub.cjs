@@ -5474,7 +5474,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS turn_usage(
 CREATE INDEX IF NOT EXISTS turn_usage_room_root ON turn_usage(room,root);
 CREATE INDEX IF NOT EXISTS turn_usage_root ON turn_usage(root);`);
 // Per-turn outcome so model statistics use the model that actually ran the turn, not the agent's current model (#7838).
-for(const col of ['member TEXT','effort TEXT','ok INTEGER','duration_ms INTEGER','code TEXT'])try{db.exec('ALTER TABLE turn_usage ADD COLUMN '+col);}catch{}
+for(const col of ['member TEXT','effort TEXT','ok INTEGER','duration_ms INTEGER','code TEXT','cache_creation INTEGER','uncached_input INTEGER','usage_source TEXT','tool_stats TEXT'])try{db.exec('ALTER TABLE turn_usage ADD COLUMN '+col);}catch{}
 function recordTurnUsage(room,seq,phase,provider,model,usage,extra={}){
   try{
     if(!one('SELECT 1 FROM rooms WHERE id=?',room))return;
@@ -5486,14 +5486,38 @@ function recordTurnUsage(room,seq,phase,provider,model,usage,extra={}){
       ||one('SELECT mode FROM room_ranking WHERE room=?',room)?.mode||'broadcast';
     const tokens=value=>Number.isSafeInteger(value)&&value>=0?value:null;
     const input=tokens(usage?.inputTokens),output=tokens(usage?.outputTokens);
+    const cached=tokens(usage?.cachedInputTokens);
+    const cacheCreation=tokens(usage?.cacheCreationInputTokens);
+    const uncachedInput=tokens(usage?.uncachedInputTokens);
     const measured=input!==null&&output!==null&&input+output>0;
-    run('INSERT INTO turn_usage(room,root,message,strategy,phase,provider,model,input,cached,output,recorded_at,member,effort,ok,duration_ms,code) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    const usageSource=measured?'measured':(usage?.estimated?'estimated':'uncollected');
+    const toolStatsJson=usage?.toolStats&&Object.keys(usage.toolStats).length?JSON.stringify(usage.toolStats):null;
+    run('INSERT INTO turn_usage(room,root,message,strategy,phase,provider,model,input,cached,output,recorded_at,member,effort,ok,duration_ms,code,cache_creation,uncached_input,usage_source,tool_stats) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
       room,root,seq??null,strategy,phase,provider,model??null,measured?input:null,
-      measured?tokens(usage?.cachedInputTokens):null,measured?output:null,new Date().toISOString(),
-      extra.member??null,extra.effort??null,typeof extra.ok==='boolean'?(extra.ok?1:0):null,Number.isFinite(extra.durationMs)?Math.round(extra.durationMs):null,extra.code??null);
+      measured?cached:null,measured?output:null,new Date().toISOString(),
+      extra.member??null,extra.effort??null,typeof extra.ok==='boolean'?(extra.ok?1:0):null,Number.isFinite(extra.durationMs)?Math.round(extra.durationMs):null,extra.code??null,
+      measured?cacheCreation:null,measured?uncachedInput:null,usageSource,toolStatsJson);
   }catch(error){console.error('Agent Room usage accounting:',error.message);}
 }
-const usageTotals='COUNT(*) AS runs, COUNT(input) AS measured, COUNT(cached) AS cacheMeasured, SUM(input) AS input, SUM(cached) AS cached, SUM(output) AS output';
+const usageTotals="COUNT(*) AS runs, COUNT(input) AS measured, COUNT(cached) AS cacheMeasured, SUM(CASE WHEN COALESCE(usage_source,CASE WHEN input IS NOT NULL THEN 'measured' ELSE 'uncollected' END)='uncollected' THEN 1 ELSE 0 END) AS uncollectedRuns, SUM(CASE WHEN usage_source='estimated' THEN 1 ELSE 0 END) AS estimatedRuns, SUM(input) AS input, SUM(cached) AS cached, SUM(cache_creation) AS cacheCreation, SUM(uncached_input) AS uncachedInput, SUM(output) AS output";
+function aggregateToolStats(rows){
+  const map=new Map();
+  for(const row of rows){
+    if(!row?.tool_stats)continue;
+    let parsed=null;try{parsed=JSON.parse(row.tool_stats);}catch{}
+    if(!parsed||typeof parsed!=='object')continue;
+    for(const [tool,s] of Object.entries(parsed)){
+      const cur=map.get(tool)||{tool,calls:0,errors:0,inputChars:0,outputChars:0,estTokens:0,source:'estimated'};
+      cur.calls+=Number(s?.calls)||0;
+      cur.errors+=Number(s?.errors)||0;
+      cur.inputChars+=Number(s?.inputChars)||0;
+      cur.outputChars+=Number(s?.outputChars)||0;
+      cur.estTokens=Math.round((cur.inputChars+cur.outputChars)/4);
+      map.set(tool,cur);
+    }
+  }
+  return [...map.values()].sort((a,b)=>b.estTokens-a.estTokens||b.calls-a.calls).slice(0,20);
+}
 function roomUsageMetrics(room,root){
   const where=root?'room=? AND root=?':room?'room=?':'1=1';
   const args=root?[room,root]:room?[room]:[];
@@ -5501,6 +5525,8 @@ function roomUsageMetrics(room,root){
     total:one('SELECT '+usageTotals+' FROM turn_usage WHERE '+where,...args),
     phases:all('SELECT phase,'+usageTotals+' FROM turn_usage WHERE '+where+' GROUP BY phase ORDER BY phase',...args),
     providers:all('SELECT provider,'+usageTotals+' FROM turn_usage WHERE '+where+' GROUP BY provider ORDER BY provider',...args),
+    models:all("SELECT provider,COALESCE(model,'') AS model,COALESCE(effort,'') AS effort,"+usageTotals+' FROM turn_usage WHERE '+where+" GROUP BY provider,COALESCE(model,''),COALESCE(effort,'') ORDER BY runs DESC,input DESC",...args),
+    tools:aggregateToolStats(all('SELECT tool_stats FROM turn_usage WHERE '+where+' AND tool_stats IS NOT NULL',...args)),
     strategies:root?[]:all(`WITH samples AS (
       SELECT root, MIN(strategy) AS strategy, COUNT(*) AS runs, COUNT(input) AS measured,
         SUM(input+output) AS tokens
