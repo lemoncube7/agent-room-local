@@ -42,14 +42,18 @@
 ## 예정
 
 - **작업 단위 닫기 검증 보완(누락·증거 없는 완료 방지)** — `v1.0.112` 이후 `rooms.db` 실측(#6967~#7462, 47건)에서 작업 단위 생성률은 이미 `8.4% → 83.0%`로 올라왔고, 실제 남은 결함은 닫힌 단위 내 `open` 누락(6건·28항목)과 증거 없는 `done`(8항목), 바쁜 중 `deliverLive` 단위 안내 누락이다. · 할 때: 다음 단위 품질 개선 턴 (2026-12-13 · 요청 #7457)
-- **회의 생성 시 회의 엎기(취소)·재구성 기능** — 구현 완료 (`hub.cjs` `stop_coordination`·`reconfigure_coordination`, `index.html` `#coord-bar`·`openReconfigCoord`). (2026-12-15 · 요청 #7795·#7801)
-- **조율(/plan) 턴 읽기 전용 허용 및 최근 메시지 상한 완화** — 구현 완료 (`hub.cjs` `coordinateTurn`: 주 세션 `chat` 권한일 때 `read_messages`/`read_room`/`room_status`/`read_file` 허용, 최근 2개 메시지 12,000자 상한). (2026-12-15 · 요청 #7801)
 
 ## 보류
 
 - **판정 AI의 작업 단위 자동 열기·항목별 담당자** — 2단계 전방 안내만으로 생성률이 `8.4% → 83.0%`(체크리스트 보유 95.9%)까지 도달했고 미생성 8건도 대부분 안부·잡담성·바쁜 중 병합이라, 판정 AI 스키마 확장 대비 실익이 낮아 보류한다. · 다시 볼 조건: 생성률이 60% 아래로 떨어지거나 미생성 누락이 다시 잦아질 때 (2026-12-13 · 요청 #7457)
 - **hub.cjs·index.html 점진적 구조 분리** — 아스트라 6.3(#7780)이 제안한 상태 조회·실행 복구·화면 모듈 분리는 단기 결함(① 상주 호스트 결과 저장, ② 다인방 송수신, ③ brief=1 위임/보드 보완) 안정화 뒤 한 영역씩 진행하기로 보류한다. · 다시 볼 조건: ①~③ 단기 안정화 배포 완료 후 (2026-12-15 · 요청 #7783)
+
+## 끝난 것
+
+예정·보류에 있다가 구현된 것. 에이전트 지침(`decisionsBlock`)에는 들어가지 않는다. 예정·보류에 "구현 완료"로 남기지 말고 여기로 옮긴다(`doc-sync-test.cjs`가 검사).
+
+- **회의 생성 시 회의 엎기(취소)·재구성 기능** — 구현 완료 (`hub.cjs` `stop_coordination`·`reconfigure_coordination`, `index.html` `#coord-bar`·`openReconfigCoord`). (2026-12-15 · 요청 #7795·#7801)
+- **조율(/plan) 턴 읽기 전용 허용 및 최근 메시지 상한 완화** — 구현 완료 (`hub.cjs` `coordinateTurn`: 주 세션 `chat` 권한일 때 `read_messages`/`read_room`/`room_status`/`read_file` 허용, 최근 2개 메시지 12,000자 상한). (2026-12-15 · 요청 #7801)
 - **요청 단위 진행 과정 보기 · 멀티 모델 실효율 비교 대시보드** — 구현 완료 (`work-insights.cjs` `requestTimeline`·`modelEfficiency`, `index.html` `진행 과정`·`모델 효율`). (2026-12-15 · 요청 #7801)
 - **멈춘 작업 자동 진단 및 복구 · 에이전트별 변경 사항과 검증 결과 보기** — 구현 완료 (`work-insights.cjs` `diagnoseStuck`·`requestTimeline` 내 `agents`, `bridge.cjs` `writeSpoolResult`, `hub.cjs` `.result.tmp` 복구). (2026-12-15 · 요청 #7801)
 - **한도 미확인·초기화 추정값의 자동 배정 규칙 반영** — `limits.cjs`에서 `confidence`(`measured`/`reset_estimated`/`unknown`)를 분리하고 `hub.cjs` `reassignJobTask`·`index.html` `agentQuota`에 반영 완료. (2026-12-15 · 요청 #7801)
-

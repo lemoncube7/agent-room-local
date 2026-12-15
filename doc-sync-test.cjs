@@ -103,6 +103,12 @@ for (const name of unitNames) requireTag('hub.cjs', hubLines, name, '작업-단�
 for (const name of collabNames) requireTag('hub.cjs', hubLines, name, '협업-작업-흐름');
 const ctxLines = read('context-clip.cjs').split('\n');
 for (const name of ['clipText', 'clipContext']) requireTag('context-clip.cjs', ctxLines, name, '맥락-자르기');
+// 08-decisions: items still listed under 예정/보류 are sent to agents as open (decisionsBlock); finished ones must move to "끝난 것" (#7838).
+{
+  let sec='';const stale=[];
+  for(const l of read('docs/architecture/08-decisions.md').split(/\r?\n/)){if(l.startsWith('## '))sec=l.slice(3).trim();if((sec==='예정'||sec==='보류')&&/^- \*\*/.test(l)&&/(구현|반영) 완료/.test(l))stale.push(l.slice(0,80));}
+  assert.deepEqual(stale,[],'08-decisions: move finished items from 예정/보류 to "끝난 것"');
+}
 assert.deepEqual(tagProblems, [], `Architecture tags out of sync:\n${tagProblems.join('\n')}`);
 
 console.log(`Passed: doc-sync checks (${docsToCheck.length} docs, ${hubActions.length} assistant actions, siteVersion ${releaseJson.siteVersion}, ${codeFiles.length} code files @arch scan, role tables, unit/collab/clip tags).`);
