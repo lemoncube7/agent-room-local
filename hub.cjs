@@ -5672,7 +5672,7 @@ function state(roomId=null,options={}){
   const recentPublic=messages.filter(m=>!m.recipient&&!m.retracted&&(m.remote_source||m.request?.startsWith('remote:'))).slice(-40);
   const deliveryHistory=recentPublic.length?all('SELECT h.seq,m.name,h.state,h.at FROM delivery_history h JOIN members m ON m.id=h.member WHERE h.seq IN ('+recentPublic.map(()=>'?').join(',')+') ORDER BY h.id DESC LIMIT 320',...recentPublic.map(m=>m.seq)).reverse():[];
   const updateProgress=readUpdateStatus(updateLog,version,updatePending,updateTarget);
-  return {questions:all("SELECT q.id,q.room,q.question,q.details,q.options,q.kind,q.created,m.name FROM agent_questions q JOIN members m ON m.id=q.member AND m.room=q.room JOIN rooms r ON r.id=q.room WHERE q.answered IS NULL AND m.state='approved' ORDER BY q.created,q.rowid"),dbIssue:startupDbIssue,deliveryHistory,version,uiStamp:readUiStamp(),openMode:readLauncherMode(),project:readActiveProject(),recentProjects:readRecentProjects(),approvals:[...approvals.values()].filter(item=>item.state==='pending').map(({id,room,name,tool,input,rule,created})=>({id,room,name,tool,input,rule,created})),approvalRules:all('SELECT member,rule FROM approval_rules'),approvalLogs:includeLogs?(scoped?all('SELECT * FROM approval_logs WHERE room=? ORDER BY created DESC LIMIT 100',scoped):all('SELECT * FROM approval_logs ORDER BY created DESC LIMIT 100')):[],limits:readLimits(),serviceStatus:readServiceStatus(),quotaNotices:quotaNotices.filter(n=>(!scoped||(n.rooms||[n.room]).includes(scoped))&&Date.now()-n.at<3600000),ranking:supervise.decorate(all('SELECT room,enabled,mode,main_member,judge_provider,judge_model,judge_effort,judge_prompt FROM room_ranking'),messages),replyPlans,remoteConfigured:remoteConfigured(),directSeenAt,appSettings:readAppSettings(),cliSetup:cliSetupState(),gitBash:gitBashState(),restartRecovery:restartRecovery.at?{at:restartRecovery.at,items:restartRecovery.items.map(({seq,member})=>{const d=one('SELECT state FROM deliveries WHERE seq=? AND member=?',seq,member)?.state||'';return {seq,name:one('SELECT name FROM members WHERE id=?',member)?.name||'에이전트',status:d==='answered'?'done':['failed','start_failed','retracted'].includes(d)?'failed':['queued','working','submitting','accepted','uncertain'].includes(d)?'running':'done'};})}:null,remoteShareAll:Boolean(one('SELECT share_all FROM remote_options LIMIT 1')?.share_all),remoteRooms:selectedRemoteRooms(),remoteSync:remoteSyncState(),mesh:getMeshStatus(),taskCopies:brief?[]:handoff.copies(scoped),tasks:tasksForState(handoff.list(scoped),brief),jobs:jobsForState(scoped,brief),...(brief?{brief:true}:{}),updateStatus:updateProgress.detail||null,updateProgress,rooms:all('SELECT rooms.*,m.latest_incoming_seq FROM rooms LEFT JOIN (SELECT room,MAX(seq) AS last_seq,MAX(CASE WHEN author<>\'human:\'||room AND author NOT LIKE \'system:%\' AND retracted=0 AND request NOT LIKE \'receipt:%\' AND request NOT LIKE \'interim:%\' AND request NOT LIKE \'progress:%\' AND request NOT LIKE \'coord:%\' AND request NOT LIKE \'coord-summary:%\' THEN seq END) AS latest_incoming_seq FROM messages GROUP BY room) m ON m.room=rooms.id ORDER BY COALESCE(m.last_seq,0) DESC, rooms.rowid DESC').map(room=>({...room,default_workspace:isDefaultRoomWorkspace(room)})),
+  return {updateReport:readUpdateReport(),questions:all("SELECT q.id,q.room,q.question,q.details,q.options,q.kind,q.created,m.name FROM agent_questions q JOIN members m ON m.id=q.member AND m.room=q.room JOIN rooms r ON r.id=q.room WHERE q.answered IS NULL AND m.state='approved' ORDER BY q.created,q.rowid"),dbIssue:startupDbIssue,deliveryHistory,version,uiStamp:readUiStamp(),openMode:readLauncherMode(),project:readActiveProject(),recentProjects:readRecentProjects(),approvals:[...approvals.values()].filter(item=>item.state==='pending').map(({id,room,name,tool,input,rule,created})=>({id,room,name,tool,input,rule,created})),approvalRules:all('SELECT member,rule FROM approval_rules'),approvalLogs:includeLogs?(scoped?all('SELECT * FROM approval_logs WHERE room=? ORDER BY created DESC LIMIT 100',scoped):all('SELECT * FROM approval_logs ORDER BY created DESC LIMIT 100')):[],limits:readLimits(),serviceStatus:readServiceStatus(),quotaNotices:quotaNotices.filter(n=>(!scoped||(n.rooms||[n.room]).includes(scoped))&&Date.now()-n.at<3600000),ranking:supervise.decorate(all('SELECT room,enabled,mode,main_member,judge_provider,judge_model,judge_effort,judge_prompt FROM room_ranking'),messages),replyPlans,remoteConfigured:remoteConfigured(),directSeenAt,appSettings:readAppSettings(),cliSetup:cliSetupState(),gitBash:gitBashState(),restartRecovery:restartRecovery.at?{at:restartRecovery.at,items:restartRecovery.items.map(({seq,member})=>{const d=one('SELECT state FROM deliveries WHERE seq=? AND member=?',seq,member)?.state||'';return {seq,name:one('SELECT name FROM members WHERE id=?',member)?.name||'에이전트',status:d==='answered'?'done':['failed','start_failed','retracted'].includes(d)?'failed':['queued','working','submitting','accepted','uncertain'].includes(d)?'running':'done'};})}:null,remoteShareAll:Boolean(one('SELECT share_all FROM remote_options LIMIT 1')?.share_all),remoteRooms:selectedRemoteRooms(),remoteSync:remoteSyncState(),mesh:getMeshStatus(),taskCopies:brief?[]:handoff.copies(scoped),tasks:tasksForState(handoff.list(scoped),brief),jobs:jobsForState(scoped,brief),...(brief?{brief:true}:{}),updateStatus:updateProgress.detail||null,updateProgress,rooms:all('SELECT rooms.*,m.latest_incoming_seq FROM rooms LEFT JOIN (SELECT room,MAX(seq) AS last_seq,MAX(CASE WHEN author<>\'human:\'||room AND author NOT LIKE \'system:%\' AND retracted=0 AND request NOT LIKE \'receipt:%\' AND request NOT LIKE \'interim:%\' AND request NOT LIKE \'progress:%\' AND request NOT LIKE \'coord:%\' AND request NOT LIKE \'coord-summary:%\' THEN seq END) AS latest_incoming_seq FROM messages GROUP BY room) m ON m.room=rooms.id ORDER BY COALESCE(m.last_seq,0) DESC, rooms.rowid DESC').map(room=>({...room,default_workspace:isDefaultRoomWorkspace(room)})),
     sharedRooms:sharedRoomState(),
     members,
     messages,
@@ -5903,6 +5903,59 @@ function consumePendingUpdateWake(){
     ?'[Agent Room 업데이트 완료 알림] v'+version+' 업데이트 및 허브 재시작이 완료되었습니다'+(info.fromVersion?' (이전: v'+info.fromVersion+')':'')+'. 필요한 후속 확인이나 안내를 이어서 진행하세요.'
     :'[Agent Room 업데이트 확인 알림] 목표 버전(v'+info.toVersion+')으로 전환되지 않고 현재 v'+version+' 상태입니다. update.log를 확인해 주세요.';
   setTimeout(()=>{if(!draining)void cliTurn(mem.id,notice,null);},1500).unref?.();
+}
+// @arch 06#업데이트-직후-점검
+// 업데이트로 새 허브가 처음 켜지면(local/last-run-version.json의 버전과 지금 버전이 다름) 스스로 점검하고
+// 결과를 한 줄로 남긴다: 업데이트 배너(state.updateReport)와 가장 최근에 쓴 방의 시스템 메시지.
+const updateReportFile=path.join(local,'update-report.json');
+const lastRunVersionFile=path.join(local,'last-run-version.json');
+function readUpdateReport(){
+  try{const r=JSON.parse(fs.readFileSync(updateReportFile,'utf8'));return r&&Date.now()-r.at<24*60*60*1000?r:null;}catch{return null;}
+}
+const semverCmp=(a,b)=>String(a).split('.').map((v,i)=>Number(v)-Number(String(b).split('.')[i])).find(Boolean)||0;
+async function runPostUpdateCheck(from){
+  const problems=[],notes=[];let ok=true,siteNote='';
+  try{const n=one("SELECT COUNT(*) AS n FROM cli_sessions JOIN members ON members.id=cli_sessions.member WHERE members.state='approved'")?.n;notes.push('에이전트 '+n+'명');}
+  catch(error){ok=false;problems.push('DB 열기 실패: '+error.message);}
+  let expectedSite=null;
+  try{expectedSite=JSON.parse(fs.readFileSync(path.join(__dirname,'remote-site','release.json'),'utf8')).siteVersion||null;}catch{}
+  const cfg=readRemoteConfig();
+  if(!cfg.site)notes.push('원격 사이트 없음');
+  else{
+    let hb={lastSyncAt:null,siteVersion:null};
+    const waitUntil=Date.now()+Number(process.env.AGENT_ROOM_POST_CHECK_WAIT_MS||30000);
+    for(;;){hb=siteHeartbeat(cfg.site);if(hb.lastSyncAt&&Date.now()-hb.lastSyncAt<15000&&hb.siteVersion)break;if(Date.now()>=waitUntil)break;await new Promise(r=>setTimeout(r,1500));}
+    const fresh=hb.lastSyncAt&&Date.now()-hb.lastSyncAt<15000;
+    if(!fresh||!hb.siteVersion){ok=false;problems.push('원격 동기화 확인 못 함');}
+    else if(expectedSite&&semverCmp(expectedSite,hb.siteVersion)>0){
+      ok=false;siteNote='사이트는 '+hb.siteVersion+' 그대로 · ';
+      if(cfg.autoSiteUpdate){
+        try{const job=await runDedicatedSiteUpdate('v'+version,'auto');problems.push('사이트 자동 업데이트 '+(job.state==='running'?'시작함':job.state==='waiting'?'대기: '+job.message:job.state));}
+        catch(error){problems.push('사이트 업데이트 필요 (자동 실행 실패: '+error.message+')');}
+      }else problems.push('사이트 업데이트 필요');
+    }else notes.push('원격 사이트 '+hb.siteVersion);
+  }
+  const line='업데이트 '+(from||'이전 버전')+' → '+version+' 완료 · '+(ok?'점검 정상'+(notes.length?' ('+notes.join(' · ')+')':''):siteNote+problems.join(' · '));
+  const report={at:Date.now(),from:from||null,to:version,ok,line};
+  try{fs.writeFileSync(updateReportFile,JSON.stringify(report));}catch{}
+  try{
+    const room=one('SELECT room FROM messages WHERE room IS NOT NULL ORDER BY seq DESC LIMIT 1')?.room;
+    if(room){
+      const author='system:update:'+room;
+      run("INSERT OR IGNORE INTO members(id,room,name,state) VALUES(?,?,?,'human')",author,room,'업데이트');
+      storeMessage(room,author,(ok?'✅ ':'⚠️ ')+line,null);
+      notifyStateChange();
+    }
+  }catch(error){logHubFault('post-update-report',error);}
+  return report;
+}
+function schedulePostUpdateCheck(){
+  let from=null;
+  try{from=JSON.parse(fs.readFileSync(lastRunVersionFile,'utf8')).version||null;}catch{}
+  try{fs.writeFileSync(lastRunVersionFile,JSON.stringify({version,at:Date.now()}));}catch{}
+  if(!from||from===version)return;
+  const timer=setTimeout(()=>{if(!draining)void runPostUpdateCheck(from).catch(error=>logHubFault('post-update-check',error));},Number(process.env.AGENT_ROOM_POST_CHECK_DELAY_MS||5000));
+  timer.unref?.();
 }
 async function applyUpdateRelease(requestedTag,caller=null){
   if(process.platform!=='win32')throw Error('자동 설치는 Windows에서 사용할 수 있어요.');
@@ -7011,6 +7064,7 @@ function onHubListening(){
   recoverDetachedTurns();
   dispatchQueuedTurns();
   consumePendingUpdateWake();
+  schedulePostUpdateCheck();
   for(const r of all("SELECT room,judge_provider,judge_model,judge_effort FROM room_ranking WHERE mode='ranking' OR (mode IS NULL AND enabled=1)")){
     const proj=one("SELECT project FROM cli_sessions JOIN members ON members.id=cli_sessions.member WHERE members.room=? AND members.state='approved' LIMIT 1",r.room)?.project||resolveRoomProject(r.room);
     if(proj)prewarmJudge(r.room,proj,r.judge_provider||'codex',r.judge_model||null,r.judge_effort||'low');

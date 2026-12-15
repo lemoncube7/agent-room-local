@@ -1284,6 +1284,7 @@ function mergeRoomSnapshot(cached,cur){
   remoteSync:cur.remoteSync||cached.remoteSync,
   serviceStatus:cur.serviceStatus||cached.serviceStatus,
   updateProgress:cur.updateProgress||cached.updateProgress,
+  updateReport:cur.updateReport||cached.updateReport,
   updateStatus:cur.updateStatus??cached.updateStatus
  };
 }
@@ -1352,7 +1353,8 @@ function renderUpdateNotice(progress,disconnected=false){
   const ago=mins<1?'방금':mins<60?mins+'분 전':Math.floor(mins/60)+'시간 전'+(mins%60?' '+(mins%60)+'분':'');
   title=phase==='done'?ago+(ago==='방금'?' 업데이트됨':'에 업데이트됨')+(progress.target?' · '+progress.target:''):ago+' 업데이트 실패';
   banner.title=progress.at?new Date(progress.at).toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}):'';
-  detail=phase==='done'?'새 버전으로 앱에 다시 연결됐어요.'+recoverySummary():progress.error||progress.detail;
+  const report=snapshot?.updateReport;
+  detail=phase==='done'?(report&&report.line&&String(progress.target||'').replace(/^v/,'')===report.to?report.line:'새 버전으로 앱에 다시 연결됐어요.')+recoverySummary():progress.error||progress.detail;
   noticeKey=phase+':'+progress.at;
   if(request)rememberUpdate(null);
  }else if(progress?.phase==='running'||request){
