@@ -17,7 +17,7 @@ try{({getMeshStatus,canUserRunDev,startMesh,stopMesh}=require('./node-mesh.cjs')
 const {initDb,providerNames,normalizeEffort,normalizePermission}=require('./db.cjs');
 const {readLimits:readLimitsFrom,parseQuotaResetAt,agentQuotaSummary,formatLimitsContext:formatLimitsContextFrom,readServiceStatus:readServiceStatusFrom,refreshServiceStatus}=require('./limits.cjs');
 const {normalizeBudgetSettings,evaluatePoolBudget,formatBudgetForJudge,buildJudgeBudgetGuidance,summarizeProviderBudgets}=require('./usage-budget.cjs');
-const {clipText,clipContext,DEFAULT_TOOL_LIMIT,FULL_TOOL_LIMIT}=require('./context-clip.cjs');
+const {clipText,clipContext,clipCommandLog,compactPeerTask,compactUnitBody,compactUnitChecklist,DEFAULT_TOOL_LIMIT,FULL_TOOL_LIMIT}=require('./context-clip.cjs');
 const insights=require('./work-insights.cjs');
 const {readVersions,looksLikeVersionMismatch}=require('./cli-versions.cjs');
 const {updaterLaunchCommand:buildUpdaterLaunchCommand,checkUpdate:checkReleaseUpdate,readUpdateLog,readUpdateStatus,checkSiteUpdate}=require('./updater.cjs');
@@ -2642,7 +2642,8 @@ function runTextRoomTool(call,room,participant){
     const visible="m.room=? AND m.retracted=0 AND (m.recipient IS NULL OR m.recipient=? OR m.author=?) AND m.request NOT LIKE 'interim:%' AND m.request NOT LIKE 'receipt:%'";
     const shape=row=>{
       const body=String(row.body??''), cap=full?FULL_TOOL_LIMIT:DEFAULT_TOOL_LIMIT;
-      const text=body.length<=cap?body:full?body.slice(0,cap)+'\n(잘림: 전체 '+body.length+'자 중 '+cap+'자만 보여 줌)':clipText(body,cap,row.seq);
+      const isLogLike=!full&&body.length>cap&&body.split(/\r?\n/).length>=14;
+      const text=body.length<=cap?body:full?body.slice(0,cap)+'\n(잘림: 전체 '+body.length+'자 중 '+cap+'자만 보여 줌)':isLogLike?clipCommandLog(body,{headLines:6,tailLines:8,maxChars:cap,seq:row.seq}):clipText(body,cap,row.seq);
       return {seq:row.seq,author:row.author,body:text,created:row.created,...(body.length>cap?{truncated:true,length:body.length}:{})};
     };
     if(seq!==undefined){
@@ -3731,11 +3732,19 @@ async function cliTurn(participant, prompt, inputSeq){
     // 에이전트가 스스로 만든 작업은 이후 턴에서 아무도 상기시켜 주지 않아 열린 채 남았다. 내가 맡은 열린 작업이 있으면 매 턴 닫는 방법을 알려 준다.
     const ownOpenTasks=activeTasks.filter(t=>t.owner===participant&&t.status==='open');
     const closeTasksHint=ownOpenTasks.length?'\nYou own open task'+(ownOpenTasks.length>1?'s':'')+' '+ownOpenTasks.map(t=>'#'+t.id).join(', ')+'. If this reply finishes a task or it is no longer needed, write [[HANDOFF_COMPLETE:<id>]] on its own line (a verifier, if set, is asked automatically). To offer the whole task, use [[HANDOFF_OFFER:<id>:<peer name>]]. To offer an independent part and verify its result yourself, use [[HANDOFF_SPLIT:<id>|<revision>|<peer name>|<next action>|<file scope>|<done criteria>]]. Put an offer on its own line. Any approved peer in this room can accept, including agents outside your subagent tree. Include relevant message references in the next action. Do not leave a task open that you will not finish.':'';
-    const tasksBlock=jobStatusBlock(participant,row.room)+(activeTasks.length?'\nActive room tasks: '+(simpleQuery?activeTasks.map(t=>'#'+t.id+' · '+(t.owner_name||'unassigned')+' · '+t.status).join(' | '):JSON.stringify(activeTasks.map(t=>({id:t.id,title:t.title,status:t.status,owner:t.owner_name||'unassigned',revision:t.revision,...(t.owner_node?{ownerPC:getMeshStatus().nodes.find(n=>n.node_id===t.owner_node)?.label||t.owner_node}:{}),...(t.verifier_name?{verifier:t.verifier_name}:{}),...(t.offered_name?{offeredTo:t.offered_name}:{}),...(t.done_when?{doneWhen:t.done_when}:{}),...(t.files?{files:t.files}:{}),next:t.next}))))+closeTasksHint:'');
+    const mineTasks=activeTasks.filter(t=>t.owner===participant||t.offered_to===participant||t.verifier_name===row.name);
+    const peerTasks=activeTasks.filter(t=>!(t.owner===participant||t.offered_to===participant||t.verifier_name===row.name));
+    const formatTaskFull=t=>({id:t.id,title:t.title,status:t.status,owner:t.owner_name||'unassigned',revision:t.revision,...(t.owner_node?{ownerPC:getMeshStatus().nodes.find(n=>n.node_id===t.owner_node)?.label||t.owner_node}:{}),...(t.verifier_name?{verifier:t.verifier_name}:{}),...(t.offered_name?{offeredTo:t.offered_name}:{}),...(t.done_when?{doneWhen:t.done_when}:{}),...(t.files?{files:t.files}:{}),next:t.next});
+    const tasksSummary=simpleQuery?activeTasks.map(t=>'#'+t.id+' · '+(t.owner_name||'unassigned')+' · '+t.status).join(' | ')
+      :[
+        ...(mineTasks.length?[JSON.stringify(mineTasks.map(formatTaskFull))]:[]),
+        ...(peerTasks.length?['Peers (상세: handoff_list): '+peerTasks.map(compactPeerTask).join(' | ')]:[])
+      ].join('\n');
+    const tasksBlock=jobStatusBlock(participant,row.room)+(activeTasks.length?'\nActive room tasks: '+tasksSummary+closeTasksHint:'');
     const policyHash=[...replyPolicy].reduce((h,ch)=>(Math.imul(h,31)+ch.charCodeAt(0))|0,7)>>>0;
     const compact=Boolean(session.thread);
     const policyOutdated=compact&&Number(session.policy_version||0)!==policyHash;
-    // 작업·파일점유·위임·고정정책·결정문서·단위도구 안내 블록은 같은 세션에서 직전 턴과 같으면 생략/압축한다(세션 기억에 이미 있음).
+    // 작업·파일점유·위임·고정정책·메모·정적지침·결정문서·단위도구 안내 블록은 같은 세션에서 직전 턴과 같으면 생략/압축한다(세션 기억에 이미 있음).
     const memoKey=participant+'|'+(session.thread||'');
     const prevSig=promptBlockMemo.get(participant);
     const freshPolicy=!compact||policyOutdated;
@@ -3743,13 +3752,18 @@ async function cliTurn(participant, prompt, inputSeq){
     const decBlock=decisionsBlock(session.project);
     const unitRoot=input?.relay_root??inputSeq??null;
     const compactUnitTools=Boolean(sameSession&&prevSig?.unitTools);
-    const unitText=unitBlock(row.room,unitRoot,{compactTools:compactUnitTools});
+    const sameUnit=Boolean(sameSession&&unitRoot&&prevSig?.unitRoot===unitRoot);
+    const unitText=unitBlock(row.room,unitRoot,{compactTools:compactUnitTools,sameUnit});
+    const staticNotes=subagentPolicy+effortNote+structurePolicy+roleSepPolicy;
     const sendTasks=!sameSession||prevSig.tasks!==tasksBlock;
     const sendLock=!sameSession||prevSig.lock!==lockBlock;
     const sendDelegation=!sameSession||prevSig.delegation!==delegationPolicy;
     const sendDecisions=!sameSession||prevSig.decisions!==decBlock;
     const sendCompactPolicy=!sameSession||prevSig.workMode!==workMode;
-    const memoNow={key:memoKey,workMode,tasks:tasksBlock,lock:lockBlock,delegation:delegationPolicy,decisions:decBlock,unitTools:compactUnitTools||Boolean(unitText),textTools:sameSession&&prevSig.textTools};
+    const sendMemo=!sameSession||Boolean(assistantSnap)||prevSig.memo!==memoBlock;
+    const sendStaticNotes=!sameSession||prevSig.staticNotes!==staticNotes;
+    const memoOut=sendMemo?memoBlock:(memoBlock?'\nPinned room memo unchanged (see earlier turn).':'');
+    const memoNow={key:memoKey,workMode,tasks:tasksBlock,lock:lockBlock,delegation:delegationPolicy,decisions:decBlock,memo:memoBlock,staticNotes,unitRoot,unitTools:compactUnitTools||Boolean(unitText),textTools:sameSession&&prevSig.textTools};
     promptBlockMemo.set(participant,memoNow);
     const shortContext='Display name:'+JSON.stringify(row.name)+' ('+session.provider+').'+roleNote+' Never invent a reply from another agent.';
     const coordination=inputSeq?all("SELECT m.name,t.note FROM coordination_turns t JOIN members m ON m.id=t.member WHERE t.seq=? AND t.state='done' ORDER BY t.position",inputSeq):[];
@@ -3764,7 +3778,7 @@ async function cliTurn(participant, prompt, inputSeq){
       ?(sendCompactPolicy?coreRules+questionPolicy:coreRulesBrief)
       :'\n\n'+(policyOutdated?'(Room policy updated; it replaces the earlier one.)\n':'')+replyPolicy+'\n'+questionPolicy;
     const selfHandoffBlock=session.pending_handoff?buildSelfHandoffContext(participant,row.room,session.pending_handoff,input,inputSeq):'';
-    fullPrompt=(compact&&!policyOutdated?shortContext:'')+audience+policyBlock+(sendDelegation?delegationPolicy:delegationReminder)+subagentPolicy+effortNote+structurePolicy+roleSepPolicy+multiP1Policy+handoffPolicy+discussPolicy+(interruptedTurns.delete(jobId)?' Your previous turn on this message was interrupted by an app restart. Check what was already done (files, git status) before continuing, and do not repeat completed work.':'')+statusBlock+memoBlock+(sendTasks?tasksBlock:'')+(sendLock?lockBlock:'')+historyBlock+retractBlock+receivedBlock+answeredBlock+(sendDecisions?decBlock:'')+assignmentBlock+coordinationBlock+(origin?.remote_source?'\nOriginal request connection: '+remoteSourceLabel(origin.remote_source)+'.':'')+unitText+selfHandoffBlock+'\n\n'+prompt;
+    fullPrompt=(compact&&!policyOutdated?shortContext:'')+audience+policyBlock+(sendDelegation?delegationPolicy:delegationReminder)+(sendStaticNotes?staticNotes:'')+multiP1Policy+handoffPolicy+discussPolicy+(interruptedTurns.delete(jobId)?' Your previous turn on this message was interrupted by an app restart. Check what was already done (files, git status) before continuing, and do not repeat completed work.':'')+statusBlock+memoOut+(sendTasks?tasksBlock:'')+(sendLock?lockBlock:'')+historyBlock+retractBlock+receivedBlock+answeredBlock+(sendDecisions?decBlock:'')+assignmentBlock+coordinationBlock+(origin?.remote_source?'\nOriginal request connection: '+remoteSourceLabel(origin.remote_source)+'.':'')+unitText+selfHandoffBlock+'\n\n'+prompt;
     const opinionPhase=inputSeq&&one("SELECT 1 FROM reply_plans WHERE seq=? AND state='opinions'",inputSeq);
     const discussionReply=opinionPhase||input?.request.startsWith('coord-summary:');
     const approvedMeeting=input?.author==='human:'+row.room&&meetingForStart(row.room,inputSeq,input.body);
@@ -3783,8 +3797,8 @@ async function cliTurn(participant, prompt, inputSeq){
       if(fs.existsSync(statsFile)&&fs.statSync(statsFile).size>1e6)fs.writeFileSync(statsFile,'');
       const len=s=>String(s||'').length;
       fs.appendFileSync(statsFile,JSON.stringify({at:new Date().toISOString(),member:row.name,provider:session.provider,compact,total:len(fullPrompt),
-        head:len(compact&&!policyOutdated?shortContext:'')+len(audience),policy:len(policyBlock),delegation:sendDelegation?len(delegationPolicy):len(delegationReminder),subagent:len(subagentPolicy),
-        extraPolicy:len(structurePolicy)+len(multiP1Policy)+len(handoffPolicy)+len(discussPolicy),status:len(statusBlock),memo:len(memoBlock),tasks:sendTasks?len(tasksBlock):0,lock:sendLock?len(lockBlock):0,
+        head:len(compact&&!policyOutdated?shortContext:'')+len(audience),policy:len(policyBlock),delegation:sendDelegation?len(delegationPolicy):len(delegationReminder),subagent:sendStaticNotes?len(subagentPolicy):0,
+        extraPolicy:(sendStaticNotes?len(effortNote)+len(structurePolicy)+len(roleSepPolicy):0)+len(multiP1Policy)+len(handoffPolicy)+len(discussPolicy),status:len(statusBlock),memo:len(memoOut),tasks:sendTasks?len(tasksBlock):0,lock:sendLock?len(lockBlock):0,
         decisions:sendDecisions?len(decBlock):0,unit:len(unitText),
         history:len(historyBlock),retract:len(retractBlock),received:len(receivedBlock),receivedCount:received.length,assignment:len(assignmentBlock),coordination:len(coordinationBlock),
         textTools:textToolsAllowed?len(textRoomToolPolicy):0,request:len(prompt)})+'\n');
@@ -3802,6 +3816,7 @@ async function cliTurn(participant, prompt, inputSeq){
       if(session.rollback_thread&&!stoppedForCli.has(participant)&&!(draining&&useWarm))rollbackFailedRotation(participant,row.room,session);
       throw error;
     }
+    if(!result.issue&&result.id&&!session.thread){memoNow.key=participant+'|'+result.id;promptBlockMemo.set(participant,memoNow);}
     recordTurnUsage(row.room,inputSeq,usagePhase,session.provider,session.model,result.usage,turnExtra(!result.issue,result.issue||null));
     if(result.issue&&session.rollback_thread&&!result.id){
       if(rollbackFailedRotation(participant,row.room,session))rolledBackThread=session.rollback_thread;
@@ -5576,12 +5591,14 @@ function aggregateToolStats(rows){
 function roomUsageMetrics(room,root){
   const where=root?'room=? AND root=?':room?'room=?':'1=1';
   const args=root?[room,root]:room?[room]:[];
+  const tools=aggregateToolStats(all('SELECT tool_stats FROM turn_usage WHERE '+where+' AND tool_stats IS NOT NULL',...args));
   return {
     total:one('SELECT '+usageTotals+' FROM turn_usage WHERE '+where,...args),
     phases:all('SELECT phase,'+usageTotals+' FROM turn_usage WHERE '+where+' GROUP BY phase ORDER BY phase',...args),
     providers:all('SELECT provider,'+usageTotals+' FROM turn_usage WHERE '+where+' GROUP BY provider ORDER BY provider',...args),
     models:all("SELECT provider,COALESCE(model,'') AS model,COALESCE(effort,'') AS effort,"+usageTotals+' FROM turn_usage WHERE '+where+" GROUP BY provider,COALESCE(model,''),COALESCE(effort,'') ORDER BY runs DESC,input DESC",...args),
-    tools:aggregateToolStats(all('SELECT tool_stats FROM turn_usage WHERE '+where+' AND tool_stats IS NOT NULL',...args)),
+    tools,
+    diagnostics:typeof insights!=='undefined'&&insights?.toolUsageDiagnostics?insights.toolUsageDiagnostics(tools):null,
     strategies:root?[]:all(`WITH samples AS (
       SELECT root, MIN(strategy) AS strategy, COUNT(*) AS runs, COUNT(input) AS measured,
         SUM(input+output) AS tokens
@@ -6343,7 +6360,7 @@ function unitOnlyCard(seq,{brief=false}={}){
     tasks:brief?[]:[...members].map(([id,name],i)=>({id:-(i+1),owner:name,status:unit.closed_at||!active.has(id)?'done':'working',reason:null,reassignedTo:null})),...fields};
 }
 // @arch 03#작업-단위-흐름
-function unitBlock(room,seq,{compactTools=false}={}){
+function unitBlock(room,seq,{compactTools=false,sameUnit=false}={}){
   const root=seq?unitRootSeq(seq):null;
   if(!root)return '';
   const unit=one('SELECT * FROM work_units WHERE seq=?',root);
@@ -6355,7 +6372,7 @@ function unitBlock(room,seq,{compactTools=false}={}){
   const msg=one('SELECT body FROM messages WHERE seq=?',root);
   const items=unitItems(unit);
   const names=items.some(i=>i.owner)?new Map(all('SELECT id,name FROM members WHERE room=?',room).map(m=>[m.id,m.name])):new Map();
-  const list=items.length?'\nChecklist (hub-tracked): '+items.map((i,n)=>(n+1)+'.['+i.state+(i.reason?': '+i.reason:'')+'] '+i.text+(names.get(i.owner)?' · 담당 '+names.get(i.owner):'')).join(' | ')
+  const list=items.length?'\nChecklist (hub-tracked): '+compactUnitChecklist(items,names,sameUnit)
     :(compactTools
       ?'\nNo checklist yet: register every requirement via room tool checklist (or [[CHECKLIST: 항목1 ;; ...]], starting with 조사:/코딩:/답변:/검증:/배포:) and close_work when done.'
       :'\nNo checklist yet: every user instruction is a work unit, even a small one: a question is an answer task, a look-up is an investigation task, a change is a coding task. Before you start, call the room tool checklist with every requirement (or [[CHECKLIST: 항목1 ;; 항목2 ;; ...]]) without narrowing the scope, and start the first item with its kind (조사: / 코딩: / 답변: / 검증: / 배포: …). If this message only continues an earlier open unit, say which one in the first item (예: "#6779 이어서: …"). Close it with close_work when done, even for a one-line answer.');
@@ -6363,7 +6380,8 @@ function unitBlock(room,seq,{compactTools=false}={}){
   const toolsNote=compactTools
     ?'\nUpdate checklist via check_item (with evidence) / close_work / record_architecture (or [[ITEM]]/[[CLOSE]]/[[ARCH]]).'
     :'\nUnit tools (room MCP): check_item n done with evidence (the test, the screen check, or 확인 못 함 which shows as unverified) / dropped with the reason · close_work with the report (한 것 / 안 한 것 / 줄인 것과 이유) when the whole request is finished · record_architecture for each architecture change instead of hand-writing a change log (the hub writes it to the doc and the card). Without the tools: [[ITEM: n done]] · [[ITEM: n dropped: 이유]] · [[CLOSE: ...]] · [[ARCH: 영역 | 제목 | 무엇을·왜 | 관련 파일]], each on its own line.';
-  return '\n\n## Work unit #'+root+' ('+(kind==='meeting'?'회의':kind==='group'?'작업 묶음':'작업')+')\nOriginal user request (verbatim; do not shrink or drop parts silently):\n'+String(msg?.body||'').slice(0,4000)+list
+  const reqBody=compactUnitBody(msg?.body,root,sameUnit);
+  return '\n\n## Work unit #'+root+' ('+(kind==='meeting'?'회의':kind==='group'?'작업 묶음':'작업')+')\nOriginal user request (verbatim; do not shrink or drop parts silently):\n'+reqBody+list
     +(items.some(i=>i.source==='judge')?'\nCompare the proposed checklist against the verbatim request. Append missing requirements. Treat owners as suggested responsibilities, not authority. Compare your completion report to each item and its actual evidence.':'')
     +(openItems.length?'\nOpen items still to do: '+openItems.join(', ')+'. Finish them or drop them with a reason before close_work.':'')+toolsNote;
 }

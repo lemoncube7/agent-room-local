@@ -158,8 +158,11 @@ flowchart LR
 |---|---|---|---|
 | `context-clip.cjs` `clipText` | 한도를 넘으면 자르고 `(잘림 · read_messages {"seq":N,"full":true}로 전체 보기)`를 붙임 | 본문·한도·seq → 문자열 | clipContext, 회의 프롬프트 |
 | `context-clip.cjs` `clipContext` | 최근 발언(6000자)과 오래된 발언의 한도를 골라 clipText 호출 | 본문·최근 여부 → 문자열 | 조율·턴 프롬프트 |
+| `context-clip.cjs` `clipCommandLog` | 긴 명령·테스트 로그를 앞/뒤 핵심 줄로 요약하고 생략 줄 수와 원문 경로(`read_messages {"seq":N,"full":true}` 또는 로그 경로)를 보존 | 로그·한도·seq/logRef → 요약 문자열 | `read_messages`, 테스트·로그 요약 |
+| `context-clip.cjs` `compactPeerTask` · `compactUnitBody` · `compactUnitChecklist` | 같은 세션·같은 작업 반복 턴에서 동료 작업·4000자 원문 요청·완료 체크리스트 중복을 줄이고 원문 재조회 경로(`handoff_list`, `read_room full:true`)를 명시 | 작업/단위 정보 → 압축 문자열 | `hub.cjs` `cliTurn`, `unitBlock` |
+| `work-insights.cjs` `toolUsageDiagnostics` | `tool_stats` 추정치에서 대형 파일 반복 조회와 명령 출력 과다 패턴을 진단 | 도구별 통계 → 진단 목록(`source:'estimated'`) | `hub.cjs` `roomUsageMetrics`, `index.html` |
 
-**왜 이렇게 했나:** 조용히 자르면 에이전트가 잘린 줄 모르고 반쪽 내용으로 판단했다(네온의 합집합 정리). 그래서 잘린 곳에 표시와 전문 읽기 방법을 함께 둔다.
+**왜 이렇게 했나:** 조용히 자르면 에이전트가 잘린 줄 모르고 반쪽 내용으로 판단했다(네온의 합집합 정리). 또한 같은 세션에서 변경되지 않은 고정 메모·정적 지침·완료 항목·동료 작업 상세를 매 턴 반복하면 비캐시 입력이 누적된다. 그래서 중복 블록은 생략·압축하되 잘린 모든 곳에 원문 재조회 경로(`read_messages`/`read_room full:true`, `handoff_list`)를 남긴다.
 
 
 - **중간 보고의 호출 태그:** 줄 처음의 `[[CALL:이름]] 설명`도 분리해 호출을 처리한다. 인용문과 코드 블록 예시는 계속 본문으로 두며, 최종 답변 전용 태그는 중간 보고에서 실행하지 않는다.

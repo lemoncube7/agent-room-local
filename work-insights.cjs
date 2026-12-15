@@ -406,4 +406,52 @@ function diagnoseStuck(db, roomId, runtime) {
   return out;
 }
 
-module.exports = { requestTimeline, modelEfficiency, recommendModels, diagnoseStuck };
+// 도구별 추정 소모량(tool_stats 집계 결과)에서 대형 파일 반복 조회와 명령 출력 과다 패턴을 진단한다.
+// 모든 수치는 tool_stats 글자 수 기반 추정치(source: 'estimated')임을 명시한다.
+// @arch 03#맥락-자르기
+function toolUsageDiagnostics(tools = []) {
+  const arr = Array.isArray(tools) ? tools : [];
+  const READ_RE = /(?:^|[:/])(read|read_file|view_file|read_room|read_messages|cat|get-content)$/i;
+  const CMD_RE = /(?:^|[:/])(bash|run_command|command_execution|grep|grep_search|find_by_name|powershell)$/i;
+  const repeatedReadHotspots = [];
+  const verboseOutputHotspots = [];
+  let totalEstTokens = 0;
+  for (const t of arr) {
+    if (!t || typeof t !== 'object') continue;
+    const calls = Number(t.calls) || 0;
+    const outputChars = Number(t.outputChars) || 0;
+    const estTokens = Number(t.estTokens) || 0;
+    totalEstTokens += estTokens;
+    const name = String(t.tool || '');
+    const avgOutputChars = calls ? Math.round(outputChars / calls) : 0;
+    if (READ_RE.test(name) && (calls >= 6 || estTokens >= 4000)) {
+      repeatedReadHotspots.push({
+        tool: name,
+        calls,
+        estTokens,
+        source: 'estimated',
+        hint: `${name} 반복 조회 (${calls}회 · 약 ${estTokens}토큰 추정) — 줄 범위 지정·검색 우선, 필요 시 원문 재조회`
+      });
+    }
+    if (CMD_RE.test(name) && (outputChars >= 16000 || avgOutputChars >= 4000)) {
+      verboseOutputHotspots.push({
+        tool: name,
+        calls,
+        outputChars,
+        avgOutputChars,
+        estTokens,
+        source: 'estimated',
+        hint: `${name} 출력 과다 (평균 ${avgOutputChars}자 · 총 ${outputChars}자 추정) — 요약·tail 우선, 필요 시 로그 원문 확인`
+      });
+    }
+  }
+  return {
+    source: 'estimated',
+    totalEstTokens,
+    repeatedReadHotspots,
+    verboseOutputHotspots,
+    hasHotspots: repeatedReadHotspots.length > 0 || verboseOutputHotspots.length > 0
+  };
+}
+
+module.exports = { requestTimeline, modelEfficiency, recommendModels, diagnoseStuck, toolUsageDiagnostics };

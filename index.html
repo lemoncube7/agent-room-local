@@ -1227,7 +1227,17 @@ async function showUsageMetrics(room,seq){
     +' · 검토 통과 '+row.passed+'건 · 반려 이력 '+row.rejected+'건 · 미판정 '+row.noVerdict+'건'));
    body.append(jobNode('h3','','전략별'),list,jobNode('p','','예상 소모 참고: 단일 실행 약 1배 · 교차 검토 약 1.3배 · 캐스케이드 약 0.6~1.2배(승급 1회) · 회의·조율은 참여 인원×라운드. 작업 난이도가 다를 수 있으며 종료 건수에는 판정 없이 닫힌 경우도 포함됩니다.'));
   }
-  body.append(jobNode('p','','기능 적용 뒤 기록만 집계합니다. 캐시 입력은 입력에 포함돼요.'));
+  if(Array.isArray(stats.tools)&&stats.tools.length){
+   const list=jobNode('ul','');
+   for(const t of stats.tools.slice(0,8))list.append(jobNode('li','',t.tool+' · '+t.calls+'회'+(t.errors?' (오류 '+t.errors+'회)':'')+' · 약 '+num(t.estTokens)+'토큰 (추정)'));
+   body.append(jobNode('h3','','도구별 기여도 (추정)'),list);
+  }
+  if(stats.diagnostics?.hasHotspots){
+   const list=jobNode('ul','');
+   for(const h of [...(stats.diagnostics.repeatedReadHotspots||[]),...(stats.diagnostics.verboseOutputHotspots||[])])list.append(jobNode('li','',h.hint));
+   body.append(jobNode('h3','','최적화 진단 (추정)'),list);
+  }
+  body.append(jobNode('p','','기능 적용 뒤 기록만 집계합니다. 캐시 입력은 입력에 포함되며, 도구별 수치는 글자 수 기반 추정치입니다.'));
  }catch(error){body.textContent=error.message;}
 }
 let lastDisconnectText='';
