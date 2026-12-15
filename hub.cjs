@@ -5704,7 +5704,7 @@ function unitReviewGate(unit,author,report){
     '체크리스트:',items,'종료 보고: '+String(report||'').replace(/\s+/g,' ').slice(0,400),
     ...(change?change.repos.flatMap(r=>['변경: '+r.repo+' · '+r.stat+(r.files.length?' · '+r.files.slice(0,6).join(', ')+(r.files.length>6?' 외 '+(r.files.length-6)+'개':''):''),
       '  보는 법: 그 폴더에서 git diff '+r.base.slice(0,10)]).concat(['(다른 사람의 변경이 섞여 있을 수 있어요. 종료 보고에 커밋이 적혀 있으면 그것도 보세요)']):[]),
-    '코드는 고치지 말고 읽기와 테스트만 하세요. 끝나면 review_verdict를 한 번: 통과 pass:true, 반려 pass:false와 notes(고칠 점). 근거 없이 통과시키지 말고 취향 차이로 반려하지 마세요.'].join('\n');
+    '코드는 고치지 말고 읽기와 테스트만 하세요. 끝나면 review_verdict를 한 번: 통과 pass:true, 반려 pass:false와 notes(고칠 점). 도구가 없으면 답에 [[REVIEW: pass / 메모]] 또는 [[REVIEW: fail / 고칠 점]]을 한 줄로 쓰세요. 근거 없이 통과시키지 말고 취향 차이로 반려하지 마세요.'].join('\n');
   const seq=queueStepTurn(unit.room,ensureReviewAuthor(unit.room),body,null,reviewer.id,'unit-review:'+unit.seq+':'+round);
   writeReview(unit.seq,{state:'pending',round,reviewer:reviewer.id,reviewerName:reviewer.name,author,report:String(report||''),reasons,msg:seq,at:new Date().toISOString(),history:prev?.history||[]});
   return reviewer;
@@ -6146,11 +6146,22 @@ function tryCloseWorkUnit(seq,member,report){
 }
 // @arch 03#작업-단위-흐름
 function applyUnitTags(text,room,member,seq){
-  if(!/\[\[(CHECKLIST|ITEM|CLOSE|ARCH|DECISION):/i.test(String(text||'')))return text;
+  if(!/\[\[(CHECKLIST|ITEM|CLOSE|ARCH|DECISION|REVIEW):/i.test(String(text||'')))return text;
   const notes=[];
   const body=splitAgentTagLines(text,line=>{
-    const m=line.match(/^\s*\[\[(CHECKLIST|ITEM|CLOSE|ARCH|DECISION):\s*([\s\S]*?)\]\]\s*$/i);
+    const m=line.match(/^\s*\[\[(CHECKLIST|ITEM|CLOSE|ARCH|DECISION|REVIEW):\s*([\s\S]*?)\]\]\s*$/i);
     if(!m)return false;
+    if(m[1].toUpperCase()==='REVIEW'){
+      // [[REVIEW: pass / 메모]] · [[REVIEW: fail / 고칠 점]]: review_verdict의 대체 태그(agy ACP 세션에는 room MCP 도구가 없다).
+      // 이 턴이 답하는 검토 요청의 단위(review.msg = 턴 seq)에서 그 검토자의 답일 때만 받고, MCP와 같은 settleUnitReview를 거친다.
+      const v=m[2].trim().match(/^(pass|통과|fail|반려)\s*(?:\/\s*([\s\S]*))?$/i);
+      const unit=seq?all("SELECT seq,review FROM work_units WHERE room=? AND closed_at IS NULL AND review IS NOT NULL",room).find(u=>{const r=readReview(u);return r?.state==='pending'&&r.reviewer===member&&r.msg===seq;}):null;
+      if(!v||!unit)return true; // 검토 차례가 아닌 사람의 태그, 형식이 틀린 태그는 무시한다
+      const pass=/^(pass|통과)$/i.test(v[1]),memo=cleanToolText(v[2]||'',1500);
+      if(!pass&&!memo){notes.push('⚠️ 교차 검토 반려에는 고칠 점이 필요해요: [[REVIEW: fail / 고칠 점]]');return true;}
+      try{const outcome=settleUnitReview(unit.seq,pass,memo);notes.push('🔍 교차 검토 판정: '+(outcome==='rejected'?'반려':'통과'));}catch{}
+      return true;
+    }
     if(m[1].toUpperCase()==='DECISION'){
       // Decisions are recorded even outside a work unit (a plain answer card or chat turn).
       try{

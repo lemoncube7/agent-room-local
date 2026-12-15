@@ -84,6 +84,7 @@ stateDiagram-v2
   - 통과: 종료 보고 끝에 "교차 검토 통과 (검토자): 메모"를 붙여 닫는다.
   - 반려: `notes`가 필요하다. 작성자에게 `unit-review-back:<단위>:<회차>` 메시지(같은 단위에 묶임)로 고칠 점을 보내고, 작성자는 고친 뒤 `close_work`를 다시 부른다.
   - 2회째 반려(`REVIEW_MAX_ROUNDS`)이면 "사용자 확인 필요"를 붙여 닫는다.
+- **대체 태그 `[[REVIEW: pass / 메모]]` · `[[REVIEW: fail / 고칠 점]]` (#141):** room MCP 도구가 없는 반중력계(agy, ACP) 검토자는 `review_verdict`를 부를 수 없어, 본문에 "통과"라고 써도 `no_verdict`로 끝났다(#8008·#7839·#8072). 이 태그를 `applyUnitTags`가 받아 `review_verdict`와 **같은 `settleUnitReview`**를 거친다. 지금 턴이 답하는 검토 요청의 검토자일 때만 인정하고(작성자나 다른 사람의 태그는 무시), 코드 블록·인용 안의 태그는 무시하며(`splitAgentTagLines`), 반려에는 고칠 점이 필요하다. 이미 `no_verdict`로 끝난 건은 고치지 않고 그대로 둔다. 시험: `cross-review-test.cjs`(E~H).
 - **사용자 질문 카드 (`askUserAboutRejectedReview`, v1.0.140):** 2회째 반려로 닫히거나 반려 뒤 고치지 않고 멈춰 닫히면, 작성자 이름으로 선택지 질문 카드를 띄운다. 카드에는 작업 번호와 요청, 검토자의 지적이 들어간다. 선택지는 "작성자에게 지적대로 고치게 하기", "지적은 넘기고 이대로 끝내기", "다른 에이전트에게 고치게 맡기기"이고, 고른 답은 작성자에게 전달된다. 시험: `review-question-test.cjs`.
 - **판정 대상 (v1.0.130, 솔의 교차 검토 반려):** `review_verdict`는 지금 턴이 답하는 검토 요청(`review.msg` = 턴 seq)의 단위에만 적용된다. 같은 검토자에게 두 건이 대기 중이어도 다른 단위를 닫지 않는다.
 - **별도 턴 보장 (v1.0.130):** `unit-review:`·`unit-review-back:` 전달은 `dispatchQueuedTurns`의 보호 대상(`isReview`)이다. 일하는 중 실시간 끼어들기나 더 최신 메시지에 밀려 `context_only`가 되지 않고, 따로 한 턴으로 실행된다.
@@ -351,6 +352,7 @@ flowchart LR
   - 회의 1라운드 첫 발언자는 논점을 먼저 정리하고, JSON에 `"checklist":[...]`를 넣는다(`setUnitChecklist`).
   - 일반 턴에서는 `[[CHECKLIST: a ;; b]]`로 쓴다.
   - 항목 상태는 `[[ITEM: n done]]` 또는 `[[ITEM: n dropped: 이유]]`로 바꾼다.
+  - 교차 검토자는 도구가 없으면 `[[REVIEW: pass / 메모]]` 또는 `[[REVIEW: fail / 고칠 점]]`로 판정한다.
 - **종료:** `[[CLOSE: 한 것 / 안 한 것 / 줄인 것과 이유]]`로 닫는다. 협업 작업이 끝나면 요약을 쓰는 에이전트에게 이 태그를 쓰라고 안내한다.
 - **판정(`unitCardFields`):** 아래 판정과 경고는 코드가 만든다.
   - 이유 없는 `dropped`나 닫힌 뒤에도 `open`인 항목은 `missing`이다.
