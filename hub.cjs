@@ -2279,18 +2279,6 @@ const isBareOptionLabel=opt=>{
   const s=String(opt||'').trim();
   return /^([0-9]+번?|[A-Za-z]|[가나다라마바]|(?:옵션|선택|안|Plan|Option)\s*[0-9A-Za-z가-힣]+|이것|저것|그것|전자|후자)$/i.test(s);
 };
-function summarizeQuestionContext(body,question){
-  const raw=String(body||'').replace(/```[\s\S]*?(?:```|$)/g,'[코드]').trim();
-  if(raw.length<12)return '';
-  const qNorm=String(question||'').replace(/\s+/g,' ').trim();
-  const lines=raw.split(/\r?\n/)
-    .map(l=>l.replace(/^\s{0,3}(?:#{1,6}\s+|>\s?)/,'').replace(/\*\*|__|`/g,'').replace(/\s+/g,' ').trim())
-    .filter(l=>l&&l!==qNorm&&!l.startsWith('[[')&&l.length>=2);
-  if(!lines.length)return '';
-  const joined=lines.slice(0,4).join('\n');
-  if(joined===qNorm||joined.length<12)return '';
-  return joined.length>320?joined.slice(0,319).trimEnd()+'…':joined;
-}
 function runRoomTool({turn,name,args={}}){
   const participant=roomToolParticipant(turn);
   if(!participant)return {ok:false,error:'Agent Room tool token is not valid. Use the [[...]] tags instead.'};
@@ -2523,7 +2511,7 @@ function registerAgentQuestions(text,room,participant,allowed){
   if(allowed){
     for(const q of collected){
       asked=true;
-      const finalDetails=q.details||summarizeQuestionContext(cleanedBody,q.question);
+      const finalDetails=q.details||'';
       if(supervise.interceptQuestion(room,participant,q.question,q.options,activeRoomTurns.get(participant)?.seq??null,finalDetails))continue;
       run("INSERT INTO agent_questions(id,room,member,question,details,created,options,kind) SELECT ?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM agent_questions WHERE room=? AND member=? AND question=? AND answered IS NULL)",
         randomUUID(),room,participant,q.question,finalDetails,new Date().toISOString(),JSON.stringify(q.options),q.kind,room,participant,q.question);
