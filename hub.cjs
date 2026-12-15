@@ -1083,7 +1083,7 @@ function stripRotateSessionTags(text){
 }
 function buildSelfHandoffContext(participant,room,handoffJson,input,inputSeq){
   let h;try{h=JSON.parse(handoffJson||'null');}catch{return '';}
-  if(!h||typeof h!=='object')return '';
+  if(!h||typeof h!=='object'||h.status==='awaiting_approval')return '';
   const rootSeq=h.root||input?.relay_root||inputSeq||null;
   const origMsg=rootSeq?one('SELECT seq,body FROM messages WHERE seq=?',rootSeq):null;
   const unit=rootSeq?one('SELECT seq,checklist FROM work_units WHERE seq=?',rootSeq):null;
@@ -1109,6 +1109,24 @@ function buildSelfHandoffContext(participant,room,handoffJson,input,inputSeq){
   if(latestHuman&&latestHuman.seq!==origMsg?.seq)parts.push('- Latest user instruction (#'+latestHuman.seq+'): '+clipContext(latestHuman.body,false));
   return parts.join('\n');
 }
+function requestSessionRotationApproval(participant,row,session,req,activeThread,inputSeq){
+  const prevThread=activeThread||session.thread;
+  if(!prevThread)return false;
+  const now=new Date().toISOString();
+  const payload={...req,fromThread:prevThread,inputSeq:inputSeq||null,status:'awaiting_approval'};
+  run('UPDATE cli_sessions SET pending_handoff=? WHERE member=?',JSON.stringify(payload),participant);
+  const qText=`${row.name}의 세션을 새로 교체하고 이어갈까요?`;
+  const details=[
+    `이유: ${req.reason||'세션 정리'}`,
+    `목표: ${req.goal}`,
+    ...(req.done?[`완료: ${req.done}`]:[]),
+    `다음 행동: ${req.next}`
+  ].join('\n');
+  run("INSERT INTO agent_questions(id,room,member,question,details,created,options,kind) VALUES(?,?,?,?,?,?,?,?)",
+    'rot:'+randomUUID(),row.room,participant,qText,details,now,JSON.stringify(['승인: 새 세션으로 교체','거절: 현재 세션 유지']),'choice');
+  notifyStateChange();
+  return true;
+}
 function executeSessionRotation(participant,row,session,req,activeThread){
   const prevThread=activeThread||session.thread;
   if(!prevThread)return false;
@@ -1118,7 +1136,7 @@ function executeSessionRotation(participant,row,session,req,activeThread){
     participant,row.room,session.provider,session.model||null,prevThread,req.reason||'',JSON.stringify(req),req.root||null,
     Number(sRow.turns||0),Number(sRow.input_tokens||0),Number(sRow.output_tokens||0),Number(sRow.cost_usd||0),req.requestedAt||now,now);
   const historyId=Number(info.lastInsertRowid);
-  const pendingPayload={...req,fromThread:prevThread,historyId};
+  const pendingPayload={...req,fromThread:prevThread,historyId,status:'ready'};
   run('UPDATE cli_sessions SET thread=NULL,policy_version=0,session_rotations=?,session_rotate_root=?,pending_handoff=?,rollback_thread=?,rollback_history_id=? WHERE member=?',
     req.nextCount,req.root||null,JSON.stringify(pendingPayload),prevThread,historyId,participant);
   promptBlockMemo.delete(participant);
@@ -3572,7 +3590,7 @@ async function cliTurn(participant, prompt, inputSeq){
     activeRoomTurns.set(participant,{started:Date.now(),room:row.room,seq:input?.relay_root??inputSeq??null,delegationId,tags:[]});
     const usagePhase=/^unit-review:/.test(input?.request||'')?'review':
       /^unit-review-back:/.test(input?.request||'')?'revision':/^unit-cascade:/.test(input?.request||'')?'cascade':/^job-review:/.test(input?.request||'')?'summary':'execution';
-    let result;
+    let result, rolledBackThread=null;
     const turnStarted=Date.now();
     const turnExtra=(ok,code)=>({member:participant,effort:effectiveEffort||null,ok,durationMs:Date.now()-turnStarted,code:code||null});
     try{result=await invokeCli(session.project,fullPrompt,session.thread,session.provider,session.model,effectiveEffort,turnOptions);}
@@ -3583,7 +3601,9 @@ async function cliTurn(participant, prompt, inputSeq){
       throw error;
     }
     recordTurnUsage(row.room,inputSeq,usagePhase,session.provider,session.model,result.usage,turnExtra(!result.issue,result.issue||null));
-    if(result.issue&&session.rollback_thread&&!result.id)rollbackFailedRotation(participant,row.room,session);
+    if(result.issue&&session.rollback_thread&&!result.id){
+      if(rollbackFailedRotation(participant,row.room,session))rolledBackThread=session.rollback_thread;
+    }
     if(!result.issue)result={...result,reply:foldRoomToolTags(participant,result.reply)};
     for(let step=0;!result.issue;step++){
       const call=parseTextTool(result.reply);
@@ -3741,7 +3761,7 @@ async function cliTurn(participant, prompt, inputSeq){
     run('UPDATE cli_sessions SET thread=?, last_cli_error=?, turns=turns+?, input_tokens=input_tokens+?, output_tokens=output_tokens+?, cost_usd=cost_usd+?, last_usage=?, policy_version=?'
       +(!result.issue&&(session.pending_handoff||session.rollback_thread)?', pending_handoff=NULL, rollback_thread=NULL, rollback_history_id=NULL':'')
       +' WHERE member=?',
-      result.id,result.issue?JSON.stringify(result.issue):null,result.usage?.turns||1,result.usage?.inputTokens||0,result.usage?.outputTokens||0,result.usage?.costUsd||0,JSON.stringify(result.usage||null),nextPolicyVersion,participant);
+      rolledBackThread||result.id,result.issue?JSON.stringify(result.issue):null,result.usage?.turns||1,result.usage?.inputTokens||0,result.usage?.outputTokens||0,result.usage?.costUsd||0,JSON.stringify(result.usage||null),nextPolicyVersion,participant);
     if(result.issue?.code==='auth_expired')openLoginTerminal(session.provider,session.project);
     if(session.provider==='codex')void refreshCodexLimits();
     if(row.state==='starting')run("UPDATE members SET state='approved' WHERE id=? AND state='starting'",participant);
@@ -3806,9 +3826,11 @@ async function cliTurn(participant, prompt, inputSeq){
       const pendingRot=pendingSessionRotations.get(participant);
       pendingSessionRotations.delete(participant);
       const hasPendingApproval=warmApprovals.has(participant)||[...approvals.values()].some(a=>a.member===participant);
-      const canRotate=Boolean(pendingRot)&&!result.issue&&!draining&&!stoppedForCli.has(participant)&&!questionResult.asked&&endTag!=='WAIT'&&!hasPendingApproval;
-      if(canRotate&&executeSessionRotation(participant,row,session,pendingRot,result.id)){
-        setImmediate(()=>void cliTurn(participant,'[Agent Room session-handoff] 새 세션으로 교체되었습니다. 이어받기 맥락을 바탕으로 중단 없이 작업을 이어가세요.',inputSeq));
+      const isPaused=Boolean(one('SELECT paused FROM members WHERE id=?',participant)?.paused);
+      const isRetracted=Boolean(inputSeq&&one('SELECT retracted FROM messages WHERE seq=?',inputSeq)?.retracted);
+      const canRotate=Boolean(pendingRot)&&!result.issue&&!draining&&!stoppedForCli.has(participant)&&!questionResult.asked&&endTag!=='WAIT'&&!hasPendingApproval&&!isPaused&&!isRetracted;
+      if(canRotate&&requestSessionRotationApproval(participant,row,session,pendingRot,result.id,inputSeq)){
+        if(inputSeq)run("UPDATE deliveries SET state='answered' WHERE seq=? AND member=?",inputSeq,participant);
         return;
       }
       if(shouldNudge){
@@ -3820,15 +3842,16 @@ async function cliTurn(participant, prompt, inputSeq){
     }
     const pendingSilentRot=pendingSessionRotations.get(participant);
     pendingSessionRotations.delete(participant);
+    const hasPendingApprovalSilent=warmApprovals.has(participant)||[...approvals.values()].some(a=>a.member===participant);
+    const isPausedSilent=Boolean(one('SELECT paused FROM members WHERE id=?',participant)?.paused);
+    const isRetractedSilent=Boolean(inputSeq&&one('SELECT retracted FROM messages WHERE seq=?',inputSeq)?.retracted);
+    const canSilentRotate=Boolean(pendingSilentRot)&&!result.issue&&!draining&&!stoppedForCli.has(participant)&&!questionResult.asked&&endTag!=='WAIT'&&!hasPendingApprovalSilent&&!isPausedSilent&&!isRetractedSilent;
+    if(canSilentRotate&&requestSessionRotationApproval(participant,row,session,pendingSilentRot,result.id,inputSeq)){
+      if(inputSeq)run("UPDATE deliveries SET state='answered' WHERE seq=? AND member=?",inputSeq,participant);
+      return;
+    }
     const interimDelivered=silent&&jobId&&one('SELECT 1 FROM messages WHERE room=? AND author=? AND retracted=0 AND request GLOB ? LIMIT 1',row.room,participant,interimPrefix+'*');
     if(inputSeq)run('UPDATE deliveries SET state=? WHERE seq=? AND member=?',result.issue?'failed':silent&&!interimDelivered&&!questionResult.asked?'no_reply':'answered',inputSeq,participant);
-    const hasPendingApprovalSilent=warmApprovals.has(participant)||[...approvals.values()].some(a=>a.member===participant);
-    if(pendingSilentRot&&!result.issue&&!draining&&!stoppedForCli.has(participant)&&!questionResult.asked&&endTag!=='WAIT'&&!hasPendingApprovalSilent){
-      if(executeSessionRotation(participant,row,session,pendingSilentRot,result.id)){
-        setImmediate(()=>void cliTurn(participant,'[Agent Room session-handoff] 새 세션으로 교체되었습니다. 이어받기 맥락을 바탕으로 중단 없이 작업을 이어가세요.',inputSeq));
-        return;
-      }
-    }
     if(!result.issue&&usedTempEffort&&!effortChangedInTurn){
       if(usedTempScope==='next_turn'||(usedTempScope==='until_done'&&endTag!=='CONTINUE')){
         run('UPDATE cli_sessions SET temp_effort=NULL,temp_effort_reason=NULL,temp_effort_scope=NULL WHERE member=? AND temp_effort=?',participant,usedTempEffort);
@@ -4424,7 +4447,9 @@ const handoff=createHandoff({db,all,one,run,member,checkEditor:assertMeshEditor,
 }});
 function resolveAgentQuestion(action,{id,room,answer},source=null){
   if(action==='dismiss_question'){
+    const rotQ=String(id||'').startsWith('rot:')?one('SELECT member,room FROM agent_questions WHERE id=? AND answered IS NULL',id):null;
     run('UPDATE agent_questions SET answered=? WHERE id=? AND answered IS NULL AND (? IS NULL OR room=?)',new Date().toISOString(),id,room??null,room??null);
+    if(rotQ)run("UPDATE cli_sessions SET pending_handoff=NULL WHERE member=? AND pending_handoff LIKE '%\"awaiting_approval\"%'",rotQ.member);
     notifyStateChange();
     return {ok:true};
   }
@@ -4432,6 +4457,28 @@ function resolveAgentQuestion(action,{id,room,answer},source=null){
   const question=one("SELECT q.* FROM agent_questions q JOIN members m ON m.id=q.member AND m.room=q.room JOIN rooms r ON r.id=q.room WHERE q.id=? AND q.answered IS NULL AND m.state='approved'",id);
   if(!question||(room&&room!==question.room))throw Error('이미 답변했거나 답변할 질문을 찾을 수 없어요.');
   if(typeof answer!=='string'||!answer.trim()||answer.length>8000)throw Error('답변을 1~8000자로 입력해 주세요.');
+  if(String(question.id).startsWith('rot:')){
+    const ans=answer.trim();
+    const approved=/^(?:승인|예$|o\b|yes\b|approve)/i.test(ans);
+    const session=one('SELECT * FROM cli_sessions WHERE member=?',question.member);
+    let pending=null;try{pending=JSON.parse(session?.pending_handoff||'null');}catch{}
+    const now=new Date().toISOString();
+    run('UPDATE agent_questions SET answered=? WHERE id=?',now,question.id);
+    if(approved&&session&&pending?.status==='awaiting_approval'&&(session.thread||pending.fromThread)){
+      if(executeSessionRotation(question.member,{room:question.room},session,pending,session.thread||pending.fromThread)){
+        const human='human:'+question.room;
+        run("INSERT OR IGNORE INTO members(id,room,name,state) VALUES(?,?,?,'human')",human,question.room,'나');
+        storeMessage(question.room,question.member,'세션 교체 승인을 받아 새 세션으로 이어갈게요.',pending.inputSeq||null,null,'rot-ok:'+randomUUID());
+        setImmediate(()=>void cliTurn(question.member,'[Agent Room session-handoff] 사용자가 세션 교체를 승인했습니다. 이어받기 맥락을 바탕으로 중단 없이 작업을 이어가세요.',pending.inputSeq||null));
+        notifyStateChange();
+        return {ok:true,approved:true};
+      }
+    }
+    run('UPDATE cli_sessions SET pending_handoff=NULL WHERE member=?',question.member);
+    storeMessage(question.room,question.member,'세션 교체가 거절되어 현재 세션을 유지합니다.',pending?.inputSeq||null,null,'rot-deny:'+randomUUID());
+    notifyStateChange();
+    return {ok:true,approved:false};
+  }
   db.exec('BEGIN');
   try{
     const human='human:'+question.room;

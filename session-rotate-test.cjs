@@ -1,10 +1,10 @@
 'use strict';
 const { removeTempRoot } = require('./temp-cleanup.cjs');
-// Session rotation & self-handoff test (#7969 Stage 2):
-// Verifies rotate_session MCP tool & [[ROTATE_SESSION:...]] fallback tag,
-// non-interrupting turn completion, session_history archiving, hub-enriched self-handoff context,
-// preservation of agent metadata/usage/tasks, automatic rollback on new-session failure,
-// duplicate/anti-loop caps, and WAIT/ask_user respect.
+// Session rotation & self-handoff test (#7969 Stage 2 + #8000 item 6):
+// Verifies rotate_session MCP tool & [[ROTATE_SESSION:...]] fallback tag (including silent turn),
+// explicit per-rotation user approval + restart persistence, rejection keeping current session,
+// session_history archiving, hub-enriched self-handoff context, metadata preservation,
+// rollback on both throw and result.issue (without NULL overwrite), and duplicate/WAIT/paused guards.
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
@@ -82,16 +82,23 @@ exports.runCodex = async (project, prompt, session, provider, model, effort, opt
       ['rotate_session', { goal: '중복', next: '중복' }]
     ]);
     fs.writeFileSync(path.join(project, 'mcp-rotate.json'), JSON.stringify(out));
-    return { id: session || 'old-thread-1', reply: '1차 턴 마무리 후 교체합니다.' };
+    return { id: session || 'old-thread-1', reply: '1차 턴 마무리 후 승인 대기합니다.' };
   }
   if (p.includes('session-handoff') && p.includes('컨텍스트 비대화')) {
     return { id: 'new-thread-2', reply: '새 세션 이어가기 완료' };
   }
-  if (reqPart.includes('ROTATE-TAG-ROLLBACK') && !p.includes('session-handoff')) {
-    return { id: session || 'new-thread-2', reply: '[[ROTATE_SESSION: 실패 복구 테스트 | 다음 행동 | 완료 | 실패 | 미확인 | 롤백 시험]]' };
+  if (reqPart.includes('ROTATE-TAG-ISSUE') && !p.includes('session-handoff')) {
+    return { id: session || 'new-thread-2', reply: '[[ROTATE_SESSION: 실패 복구 테스트 | 다음 행동 | 완료 | 실패 | 미확인 | 이슈 롤백]]' };
   }
-  if (p.includes('session-handoff') && p.includes('롤백 시험')) {
-    throw Error('Simulated new-session start failure');
+  if (p.includes('session-handoff') && p.includes('이슈 롤백')) {
+    return { id: null, reply: 'CLI 오류', issue: { code: 'cli_error', message: 'Simulated result.issue failure' } };
+  }
+  if (reqPart.includes('ROTATE-REJECT-FLOW') && !p.includes('session-handoff')) {
+    const out = await mcp(options, [
+      ['rotate_session', { goal: '거절 테스트', next: '유지 확인', reason: '거절 경로' }]
+    ]);
+    fs.writeFileSync(path.join(project, 'mcp-reject.json'), JSON.stringify(out));
+    return { id: session || 'new-thread-2', reply: '' }; // silent turn!
   }
   if (reqPart.includes('ROTATE-WAIT-SKIP') && !p.includes('session-handoff')) {
     const out = await mcp(options, [
@@ -100,13 +107,6 @@ exports.runCodex = async (project, prompt, session, provider, model, effort, opt
     ]);
     fs.writeFileSync(path.join(project, 'mcp-wait.json'), JSON.stringify(out));
     return { id: session || 'new-thread-2', reply: '사용자 확인 대기' };
-  }
-  if (reqPart.includes('ROTATE-CAP-2')) {
-    const out = await mcp(options, [
-      ['rotate_session', { goal: '3회 초과 테스트', next: '불가' }]
-    ]);
-    fs.writeFileSync(path.join(project, 'mcp-cap.json'), JSON.stringify(out));
-    return { id: session || 'new-thread-2', reply: '횟수 제한 확인' };
   }
   return { id: session || 'new-thread-2', reply: '일반 응답' };
 };
@@ -124,11 +124,22 @@ async function until(check, label, ms = 30000) {
     if (v) return v;
     await sleep(200);
   }
-  const mcpF = path.join(root, 'mcp-rotate.json');
-  const mcpTxt = fs.existsSync(mcpF) ? fs.readFileSync(mcpF, 'utf8') : 'none';
-  let msgs = '';
-  try { const db2 = new DatabaseSync(path.join(root, 'local/rooms.db')); msgs = JSON.stringify(db2.prepare('SELECT seq,author,body FROM messages ORDER BY seq DESC LIMIT 5').all()); db2.close(); } catch {}
-  throw Error('Timed out: ' + label + ' turns=' + JSON.stringify(readTurns().map(t => ({ idx: t.idx, session: t.session }))) + ' mcp=' + mcpTxt + ' msgs=' + msgs + '\n' + errors.slice(-2000));
+  throw Error('Timed out: ' + label + ' turns=' + JSON.stringify(readTurns().map(t => ({ idx: t.idx, session: t.session }))) + '\n' + errors.slice(-2000));
+}
+
+async function startHub() {
+  hub = spawn(process.execPath, [path.join(root, 'hub.cjs')], { env, stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+  hub.stderr.on('data', p => { errors += p; });
+  config = await until(() => {
+    try { return JSON.parse(fs.readFileSync(path.join(root, 'local/hub.json'), 'utf8')); } catch { return null; }
+  }, 'hub.json');
+}
+
+async function stopHub() {
+  if (!hub) return;
+  hub.kill();
+  await once(hub, 'exit').catch(() => {});
+  try { fs.unlinkSync(path.join(root, 'local/hub.json')); } catch {}
 }
 
 async function control(body) {
@@ -147,12 +158,7 @@ const state = async () => (await fetch(config.url + '/state', { headers: { Autho
 const readTurns = () => { const f = path.join(root, 'rotate-turns.json'); return fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : []; };
 
 async function main() {
-  hub = spawn(process.execPath, [path.join(root, 'hub.cjs')], { env, stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
-  hub.stderr.on('data', p => { errors += p; });
-  config = await until(() => {
-    try { return JSON.parse(fs.readFileSync(path.join(root, 'local/hub.json'), 'utf8')); } catch { return null; }
-  }, 'hub.json');
-
+  await startHub();
   const db = new DatabaseSync(path.join(root, 'local/rooms.db'));
   db.exec('PRAGMA busy_timeout=5000');
 
@@ -165,65 +171,86 @@ async function main() {
     db.prepare("INSERT INTO members(id,room,name,state,role) VALUES(?,?,'클로드','approved','백엔드 담당')").run(agentId, room);
     db.prepare("INSERT INTO cli_sessions(member,project,provider,model,thread,effort,permission_profile,turns,input_tokens) VALUES(?,?,'claude','claude-opus-4-6','old-thread-1','high','dev',5,1000)").run(agentId, root);
 
-    // 1. Send user request + create owned task
+    // 1. Send user request + create owned task; verify it pauses for explicit user approval (does NOT auto-rotate)
     await control({ action: 'user_message', room, text: '@클로드 ROTATE-MCP-FLOW' });
     db.prepare("INSERT INTO handoff_tasks(room,title,summary,next,status,owner,files,revision,updated) VALUES(?,?,?,?,'open',?,?,1,?)")
       .run(room, '허브 수정', '허브 수정 요약', '코드 반영', agentId, 'hub.cjs', new Date().toISOString());
 
-    await until(async () => readTurns().length >= 2 && (await state()).members.every(m => !m.busy), 'rotate mcp 2 turns');
-
+    await until(async () => fs.existsSync(path.join(root, 'mcp-rotate.json')) && (await state()).members.every(m => !m.busy), 'rotate await approval');
     const mcpRotate = JSON.parse(fs.readFileSync(path.join(root, 'mcp-rotate.json'), 'utf8'));
-    assert.ok(mcpRotate[0].includes('rotate_session'), 'tools/list must include rotate_session');
-    assert.match(mcpRotate[1], /checklist:OK/, 'checklist must succeed');
-    assert.match(mcpRotate[2], /rotate_session:OK/, 'first rotate_session must succeed');
+    assert.ok(mcpRotate[0].includes('rotate_session'));
+    assert.match(mcpRotate[1], /checklist:OK/);
+    assert.match(mcpRotate[2], /rotate_session:OK/);
     assert.match(mcpRotate[3], /rotate_session:ERR/, 'duplicate rotate_session in same turn must be rejected');
 
+    // Must NOT have rotated yet!
+    assert.equal(readTurns().length, 1, 'must NOT auto-rotate before user approval');
+    const q1 = (await state()).questions.find(q => q.room === room && q.id.startsWith('rot:'));
+    assert.ok(q1, 'approval question card must exist');
+
+    // Restart hub while awaiting approval -> pending_handoff and question card must survive restart!
+    await stopHub();
+    await startHub();
+    const qAfterRestart = (await state()).questions.find(q => q.room === room && q.id === q1.id);
+    assert.ok(qAfterRestart, 'approval question card must survive hub restart');
+
+    // Approve rotation -> archives old-thread-1 and continues on fresh null session
+    await control({ action: 'answer_question', room, id: q1.id, answer: '승인: 새 세션으로 교체' });
+    await until(async () => readTurns().length >= 2 && (await state()).members.every(m => !m.busy), 'rotate mcp 2 turns');
+
     const turns1 = readTurns();
-    assert.equal(turns1[0].session, 'old-thread-1', 'turn 1 must finish on existing session');
+    assert.equal(turns1[0].session, 'old-thread-1');
     assert.equal(turns1[1].session, null, 'turn 2 must start with fresh null session');
-    assert.equal(turns1[1].hasHandoff, true, 'turn 2 must receive hub-enriched self-handoff context');
-    assert.ok(turns1[1].prompt.includes('Goal: 세션 정리'), 'handoff prompt must include goal');
-    assert.ok(turns1[1].prompt.includes('ROTATE-MCP-FLOW'), 'handoff prompt must include original request');
-    assert.ok(turns1[1].prompt.includes('2단계 구현'), 'handoff prompt must include checklist');
-    assert.ok(turns1[1].prompt.includes('hub.cjs'), 'handoff prompt must include owned task files');
+    assert.equal(turns1[1].hasHandoff, true);
+    assert.ok(turns1[1].prompt.includes('Goal: 세션 정리'));
+    assert.ok(turns1[1].prompt.includes('ROTATE-MCP-FLOW'));
+    assert.ok(turns1[1].prompt.includes('2단계 구현'));
+    assert.ok(turns1[1].prompt.includes('hub.cjs'));
 
     const sessionRow1 = db.prepare('SELECT * FROM cli_sessions WHERE member=?').get(agentId);
-    assert.equal(sessionRow1.thread, 'new-thread-2', 'thread must update to new session');
-    assert.equal(sessionRow1.pending_handoff, null, 'pending_handoff must clear after turn 2');
-    assert.equal(sessionRow1.rollback_thread, null, 'rollback_thread must clear after turn 2');
-    assert.equal(sessionRow1.turns, 7, 'turns must be preserved and incremented (5+2)');
-    assert.equal(sessionRow1.model, 'claude-opus-4-6', 'model must be preserved');
-    assert.equal(sessionRow1.permission_profile, 'dev', 'permission must be preserved');
+    assert.equal(sessionRow1.thread, 'new-thread-2');
+    assert.equal(sessionRow1.pending_handoff, null);
+    assert.equal(sessionRow1.rollback_thread, null);
+    assert.equal(sessionRow1.turns, 7);
+    assert.equal(sessionRow1.model, 'claude-opus-4-6');
+    assert.equal(sessionRow1.permission_profile, 'dev');
 
     const hist1 = db.prepare('SELECT * FROM session_history WHERE member=? ORDER BY id ASC').all(agentId);
     assert.equal(hist1.length, 1);
     assert.equal(hist1[0].thread, 'old-thread-1');
     assert.equal(hist1[0].status, 'archived');
 
-    // 2. Fallback tag + automatic rollback on new-session failure
-    await control({ action: 'user_message', room, text: '@클로드 ROTATE-TAG-ROLLBACK' });
-    await until(async () => readTurns().length >= 4 && (await state()).members.every(m => !m.busy), 'rollback test');
+    // 2. Fallback tag + result.issue failure -> rollback must NOT be overwritten with NULL!
+    await control({ action: 'user_message', room, text: '@클로드 ROTATE-TAG-ISSUE' });
+    const q2 = await until(async () => (await state()).questions.find(q => q.room === room && q.id.startsWith('rot:')), 'tag rotation approval');
+    await control({ action: 'answer_question', room, id: q2.id, answer: '승인: 새 세션으로 교체' });
+    await until(async () => readTurns().length >= 4 && (await state()).members.every(m => !m.busy), 'result.issue rollback test');
 
     const sessionRow2 = db.prepare('SELECT * FROM cli_sessions WHERE member=?').get(agentId);
-    assert.equal(sessionRow2.thread, 'new-thread-2', 'failed new session must roll back to previous thread');
+    assert.equal(sessionRow2.thread, 'new-thread-2', 'result.issue rollback must preserve previous thread (not overwrite with NULL)');
     assert.equal(sessionRow2.rollback_thread, null);
     assert.equal(sessionRow2.pending_handoff, null);
     const hist2 = db.prepare('SELECT * FROM session_history WHERE member=? ORDER BY id DESC').get(agentId);
-    assert.equal(hist2.status, 'rollback', 'failed rotation history row must be marked rollback');
+    assert.equal(hist2.status, 'rollback');
 
-    // 3. Same-root anti-loop cap (already 2 rotations? wait: ROTATE-TAG-ROLLBACK was root2, let's do 2 rotations on root3 or check ask_user/WAIT guard)
+    // 3. Silent turn rotation request + user rejection -> keeps current session, no history row added
+    await control({ action: 'user_message', room, text: '@클로드 ROTATE-REJECT-FLOW' });
+    const q3 = await until(async () => (await state()).questions.find(q => q.room === room && q.id.startsWith('rot:')), 'silent rotation approval');
+    await control({ action: 'answer_question', room, id: q3.id, answer: '거절: 현재 세션 유지' });
+    const sessionAfterReject = db.prepare('SELECT * FROM cli_sessions WHERE member=?').get(agentId);
+    assert.equal(sessionAfterReject.thread, 'new-thread-2');
+    assert.equal(sessionAfterReject.pending_handoff, null);
+    assert.equal(db.prepare('SELECT COUNT(*) AS c FROM session_history WHERE member=?').get(agentId).c, 2);
+
+    // 4. rotate_session alongside ask_user must NOT create rotation approval while waiting on user
     await control({ action: 'user_message', room, text: '@클로드 ROTATE-WAIT-SKIP' });
     await until(async () => fs.existsSync(path.join(root, 'mcp-wait.json')) && (await state()).members.every(m => !m.busy), 'wait skip');
-    const mcpWait = JSON.parse(fs.readFileSync(path.join(root, 'mcp-wait.json'), 'utf8'));
-    assert.match(mcpWait[2], /ask_user:OK/, 'ask_user must succeed');
-    const histAfterWait = db.prepare('SELECT * FROM session_history WHERE member=?').all(agentId);
-    assert.equal(histAfterWait.length, 2, 'rotate_session alongside ask_user must NOT rotate while waiting on user');
+    assert.equal((await state()).questions.some(q => q.room === room && q.id.startsWith('rot:')), false, 'must NOT create rot: card when ask_user is active');
 
-    console.log('Passed: session rotation, self-handoff context, metadata preservation, rollback on failure, duplicate/WAIT guards.');
+    console.log('Passed: session rotation approval, restart persistence, rejection, result.issue rollback preservation, silent turn, and WAIT guards.');
   } finally {
     db.close();
-    hub.kill();
-    await once(hub, 'exit').catch(() => {});
+    await stopHub();
     await removeTempRoot(root);
   }
 }

@@ -526,9 +526,9 @@ stateDiagram-v2
 
 ## 세션 교체 및 자기 인계
 - 에이전트는 `room` MCP 도구 `rotate_session(goal, next, done?, failed?, open?, reason?)` 또는 폴백 태그 `[[ROTATE_SESSION: ...]]`로 현재 턴이 정상 종료된 뒤 세션을 교체하고 자기 인계로 작업을 자동 이어갈 수 있습니다.
-- 진행 중인 턴이나 호스트를 중간에 끊지 않으며, 턴 종료 시 기존 `thread`를 `session_history` 테이블에 보관(`archived`)한 뒤 `cli_sessions.thread`를 비우고(`NULL`) `policy_version=0`으로 초기화해 새 세션 첫 턴에서 전체 규칙과 허브가 보완한 자기 인계 맥락(원래 사용자 요청, 작업 단위·체크리스트, 담당 작업·파일, 최신 사용자 지시)을 함께 전달합니다.
-- 에이전트 ID·모델·역할·권한·작업 책임·사용량 누적·대화 기록은 그대로 유지되며, 새 세션 생성이 실패하면 `rollback_thread`로 자동 복귀(`status='rollback'`)합니다.
-- 중복 요청, 동일 요청 2회 초과 교체, 활성 세션 없음(`thread=NULL`), 사용자 중지(`stoppedForCli`)·질문/대기(`WAIT`)·승인 대기 중에는 교체를 막아 루프와 사용자 방해를 방지합니다. 검사: `session-rotate-test.cjs`.
+- **매번 사용자 명시 승인(#8000):** 턴이 끝나면 바로 세션을 바꾸지 않고 `cli_sessions.pending_handoff`(`status='awaiting_approval'`)와 `agent_questions`(`rot:...`) 승인 카드를 DB에 저장해 허브가 재시작되어도 승인 대기를 유지합니다. 사용자가 승인하면 기존 `thread`를 `session_history`(`archived`)에 보관하고 `cli_sessions.thread=NULL`, `policy_version=0`으로 초기화해 새 세션 첫 턴에서 전체 규칙과 허브가 보완한 자기 인계 맥락(원래 사용자 요청, 작업 단위·체크리스트, 담당 작업·파일, 최신 사용자 지시)을 전달합니다. 거절·닫기 시 `pending_handoff`만 비우고 기존 세션을 유지합니다.
+- 에이전트 ID·모델·역할·권한·작업 책임·사용량 누적·대화 기록은 그대로 유지되며, 새 세션 시작이 예외 또는 `result.issue`로 실패하면 `rollback_thread`로 자동 복귀(`status='rollback'`, `thread` 덮어쓰기 방지)합니다.
+- 중복 요청, 동일 요청 2회 초과 교체, 활성 세션 없음(`thread=NULL`), 사용자 중지(`stoppedForCli`)·일시정지(`paused`)·메시지 회수(`retracted`)·질문/대기(`WAIT`)·승인 대기 중에는 교체를 막아 루프와 사용자 방해를 방지합니다. 검사: `session-rotate-test.cjs`.
 
 ## 변경 기록
 
