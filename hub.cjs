@@ -1428,7 +1428,7 @@ async function planReplies(plan){
           judgementModeLine,
           judgeData(newMessages)
         ].join('\n');
-        const rulesKey=createHash('sha1').update(customRules).digest('hex').slice(0,12);
+        const rulesKey=createHash('sha1').update(customRules+'\n'+(execSupId||'')+':'+(decLeadId||'')).digest('hex').slice(0,12);
         const judgeStarted=Date.now();
         const primaryProvider=judge?.judge_provider||'codex';
         // 쉬는 시간은 방+판정 회사 단위: 사용자가 판정 모델을 다른 회사로 바꾸면 즉시 새 모델로 판정한다.
@@ -2514,7 +2514,8 @@ function runRoomTool({turn,name,args={}}){
           child=one("SELECT id,name FROM members WHERE room=? AND state='approved' AND paused=0 AND id<>? AND (name=? OR id=?)",room,participant,wanted,wanted);
         }
         if(!child){
-          const peerMatch=one("SELECT id,name FROM members WHERE room=? AND state='approved' AND id<>? AND (name=? OR id=?)",room,participant,wanted,wanted);
+          const peerMatch=one("SELECT id,name,paused FROM members WHERE room=? AND state='approved' AND id<>? AND (name=? OR id=?)",room,participant,wanted,wanted);
+          if(peerMatch&&isExecSup&&peerMatch.paused)return {ok:false,error:`${peerMatch.name}은(는) 일시정지 상태여서 위임할 수 없어요.`};
           if(peerMatch)return {ok:false,relation:'independent_peer',error:`${peerMatch.name}은(는) 독립 동료이므로 일반 에이전트가 delegate할 수 없어요.`,alternatives:['call_agent(mode:"call")','call_agent(mode:"after")','[[HANDOFF_OFFER:id:'+peerMatch.name+']]']};
           return {ok:false,error:'No resident subagent of yours with that name.'};
         }
