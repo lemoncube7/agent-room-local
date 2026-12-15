@@ -207,6 +207,7 @@
     - 이전 메시지 조회는 `before=<seq>&limit=60` 페이지 조회(`loadOlderMessages`)로 전환해 5,000개 상한 없이 과거 메시지 끝까지 읽는다.
     - 진행 중 회의/조율은 `#coord-bar`에서 즉시 엎기(`stop_coordination`) 또는 참여자·모드 재구성(`reconfigure_coordination`)이 가능하다.
     - `work-insights.cjs` 기반 요청별 `진행 과정`(타임라인 + 에이전트별 변경·검증 결과), `모델 효율`, `멈춘 작업 진단` 창을 PC 화면에 추가했다.
+    - **모델 효율 통계 (#7838):** 턴마다 실제로 돈 모델·effort·성공 여부·걸린 시간을 `turn_usage`(`member`·`effort`·`ok`·`duration_ms`·`code`)에 적고, 그것만으로 센다. 예전에는 전달 기록을 에이전트의 지금 모델로 묶어서, 모델을 바꾸면 과거 기록이 새 모델에 섞였다. 교차 검토 통과율은 그 작업에서 작성자가 쓴 모델로, 재작업은 `revision` 턴 수로 센다. 칸 추가 전 기록은 턴 수에만 들어가고 성공·실패에는 넣지 않는다. 시험: `model-stats-test.cjs`.
 - 검사: `state-size-test.cjs`.
 
 
