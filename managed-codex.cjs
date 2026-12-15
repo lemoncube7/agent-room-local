@@ -58,6 +58,58 @@ function recordToolStat(target, name, { calls = 0, errors = 0, inputChars = 0, o
   row.outputChars += outputChars;
   row.estTokens = Math.round((row.inputChars + row.outputChars) / 4);
 }
+const agyCumulativeUsage = new Map();
+function applyAgyCumulativeDelta(sessionId, usage) {
+  if (!usage || typeof usage !== 'object') return usage;
+  const cur = {
+    inputTokens: Math.max(0, Number(usage.inputTokens) || 0),
+    cachedInputTokens: Math.max(0, Number(usage.cachedInputTokens) || 0),
+    cacheCreationInputTokens: Math.max(0, Number(usage.cacheCreationInputTokens) || 0),
+    uncachedInputTokens: Math.max(0, Number(usage.uncachedInputTokens) || 0),
+    outputTokens: Math.max(0, Number(usage.outputTokens) || 0),
+    costUsd: Math.max(0, Number(usage.costUsd) || 0)
+  };
+  cur.cachedInputTokens = Math.min(cur.cachedInputTokens, cur.inputTokens);
+  if (!sessionId) return { ...usage, ...cur };
+  const prev = agyCumulativeUsage.get(sessionId);
+  agyCumulativeUsage.set(sessionId, cur);
+  if (agyCumulativeUsage.size > 200) {
+    const firstKey = agyCumulativeUsage.keys().next().value;
+    if (firstKey) agyCumulativeUsage.delete(firstKey);
+  }
+  if (!prev || cur.inputTokens < prev.inputTokens || cur.outputTokens < prev.outputTokens) {
+    return { ...usage, ...cur };
+  }
+  const inputTokens = Math.max(0, cur.inputTokens - prev.inputTokens);
+  const cachedInputTokens = Math.min(inputTokens, Math.max(0, cur.cachedInputTokens - prev.cachedInputTokens));
+  const cacheCreationInputTokens = Math.min(inputTokens, Math.max(0, cur.cacheCreationInputTokens - prev.cacheCreationInputTokens));
+  const uncachedInputTokens = Math.max(0, cur.uncachedInputTokens - prev.uncachedInputTokens);
+  const outputTokens = Math.max(0, cur.outputTokens - prev.outputTokens);
+  const costUsd = Math.max(0, cur.costUsd - prev.costUsd);
+  return { ...usage, inputTokens, cachedInputTokens, cacheCreationInputTokens, uncachedInputTokens, outputTokens, costUsd };
+}
+const AGY_CONTROL_TAG_RE = /^\s*\[\[(?:ITEM|CHECKLIST|CLOSE|ARCH|DECISION|REVIEW|CALL|NEXT|FORWARD|AFTER|HANDOFF_[A-Z]+|DELEGATE|SPAWN|DONE|CONTINUE|WAIT|ROTATE_SESSION|EFFORT|IMPORTANT)(?::[^\r\n]*)?\]\]\s*$/i;
+function stripFlushedAgyInterims(reply, flushedInterims) {
+  let trimmed = String(reply || '').trim();
+  if (!trimmed || !Array.isArray(flushedInterims) || !flushedInterims.length) return trimmed;
+  const keptTags = [];
+  for (const sent of flushedInterims) {
+    if (!sent || !trimmed.startsWith(sent)) continue;
+    const rest = trimmed.slice(sent.length);
+    const cut = rest && !rest.startsWith('\n') && !rest.startsWith('\r') ? sent.lastIndexOf('\n') : sent.length;
+    if (cut <= 0) continue;
+    const removed = trimmed.slice(0, cut);
+    for (const line of removed.split(/\r?\n/)) {
+      if (AGY_CONTROL_TAG_RE.test(line)) keptTags.push(line.trim());
+    }
+    trimmed = trimmed.slice(cut).trim();
+  }
+  if (keptTags.length) {
+    const missing = keptTags.filter(t => !trimmed.includes(t));
+    if (missing.length) trimmed = (trimmed ? trimmed + '\n' : '') + missing.join('\n');
+  }
+  return trimmed;
+}
 function sumUsage(target,source,fallbackTurns=0){
   // Claude: input_tokens excludes cache reads/writes, so add them. Codex: input_tokens already includes
   // cached_input_tokens (a subset), so adding it again would double count.
@@ -565,7 +617,10 @@ function createStreamHost(provider,file,prefix,args,project,session,persistent=f
     clearInterval(turn.poller);clearInterval(turn.killer);
     for(const item of [turn.closingFile,turn.liveFile])if(item)fs.rmSync(item,{force:true});
     active=null;turnsCompleted++;
-    if(id&&turn.parts.length)turn.resolve({id,reply:mergeLiveReplies(turn.parts),usage:turn.usage});
+    if(id&&turn.parts.length){
+      const finalUsage=provider==='agy'?applyAgyCumulativeDelta(id,turn.usage):turn.usage;
+      turn.resolve({id,reply:mergeLiveReplies(turn.parts),usage:finalUsage});
+    }
     else turn.reject(turn.emptyAgy?emptyResponseError(provider,turnsCompleted):diagnoseCliFailure(provider,{code:0},stderr+turn.failure));
   };
   const failTurn=(turn,err)=>{
@@ -651,16 +706,13 @@ function createStreamHost(provider,file,prefix,args,project,session,persistent=f
         turn.done++;
         turn.postResultEvent=false;
         const res=(event.event==='result'&&event.result&&typeof event.result==='object')?event.result:event;
-        if(provider==='agy'){turn.usage.turns=0;turn.usage.inputTokens=0;turn.usage.outputTokens=0;turn.usage.costUsd=0;}
+        if(provider==='agy'){turn.usage.turns=0;turn.usage.inputTokens=0;turn.usage.outputTokens=0;turn.usage.costUsd=0;turn.usage.cachedInputTokens=0;turn.usage.cacheCreationInputTokens=0;turn.usage.uncachedInputTokens=0;}
         sumUsage(turn.usage,res.usage||res.token_usage||{total_cost_usd:res.total_cost_usd},provider==='agy'?(res.num_turns||turn.done):1);
         if(res.total_cost_usd&&!res.usage?.total_cost_usd)turn.usage.costUsd+=Number(res.total_cost_usd)||0;
         const ok=res.status?(res.status==='SUCCESS'||res.status==='success'):!res.is_error;
         let reply=res.response??res.result;
         if(provider==='agy'&&ok&&typeof reply==='string'&&turn.flushedInterims.length){
-          let trimmed=reply.trim();
-          for(const sent of turn.flushedInterims){
-            if(trimmed.startsWith(sent))trimmed=trimmed.slice(sent.length).trim();
-          }
+          const trimmed=stripFlushedAgyInterims(reply,turn.flushedInterims);
           if(trimmed)reply=trimmed;
         }
         if(ok&&typeof reply==='string'&&!reply.trim()&&provider==='agy'){
@@ -1512,4 +1564,4 @@ function discoverModels(project,provider){
   });
 }
 
-module.exports={_skipSleepGap:skipSleepGap,_buildStreamArgs:(...a)=>buildStreamArgs(...a),_createStreamHost:(...a)=>createStreamHost(...a),_createAcpHost:(...a)=>createAcpHost(...a),_setJudgeHostFactory:fn=>{judgeHostFactory=fn;},_setAgyJudgeCleaner:fn=>{agyJudgeCleaner=fn;},_setAgyJudgeCleanupReporter:fn=>{agyJudgeCleanupReporter=fn;},_judgeTuning:o=>{if(o.gapMs!==undefined)JUDGE_MAX_GAP_MS=o.gapMs;if(o.claudeReuse!==undefined)JUDGE_CLAUDE_REUSE=o.claudeReuse;},runCodex,runWarmTurn,prewarmJudge,runWarmJudge,invalidateWarm,invalidateWarmJudge,closeAllWarm,refreshCodexLimits,refreshAgyLimits,discoverModels,diagnoseCliFailure,cliCommand,sumUsage,parseCodex,recordToolStat};
+module.exports={_skipSleepGap:skipSleepGap,_buildStreamArgs:(...a)=>buildStreamArgs(...a),_createStreamHost:(...a)=>createStreamHost(...a),_createAcpHost:(...a)=>createAcpHost(...a),_setJudgeHostFactory:fn=>{judgeHostFactory=fn;},_setAgyJudgeCleaner:fn=>{agyJudgeCleaner=fn;},_setAgyJudgeCleanupReporter:fn=>{agyJudgeCleanupReporter=fn;},_judgeTuning:o=>{if(o.gapMs!==undefined)JUDGE_MAX_GAP_MS=o.gapMs;if(o.claudeReuse!==undefined)JUDGE_CLAUDE_REUSE=o.claudeReuse;},runCodex,runWarmTurn,prewarmJudge,runWarmJudge,invalidateWarm,invalidateWarmJudge,closeAllWarm,refreshCodexLimits,refreshAgyLimits,discoverModels,diagnoseCliFailure,cliCommand,sumUsage,parseCodex,recordToolStat,applyAgyCumulativeDelta,stripFlushedAgyInterims};

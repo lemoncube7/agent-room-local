@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { DatabaseSync } = require('node:sqlite');
-const { sumUsage, parseCodex, recordToolStat } = require('./managed-codex.cjs');
+const { sumUsage, parseCodex, recordToolStat, applyAgyCumulativeDelta, stripFlushedAgyInterims } = require('./managed-codex.cjs');
 const { modelEfficiency } = require('./work-insights.cjs');
 
 // 1. Claude-style sumUsage splits uncached, cache_read, cache_creation, and total input
@@ -89,4 +89,20 @@ assert.equal(sonnetRow.uncachedInputTokens, 1200);
 assert.equal(sonnetRow.measuredTurns, 1);
 assert.equal(agyRow.uncollectedTurns, 1);
 
-console.log('Passed: usage instrumentation (cache_creation, uncached_input, tool_stats, measured vs uncollected).');
+// 5) agy cumulative-to-delta usage & flushedInterim control-tag preservation
+const agyTurn1 = applyAgyCumulativeDelta('conv-1', { inputTokens: 100000, cachedInputTokens: 150000, cacheCreationInputTokens: 2000, uncachedInputTokens: 5000, outputTokens: 1200, costUsd: 0 });
+assert.equal(agyTurn1.inputTokens, 100000);
+assert.equal(agyTurn1.cachedInputTokens, 100000, 'cached must never exceed input');
+const agyTurn2 = applyAgyCumulativeDelta('conv-1', { inputTokens: 108500, cachedInputTokens: 107000, cacheCreationInputTokens: 2500, uncachedInputTokens: 6500, outputTokens: 1900, costUsd: 0 });
+assert.equal(agyTurn2.inputTokens, 8500, 'second turn on same agy session records delta, not cumulative');
+assert.equal(agyTurn2.cachedInputTokens, 7000);
+assert.equal(agyTurn2.outputTokens, 700);
+
+const fullAgyReply = '요약 본문\n[[ITEM: 2 done: 근거 2]]\n[[ITEM: 3 done: 아주 긴 근거 remote-site/smoke 통과]]\n[[CALL:수소 4]]\n[[DONE]]';
+const clippedInterim = fullAgyReply.slice(0, fullAgyReply.indexOf('smoke')); // mid-tag 4000-char style clip
+const preserved = stripFlushedAgyInterims(fullAgyReply, [clippedInterim]);
+assert.ok(preserved.includes('[[ITEM: 2 done: 근거 2]]'), 'control tag from flushed prefix must survive');
+assert.ok(preserved.includes('[[ITEM: 3 done: 아주 긴 근거 remote-site/smoke 통과]]'), 'mid-tag clipped line must survive intact');
+assert.ok(preserved.includes('[[CALL:수소 4]]'));
+
+console.log('Passed: usage instrumentation (cache_creation, uncached_input, tool_stats, measured vs uncollected, agy delta & interim tag safety).');

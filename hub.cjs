@@ -3065,7 +3065,7 @@ function storeInterim(jobId,author,room,sender,text,index,root=null,delegationId
     run("INSERT OR IGNORE INTO members(id,room,name,state) VALUES(?,?,?,'human')",notice,room,'중간 보고 알림');
     storeMessage(room,notice,'⚠ '+(sender||'에이전트')+'의 중간 보고에 있는 '+collected.ignored.map(kind=>'[['+kind+']]').join('·')+'는 실행되지 않습니다. 최종 답변에 다시 써 주세요. ([[CALL]]·[[SPAWN]]만 턴 끝에 실행됩니다)',root);
   }
-  text=stripNoReplyLines(supervise.applyTags(acceptDelegationLines(parseEndTag(placeAgentTags(asked.text,interimTags)).body,room,author,delegationId,root),room,author,root));
+  text=stripNoReplyLines(splitAgentTagLines(supervise.applyTags(acceptDelegationLines(parseEndTag(placeAgentTags(asked.text,interimTags)).body,room,author,delegationId,root),room,author,root),line=>/^\s*\[\[(?:CHECKLIST|ITEM|CLOSE|ARCH|DECISION|REVIEW):[\s\S]*?\]\]\s*$/i.test(line)).trim());
   // CALL만 있는 중간 보고도 호출은 전달해야 하므로 본문이 비면 짧은 표시를 넣는다.
   if(!text&&collected.calls.length)text='→ '+collected.calls.map(id=>one('SELECT name FROM members WHERE id=?',id)?.name||id).join(', ')+' 호출';
   if(!text&&!collected.spawns.length)return;
