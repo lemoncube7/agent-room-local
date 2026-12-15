@@ -1,7 +1,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const {DatabaseSync} = require('node:sqlite');
-const {cursor, applyPage, syncOnce, createClient, enqueue, flushOutbox} = require('./shared-sync.cjs');
+const {cursor, applyPage, syncOnce, createClient, enqueue, flushOutbox, flushOutboxIsolated} = require('./shared-sync.cjs');
 async function main() {
   const db = new DatabaseSync(':memory:');
   db.exec('CREATE TABLE shared_room_cursors(room TEXT PRIMARY KEY,cursor INTEGER NOT NULL DEFAULT 0); CREATE TABLE shared_room_events(room TEXT NOT NULL,seq INTEGER NOT NULL,event_id TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(room,seq),UNIQUE(room,event_id))');
@@ -31,7 +31,27 @@ async function main() {
   assert.equal(db.prepare('SELECT count(*) AS n FROM shared_room_outbox').get().n,1);
   await flushOutbox(db,'room','key',{send:async(room,key,body)=>{assert.deepEqual(body,message);return {event:{roomId:room,requestId:body.requestId}};}});
   assert.equal(db.prepare('SELECT count(*) AS n FROM shared_room_outbox').get().n,0);
+  // flushOutboxIsolated: permanent 4xx quarantines to shared_room_outbox_failed; transient 503 preserves order for remaining messages
+  enqueue(db,'room',{requestId:'bad-1',kind:'message',text:'too big'});
+  enqueue(db,'room',{requestId:'ok-1',kind:'message',text:'first'});
+  enqueue(db,'room',{requestId:'ok-2',kind:'message',text:'second'});
+  const iso1=await flushOutboxIsolated(db,'room','key',{send:async(room,_key,body)=>{
+    if(body.requestId==='bad-1')throw Object.assign(Error('payload invalid'),{status:400});
+    if(body.requestId==='ok-1')throw Object.assign(Error('unavailable'),{status:503});
+    return {event:{roomId:room,requestId:body.requestId}};
+  }});
+  assert.equal(iso1.sent,0);
+  assert.equal(iso1.skipped.length,1);
+  assert.equal(iso1.skipped[0].requestId,'bad-1');
+  assert.equal(iso1.lastError?.status,503);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM shared_room_outbox').get().n,2);
+  assert.equal(db.prepare('SELECT status,error FROM shared_room_outbox_failed WHERE request_id=?').get('bad-1')?.status,400);
+  const sentOrder=[];
+  const iso2=await flushOutboxIsolated(db,'room','key',{send:async(room,_key,body)=>{sentOrder.push(body.requestId);return {event:{roomId:room,requestId:body.requestId}};}});
+  assert.deepEqual(sentOrder,['ok-1','ok-2']);
+  assert.equal(iso2.sent,2);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM shared_room_outbox').get().n,0);
   db.close();
-  console.log('Passed: shared cursor, duplicate replay, rollback, room isolation and reconnect.');
+  console.log('Passed: shared cursor, duplicate replay, rollback, room isolation, reconnect and outbox quarantine.');
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

@@ -58,7 +58,14 @@ async function main() {
     assert.equal(done.length, 30, 'finished cards: the recent ones plus the newest up to 30, not all 65');
     for (let i = 0; i < 5; i++) assert.ok(done.some(t => t.title === 'recent-done-' + i), 'a card finished today is kept');
     assert.ok(done.every(t => t.next.length <= 401), 'a finished card only carries an instruction preview');
-    console.log('Passed: /state sends open cards whole and only recent finished cards as previews; relay_root lookups are indexed.');
+    const fullRaw = JSON.stringify(await state('?room=' + encodeURIComponent(room) + '&limit=20&logs=0'));
+    const briefState = await state('?room=' + encodeURIComponent(room) + '&limit=20&logs=0&ctx=0&brief=1');
+    const briefTasks = briefState.tasks.filter(t => t.room === room);
+    assert.equal(briefState.brief, true, 'brief=1 marks the compact response');
+    assert.equal(briefTasks.length, 6, 'brief=1 keeps open cards + <24h done cards and omits older done cards');
+    assert.ok(briefTasks.every(t => t.next === undefined), 'brief=1 omits heavy task instruction text');
+    assert.ok(JSON.stringify(briefState).length < fullRaw.length, 'brief=1 shrinks /state payload size');
+    console.log('Passed: /state sends open cards whole and only recent finished cards as previews; brief=1 drops closed details; relay_root lookups are indexed.');
   } finally {
     const closed = once(hub, 'exit'); hub.kill(); await closed;
     await sleep(500);

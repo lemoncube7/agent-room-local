@@ -197,5 +197,15 @@
 
 - **왜 (seq 7206):** 화면은 1.5초마다 `/state`를 받는데, 방 하나의 응답이 450KB였고 그중 150KB가 끝난 작업 카드(110개 중 108개)였다. 끝난 카드의 긴 지시문(`next`)이 대부분이었다.
 - **어떻게:** `hub.cjs`의 `tasksForState`가 열린 카드는 그대로 보내고, 끝난 카드는 24시간 안에 바뀐 것과 가장 최근 30개만 보낸다. 끝난 카드의 `title`·`next`·`done_when`은 앞 400자만 보낸다. 원격 중계(`remote-sync.cjs`)는 예전처럼 24시간 거름을 한 번 더 한다.
+- **방 전환 지연 개선 (`roomSnapshots`, `AbortController`, `brief=1`):**
+  - `index.html`은 `roomSnapshots` 맵(최근 15개 방)에 방별 스냅샷을 메모리에 캐시하고, 방 전환 시 `switchRoom`으로 이전 방 스냅샷(전역 방 목록·에이전트 바쁨/한도·질문·승인 상태는 최신값 유지)을 즉시 복원해 빈 화면·잘못된 초기 안내·중복 자가 진단 호출을 막는다. 처음 여는 미방문 방은 `loadingRoom`으로 "대화를 불러오는 중…"을 보여 준다.
+  - `refresh()`는 `AbortController`로 다른 방/더 보기/대화창 전환이 오면 진행 중이던 이전 `/state` 요청을 즉시 중단하며, 사용자 방 전환으로 중단된 요청은 오류·오프라인 배너로 처리하지 않는다.
+  - 일반 방 폴링은 `limit=chatLimit`(기본 60건)과 `&brief=1`을 사용해 `renderRoomJobs`에 필요한 요약 필드만 받고(오래된 완료 카드·협업 작업 상세 체크리스트·`taskCopies` 생략), `handoff-dialog`·`taskBoardDialog`를 열 때만 전체 필드를 다시 받는다. `writeSnapCache`는 120ms 디바운스로 프레임 렌더를 막지 않게 미룬다.
+  - `remote-site/page.html`도 방 클릭 시 `historyView`를 비우지 않고 `readCachedEvents(r.id)`를 먼저 그린 뒤 `refresh({abortPrevious:true})`로 이전 방 요청을 중단한다.
+  - **추가 반영 (#7801):**
+    - `brief=1` 상태에서 작업 위임(`renderHandoff`)·작업 보드(`renderTaskBoard`) 창을 열면 전체 응답이 오기 전까지 로딩 문구를 보이고 저장 버튼을 잠근다.
+    - 이전 메시지 조회는 `before=<seq>&limit=60` 페이지 조회(`loadOlderMessages`)로 전환해 5,000개 상한 없이 과거 메시지 끝까지 읽는다.
+    - 진행 중 회의/조율은 `#coord-bar`에서 즉시 엎기(`stop_coordination`) 또는 참여자·모드 재구성(`reconfigure_coordination`)이 가능하다.
+    - `work-insights.cjs` 기반 요청별 `진행 과정`(타임라인 + 에이전트별 변경·검증 결과), `모델 효율`, `멈춘 작업 진단` 창을 PC 화면에 추가했다.
 - 검사: `state-size-test.cjs`.
 

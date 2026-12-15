@@ -8,11 +8,34 @@ const local=path.join(__dirname,'local');
 const provider=process.argv[2];
 let thread=process.argv[3]||process.env.CODEX_THREAD_ID||'';
 const claude=provider==='claude';
-if(!['claude','codex','work','agy','approval','room','turn','host','say','watch'].includes(provider))throw Error('Specify claude, codex, work, or agy.');
+if(require.main===module&&!['claude','codex','work','agy','approval','room','turn','host','say','watch'].includes(provider))throw Error('Specify claude, codex, work, or agy.');
 // 상주 호스트 (v1.0.85, 사용자 요청 seq 5886~5893): Claude·Antigravity CLI를 켜 둔 채 허브 밖에서 산다.
 // 허브가 업데이트·재시작으로 꺼져도 이 프로세스와 CLI는 그대로라 진행 중인 턴이 끊기지 않는다.
 // 허브는 턴을 파일로 넘긴다: <hostDir>/queue/<순번> 안에 spool 작업 파일 경로를 적고, 결과는 작업의 resultFile로 받는다.
 // 오래 쉬거나(meta.idleMs) <hostDir>/retire가 생기면 CLI를 닫고 끝난다. 코드가 바뀐 새 허브는 쉬는 옛 호스트를 은퇴시키고 새로 띄운다.
+async function writeSpoolResult(resultFile,output){
+  const payload=JSON.stringify(output);
+  for(let attempt=0;attempt<3;attempt++){
+    try{
+      fs.writeFileSync(resultFile+'.tmp',payload);
+      fs.renameSync(resultFile+'.tmp',resultFile);
+      return;
+    }catch(err){
+      if(attempt<2&&(err.code==='EPERM'||err.code==='EBUSY'||err.code==='EACCES')){
+        await new Promise(r=>setTimeout(r,50*(attempt+1)));
+        continue;
+      }
+    }
+  }
+  fs.writeFileSync(resultFile,payload);
+  try{fs.rmSync(resultFile+'.tmp',{force:true});}catch{}
+}
+function logHostError(participant,jobPath,err){
+  try{
+    fs.mkdirSync(local,{recursive:true});
+    fs.appendFileSync(path.join(local,'host-errors.log'),JSON.stringify({at:new Date().toISOString(),participant,job:jobPath,error:err?.message||String(err)})+'\n');
+  }catch{}
+}
 async function runHost(hostDir){
   const managed=require('./managed-codex.cjs');
   const meta=JSON.parse(fs.readFileSync(path.join(hostDir,'meta.json'),'utf8'));
@@ -41,8 +64,9 @@ async function runHost(hostDir){
     if(!next)return;
     busy=true;
     const entry=path.join(queue,next);
+    let job=null;
     try{
-      const job=JSON.parse(fs.readFileSync(fs.readFileSync(entry,'utf8').trim(),'utf8'));
+      job=JSON.parse(fs.readFileSync(fs.readFileSync(entry,'utf8').trim(),'utf8'));
       if(job.pidFile)fs.writeFileSync(job.pidFile,String(process.pid));
       fs.rmSync(entry,{force:true});
       let output;
@@ -57,9 +81,15 @@ async function runHost(hostDir){
         const result=await runWarm(meta.participant,job.project,job.prompt,job.session,job.provider,job.model,job.effort,options);
         output={ok:true,result};
       }catch(error){output={ok:false,message:error.message,cliCode:error.cliCode,quotaResetAt:error.quotaResetAt};}
-      fs.writeFileSync(job.resultFile+'.tmp',JSON.stringify(output));
-      fs.renameSync(job.resultFile+'.tmp',job.resultFile);
-    }catch{try{fs.rmSync(entry,{force:true});}catch{}}
+      await writeSpoolResult(job.resultFile,output);
+    }catch(err){
+      logHostError(meta.participant,entry,err);
+      if(job?.resultFile){
+        try{await writeSpoolResult(job.resultFile,{ok:false,message:err?.message||'상주 호스트 결과 저장 실패'});}catch{}
+      }
+      if(job?.pidFile){try{fs.rmSync(job.pidFile,{force:true});}catch{}}
+      try{fs.rmSync(entry,{force:true});}catch{}
+    }
     busy=false;lastActive=Date.now();
   };
   setInterval(()=>{void tick();},200);
@@ -422,7 +452,9 @@ async function invoke(req){
     default: return emit({id:req.id,error:{code:-32601,message:'Method not found'}});
   }
 }
-if(provider==='say')void runSay().catch(error=>{console.error(error.message);process.exitCode=1;});
+if(require.main!==module){
+  module.exports={writeSpoolResult};
+}else if(provider==='say')void runSay().catch(error=>{console.error(error.message);process.exitCode=1;});
 else if(provider==='watch')void runWatch().catch(error=>{console.error(error.message);process.exitCode=1;});
 else if(provider==='turn')void runTurn(thread).catch(error=>{console.error(error.message);process.exitCode=1;});
 else if(provider==='host')void runHost(thread).catch(error=>{console.error(error.message);process.exitCode=1;});

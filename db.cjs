@@ -37,6 +37,7 @@ function initDb(rootDir) {
     CREATE TABLE IF NOT EXISTS shared_room_cursors(room TEXT PRIMARY KEY, cursor INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS shared_room_events(room TEXT NOT NULL, seq INTEGER NOT NULL, event_id TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(room,seq), UNIQUE(room,event_id));
     CREATE TABLE IF NOT EXISTS shared_room_outbox(room TEXT NOT NULL, request_id TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(room,request_id));
+    CREATE TABLE IF NOT EXISTS shared_room_outbox_failed(room TEXT NOT NULL, request_id TEXT NOT NULL, payload TEXT NOT NULL, status INTEGER, error TEXT NOT NULL, failed_at TEXT NOT NULL, PRIMARY KEY(room,request_id));
     CREATE TABLE IF NOT EXISTS rooms(id TEXT PRIMARY KEY,name TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS members(id TEXT PRIMARY KEY,room TEXT NOT NULL,name TEXT NOT NULL,state TEXT NOT NULL,since INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS messages(seq INTEGER PRIMARY KEY, room TEXT NOT NULL,author TEXT NOT NULL,request TEXT NOT NULL,body TEXT NOT NULL,created TEXT NOT NULL, UNIQUE(author,request));

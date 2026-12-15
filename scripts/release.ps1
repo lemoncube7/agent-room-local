@@ -69,7 +69,7 @@ $stage = Join-Path $env:TEMP ("agent-room-$tag-" + [guid]::NewGuid())
 $payload = Join-Path $stage 'Agent-Room'
 New-Item -ItemType Directory $stage | Out-Null
 New-Item -ItemType Directory $payload | Out-Null
-$files = 'hub.cjs', 'supervise-mode.cjs', 'remote-request-security.cjs', 'shared-sync.cjs','shared-route.cjs', 'shared-cutover.cjs','shared-direct.cjs','shared-tls.cjs','shared-tunnel.cjs','shared-cloudflared.cjs','shared-consensus.cjs','shared-replication.cjs','shared-permissions.cjs', 'cloudflare-setup.cjs', 'db.cjs', 'limits.cjs', 'context-clip.cjs', 'updater.cjs', 'bridge.cjs', 'codex-ipc.cjs', 'managed-codex.cjs', 'codex-app-server.cjs', 'cli-versions.cjs', 'index.html', 'setup.ps1', 'start.ps1', 'update.ps1', 'launcher.cs', 'build-exe.ps1', 'Agent Room.exe', 'agent-room.ico', 'webview2/Microsoft.Web.WebView2.Core.dll', 'webview2/Microsoft.Web.WebView2.WinForms.dll', 'webview2/WebView2Loader.dll', 'webview2/LICENSE-WebView2.txt', 'Start Agent Room.cmd', 'README.md', 'LICENSE', 'SECURITY.md','FEATURES.md', 'ARCHITECTURE.md', 'AGENTS.md', 'CLAUDE.md', 'CHANGELOG.md', 'VERSION', 'smoke-test.cjs', 'flow-regression-test.cjs', 'setup-check.cjs', 'setup-check-test.cjs', 'native-chat.ps1', 'remote-sync.cjs', 'REMOTE-SETUP.md', 'HANDOFF.md', 'bind-desktop.cjs', 'handoff.cjs', 'node-mesh.cjs', 'MULTI-NODE-DESIGN.md', 'remote-site/handler.mjs', 'remote-site/shared-room.mjs', 'remote-site/shared-witness.mjs', 'remote-site/page.jsx', 'remote-site/page.html', 'remote-site/pwa.mjs', 'remote-site/icons.mjs', 'remote-site/route.js', 'remote-site/schema.sql', 'remote-site/release.json', 'remote-site/0001_multiple_rooms.sql', 'remote-site/0002_remote_state.sql', 'remote-site/0003_remote_command_id.sql', 'remote-site/0004_multi_node.sql', 'remote-site/0005_web_push.sql', 'remote-site/0006_remote_source.sql', 'remote-site/0007_web_push_payload.sql', 'remote-site/smoke-test.mjs', 'remote-site/cloudflare/worker.mjs', 'remote-site/cloudflare/push.mjs', 'remote-site/cloudflare/push-payload.mjs', 'remote-site/cloudflare/wrangler.toml.example', 'remote-site/cloudflare/deploy.ps1', 'remote-site/cloudflare/README.md'
+$files = 'hub.cjs', 'supervise-mode.cjs', 'remote-request-security.cjs', 'shared-sync.cjs','shared-route.cjs', 'shared-cutover.cjs','shared-direct.cjs','shared-tls.cjs','shared-tunnel.cjs','shared-cloudflared.cjs','shared-consensus.cjs','shared-replication.cjs','shared-permissions.cjs', 'cloudflare-setup.cjs', 'db.cjs', 'limits.cjs', 'context-clip.cjs', 'updater.cjs', 'bridge.cjs', 'codex-ipc.cjs', 'managed-codex.cjs', 'codex-app-server.cjs', 'cli-versions.cjs', 'index.html', 'setup.ps1', 'start.ps1', 'update.ps1', 'launcher.cs', 'build-exe.ps1', 'Agent Room.exe', 'agent-room.ico', 'webview2/Microsoft.Web.WebView2.Core.dll', 'webview2/Microsoft.Web.WebView2.WinForms.dll', 'webview2/WebView2Loader.dll', 'webview2/LICENSE-WebView2.txt', 'Start Agent Room.cmd', 'README.md', 'LICENSE', 'SECURITY.md','FEATURES.md', 'ARCHITECTURE.md', 'AGENTS.md', 'CLAUDE.md', 'CHANGELOG.md', 'VERSION', 'smoke-test.cjs', 'flow-regression-test.cjs', 'setup-check.cjs', 'setup-check-test.cjs', 'native-chat.ps1', 'remote-sync.cjs', 'REMOTE-SETUP.md', 'HANDOFF.md', 'bind-desktop.cjs', 'handoff.cjs', 'work-insights.cjs', 'node-mesh.cjs', 'MULTI-NODE-DESIGN.md', 'remote-site/handler.mjs', 'remote-site/shared-room.mjs', 'remote-site/shared-witness.mjs', 'remote-site/page.jsx', 'remote-site/page.html', 'remote-site/pwa.mjs', 'remote-site/icons.mjs', 'remote-site/route.js', 'remote-site/schema.sql', 'remote-site/release.json', 'remote-site/0001_multiple_rooms.sql', 'remote-site/0002_remote_state.sql', 'remote-site/0003_remote_command_id.sql', 'remote-site/0004_multi_node.sql', 'remote-site/0005_web_push.sql', 'remote-site/0006_remote_source.sql', 'remote-site/0007_web_push_payload.sql', 'remote-site/smoke-test.mjs', 'remote-site/cloudflare/worker.mjs', 'remote-site/cloudflare/push.mjs', 'remote-site/cloudflare/push-payload.mjs', 'remote-site/cloudflare/wrangler.toml.example', 'remote-site/cloudflare/deploy.ps1', 'remote-site/cloudflare/README.md'
 $files += 'shared-direct-test.cjs'
 $files += 'shared-pull-ack-test.cjs'
 $files += 'job-flow-test.cjs'
@@ -104,6 +104,8 @@ $files += 'temp-cleanup.cjs'
 $files += 'plain-words-test.cjs'
 $files += 'usage-metrics-test.cjs'
 $files += 'cascade-strategy-test.cjs'
+$files += 'shared-sync-test.cjs'
+$files += 'insights-and-recovery-test.cjs'
 $sourceArchive = Join-Path $stage 'source.tar'
 $files += @(git -C $repo ls-tree -r --name-only $sha -- docs/architecture)
 $files += 'docs/improvement-map.md'
@@ -192,6 +194,10 @@ try {
     Check 'recent context and collaborative job completion'
     node supervise-mode-test.cjs
     Check 'supervised room structure'
+    node shared-sync-test.cjs
+    Check 'shared sync outbox quarantine test'
+    node insights-and-recovery-test.cjs
+    Check 'insights and recovery test'
     foreach ($script in 'setup.ps1','start.ps1','update.ps1','build-exe.ps1') {
         $tokens = $null
         $parseErrors = $null

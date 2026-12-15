@@ -48,14 +48,18 @@ function agentQuotaSummary(provider, model, limits) {
     pairs = Object.entries(raw);
   }
   const windows = {};
-  let min = null;
+  let min = null, anyUnknown = false, anyEstimated = false;
   const now = Date.now();
   for (const [k, w] of pairs) {
     if (!w || typeof w !== 'object') continue;
     const rawReset = w.resets_at ?? w.resetsAt;
     const ms = parseQuotaResetAt(rawReset);
     const expired = Number.isFinite(ms) && ms <= now;
-    const rem = expired ? 100 : Math.max(0, Math.min(100, Math.round(100 - (Number(w.utilization) || 0) * 100)));
+    const hasUtil = w.utilization !== null && w.utilization !== undefined && Number.isFinite(Number(w.utilization));
+    const rem = expired ? 100 : hasUtil ? Math.max(0, Math.min(100, Math.round(100 - Number(w.utilization) * 100))) : 100;
+    const source = !hasUtil && !expired ? 'unknown' : expired ? 'reset_estimated' : 'measured';
+    if (source === 'unknown') anyUnknown = true;
+    else if (source === 'reset_estimated') anyEstimated = true;
     let resetsIn;
     if (expired) resetsIn = 'reset';
     else if (Number.isFinite(ms) && ms > now) {
@@ -66,10 +70,11 @@ function agentQuotaSummary(provider, model, limits) {
           ? Math.floor(mins / 60) + 'h' + (mins % 60 ? mins % 60 + 'm' : '')
           : Math.floor(mins / 1440) + 'd' + Math.floor((mins % 1440) / 60) + 'h';
     }
-    windows[k] = { remaining: rem + '%', ...(resetsIn ? { resetsIn } : {}) };
+    windows[k] = { remaining: rem + '%', source, ...(resetsIn ? { resetsIn } : {}) };
     min = min === null ? rem : Math.min(min, rem);
   }
-  return min === null ? null : { minRemainingPct: min, windows };
+  const confidence = anyUnknown ? 'unknown' : anyEstimated ? 'estimated' : 'measured';
+  return min === null ? null : { minRemainingPct: min, confidence, windows };
 }
 
 function formatLimitsContext(localDir, limits = readLimits(localDir)) {

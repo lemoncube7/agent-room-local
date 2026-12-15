@@ -94,4 +94,30 @@ async function flushOutbox(db,room,key,client) {
   }
   return rows.length;
 }
-module.exports = {cursor, applyPage, syncOnce, createClient, enqueue, flushOutbox};
+async function flushOutboxIsolated(db,room,key,client) {
+  db.exec('CREATE TABLE IF NOT EXISTS shared_room_outbox_failed(room TEXT NOT NULL, request_id TEXT NOT NULL, payload TEXT NOT NULL, status INTEGER, error TEXT NOT NULL, failed_at TEXT NOT NULL, PRIMARY KEY(room,request_id))');
+  const rows=db.prepare('SELECT request_id,payload FROM shared_room_outbox WHERE room=? ORDER BY rowid').all(room);
+  let sent=0, lastError=null;
+  const skipped=[];
+  for(const row of rows) {
+    try{
+      const result=await client.send(room,key,JSON.parse(row.payload));
+      if(!result?.event || result.event.requestId!==row.request_id || result.event.roomId!==room) throw Error('Invalid shared send acknowledgement');
+      db.prepare('DELETE FROM shared_room_outbox WHERE room=? AND request_id=? AND payload=?').run(room,row.request_id,row.payload);
+      sent++;
+    }catch(err){
+      const perm4xx=err?.status>=400&&err.status<500&&err.status!==401&&err.status!==403&&err.status!==429;
+      if(perm4xx){
+        const reason=String(err.message||'HTTP '+err.status).slice(0,400);
+        db.prepare('INSERT OR REPLACE INTO shared_room_outbox_failed(room,request_id,payload,status,error,failed_at) VALUES(?,?,?,?,?,?)').run(room,row.request_id,row.payload,err.status,reason,new Date().toISOString());
+        db.prepare('DELETE FROM shared_room_outbox WHERE room=? AND request_id=? AND payload=?').run(room,row.request_id,row.payload);
+        skipped.push({requestId:row.request_id,status:err.status,message:reason});
+        continue;
+      }
+      lastError=err;
+      break;
+    }
+  }
+  return {sent,lastError,skipped};
+}
+module.exports = {cursor, applyPage, syncOnce, createClient, enqueue, flushOutbox, flushOutboxIsolated};
