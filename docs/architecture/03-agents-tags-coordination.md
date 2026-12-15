@@ -561,6 +561,11 @@ stateDiagram-v2
 - `handoff.cjs`는 `handoff_tasks.baseline_json`에 작업 생성·조율 시점의 `HEAD`·`staged`·`unstaged` 기준선을 기록하고, `hub.cjs` `cliTurn`은 같은 방 동료의 열린/검증 대기 작업과 담당 파일이 겹치면 턴 프롬프트에 충돌 경고를 표시합니다.
 - `bridge.cjs`·`hub.cjs`의 `check_git_scope` MCP 도구는 커밋 전 스테이징 목록을 기준선·동료 작업·담당 범위와 대조해 타인 변경이나 범위 밖 스테이징이 섞이면 `safeToCommit: false`로 커밋 보류 및 조율을 권고합니다. 검사: `git-guard-test.cjs`, `room-mcp-test.cjs`.
 
+## 단기 장기 문서 경로
+- `rooms.project_horizon` 컬럼(`'short'` | `'long'` | `NULL`)과 방 생성·방 설정 UI(`작업 기간` + `현재 문서 기록 경로 미리보기`)로 방 성격을 선택·전환합니다. 전환 시 기존 대화·방 ID·`dev`/`chat`·응답 방식·기존 문서는 덮어쓰거나 삭제하지 않고 보존하며, `short`→`long` 전환 시 없는 `ARCHITECTURE.md` 뼈대만 안전하게 초기화합니다(`NULL` 기존 방은 기존 동작 유지).
+- `resolveArchRoot(project)`가 `archRootFor`, `archDocFor`, `decisionDocPath`, `recordArchNote`, `recordDecision`, `decisionsBlock`의 단일 경로 기준입니다. 상위 폴더에 예전 양식 문서가 있어도 하위 정식 저장소(`docs/architecture/`)가 1곳이면 하위 저장소로 통일해 분산 기록을 막고, 하위 저장소가 2개 이상이라 모호하면 쓰기를 보류하고 `{ ambiguous: true, candidates }`를 반환합니다.
+- `recordDecision`은 `완료`/`대체` 시 기존 `예정`/`보류`/`방향성` 항목을 `## 끝난 것`(`[완료]`/`[대체됨]`)으로 정리하며, `decisionsBlock`은 `## 끝난 것`과 `[완료]`/`[대체됨]` 항목을 프롬프트에 재전달하지 않습니다. 검사: `project-horizon-arch-test.cjs`.
+
 ## 변경 기록
 
 - 2026-12-10 · **판정 AI의 작업 단위 초안** — 자동 순위 판정의 선택적 workItems로 공개 개발 요청의 체크리스트를 첫 턴 전에 연다. 참여 순위가 양수인 담당자만 제안할 수 있으며 배정·권한은 바꾸지 않는다. 첫 담당 턴에서 원문과 체크리스트를 대조하고, 근거가 비어 있는 완료는 카드에 별도 경고한다. (파일: hub.cjs, work-unit-test.cjs) · 요청 #6870

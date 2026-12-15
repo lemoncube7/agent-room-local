@@ -135,6 +135,7 @@ $files += 'role-separation-test.cjs'
 $files += 'work-integrity-test.cjs'
 $files += 'git-guard.cjs'
 $files += 'git-guard-test.cjs'
+$files += 'project-horizon-arch-test.cjs'
 $sourceArchive = Join-Path $stage 'source.tar'
 $files += @(git -C $repo ls-tree -r --name-only $sha -- docs/architecture)
 $files += 'docs/improvement-map.md'
@@ -252,6 +253,7 @@ try {
     RunTest 'exec_supervisor vs decision_lead separation and delegate/call_agent rules' 'node role-separation-test.cjs'
     RunTest 'work unit closing, alternate stall diagnosis, and impact-based cross-review' 'node work-integrity-test.cjs'
     RunTest 'parallel edit conflict warning and git commit scope guard' 'node git-guard-test.cjs'
+    RunTest 'project horizon, unified arch path, and finished decision filtering' 'node project-horizon-arch-test.cjs'
     foreach ($script in 'setup.ps1','start.ps1','update.ps1','build-exe.ps1') {
         $tokens = $null
         $parseErrors = $null
