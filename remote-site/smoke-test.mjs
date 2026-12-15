@@ -228,7 +228,7 @@ const hosted=(payload,signedIn=true,headers={origin},bearerVerified=false)=>hand
 const hostedList={action:'list',room:B};
 assert.equal((await hosted(hostedList,false)).status,403);
 assert.equal((await hosted(hostedList,true,{origin:'https://other.test'})).status,403);
-assert.deepEqual((await (await hosted(hostedList)).json()).points,[{seq:99,name:'Public author',text:'<script>future</script>\n[로컬 경로 또는 첨부 숨김]'}]);
+assert.deepEqual((await (await hosted(hostedList)).json()).points,[{seq:99,name:'Public author',text:'<script>future</script>\n<ATTACHMENT>'}]);
 assert.equal((await hosted({action:'create',room:B,mode:'fixed',through:97})).status,409);
 const hostedFixed=await (await hosted({action:'create',room:B,mode:'fixed',through:99,messages:[{seq:1,text:'client injection'}]})).json();
 const hostedLive=await (await hosted({action:'create',room:B,mode:'live'})).json();
@@ -238,6 +238,44 @@ assert.doesNotMatch(await (await publicView(hostedFixed.id)).text(),/New authori
 assert.match(await (await publicView(hostedLive.id)).text(),/New authorized message/);
 assert.equal((await hosted({action:'revoke',room:B,id:hostedFixed.id})).status,200);
 assert.equal((await publicView(hostedFixed.id)).status,404);
+// Share UX improvements (#8000 items 9-13): 12k+ length, inline path masking, md/json, summary, asc/desc paging, filters
+const longBody='앞부분 분석 '.repeat(1200)+'## 결론\n최종 결론 보존 확인 (커밋 a1b2c3d, v1.0.144)';
+const uxMessages=[
+  {seq:1,name:'나',text:'어',created:'2026-12-15T10:00:00Z'},
+  {seq:2,name:'수소 4',text:'E:\\agentroomfolder\\agent-room-release\\hub.cjs 5346행의 unitSupervisor를 확인했습니다. (C:\\Users\\USER\\private\\key.txt 참고)',created:'2026-12-15T10:05:00Z'},
+  {seq:3,name:'아스트라 6.3',text:longBody,created:'2026-12-15T10:10:00Z'},
+  {seq:4,name:'네온 4',text:'방향 결정: 세션 교체는 매번 사용자 승인을 거치기로 합의했습니다.',created:'2026-12-15T10:15:00Z'}
+];
+const uxShare=await (await shareCall({action:'create',room:B,mode:'fixed',through:4,messages:uxMessages})).json();
+const uxHtml=await (await publicView(uxShare.id)).text();
+assert.match(uxHtml,/최종 결론 보존 확인/);
+assert.match(uxHtml,/id="m-3"/);
+assert.match(uxHtml,/&lt;REPO&gt;\/hub\.cjs 5346행의 unitSupervisor를 확인했습니다\./);
+assert.doesNotMatch(uxHtml,/C:\\Users\\USER|agentroomfolder/);
+assert.match(uxHtml,/&gt;어&lt;|<p>어<\/p>/,'default view must keep short approval');
+const uxJsonRes=await handlePublicShare(new Request(origin+'/share/'+uxShare.id+'?format=json'),env);
+assert.equal(uxJsonRes.status,200);
+assert.match(uxJsonRes.headers.get('content-type'),/application\/json/);
+assert.match(uxJsonRes.headers.get('x-robots-tag'),/noindex/);
+const uxJson=await uxJsonRes.json();
+assert.equal(uxJson.summary.totalCount,4);
+assert.ok(uxJson.summary.commits.includes('a1b2c3d'));
+assert.ok(uxJson.summary.versions.includes('v1.0.144'));
+assert.match(uxJson.summary.timeRange.startKst,/KST/);
+const uxMdRes=await handlePublicShare(new Request(origin+'/share/'+uxShare.id+'?format=md&order=asc'),env);
+assert.equal(uxMdRes.status,200);
+assert.match(uxMdRes.headers.get('content-type'),/text\/markdown/);
+const uxMd=await uxMdRes.text();
+assert.ok(uxMd.indexOf('[#1]')<uxMd.indexOf('[#4]'),'order=asc must sort ascending');
+const uxMin=await (await handlePublicShare(new Request(origin+'/share/'+uxShare.id+'?format=json&min_chars=200'),env)).json();
+assert.deepEqual(uxMin.messages.map(m=>m.seq),[3]);
+const uxMinHtml=await (await handlePublicShare(new Request(origin+'/share/'+uxShare.id+'?min_chars=200'),env)).text();
+assert.match(uxMinHtml,/전체 보기에서 원문 보기/);
+const uxType=await (await handlePublicShare(new Request(origin+'/share/'+uxShare.id+'?format=json&type=report,decision'),env)).json();
+assert.deepEqual(uxType.messages.map(m=>m.seq),[3,4]);
+await shareCall({action:'revoke',room:B,id:uxShare.id});
+assert.equal((await handlePublicShare(new Request(origin+'/share/'+uxShare.id+'?format=json'),env)).status,404);
+assert.equal((await handlePublicShare(new Request(origin+'/share/'+uxShare.id+'?format=md'),env)).status,404);
 assert.equal(viewB[0].commandId,id);
 assert.ok(Number.isFinite(viewB[0].siteAcceptedAt));
 const echoBatch=relay.buildRelayBatch([{room:B,seq:3,name:'User',body:'Message B',created:'2026-01-01',request:'remote:'+id}],{rooms,acknowledged:[]});

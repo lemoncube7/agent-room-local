@@ -15,6 +15,16 @@ async function request(url,options){
 }
 function post(headers,body){return {method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(body)};}
 const MAX_RELAY_BYTES=1400000;
+function clipSharePreservingTail(text,limit=30000){
+  const s=String(text||'');
+  if(s.length<=limit)return s;
+  const omitted=s.length-limit;
+  const note=`\n\n… (중간 ${omitted}자 생략 · 전체 ${s.length}자) …\n\n`;
+  const avail=Math.max(200,limit-note.length);
+  const headLen=Math.floor(avail*0.6);
+  const tailLen=avail-headLen;
+  return s.slice(0,headLen)+note+s.slice(s.length-tailLen);
+}
 function buildRelayBatch(messages,body){
   const events=[];
   const batch=[];
@@ -25,7 +35,7 @@ function buildRelayBatch(messages,body){
       const event={room:message.room,seq:message.seq,name:message.name,text:message.body.slice(0,30000),created:message.created};
       if(message.request?.startsWith("remote:"))event.commandId=message.request.slice(7);
       if(message.remote_source)event.remoteSource=message.remote_source;
-      if(typeof message.shareText==='string'){event.shareText=message.shareText.slice(0,8000);event.shareName=message.shareName;}
+      if(typeof message.shareText==='string'){event.shareText=clipSharePreservingTail(message.shareText,30000);event.shareName=message.shareName;}
       if(message.author&&!/^(human|system):/.test(message.author)&&!/^(interim|receipt|progress|coord|coord-summary|supervise-question):/.test(message.request||''))event.notifyReply=true;
       const next=Buffer.byteLength(JSON.stringify(event))+(events.length?1:0);
       if(bytes+next>MAX_RELAY_BYTES)break;

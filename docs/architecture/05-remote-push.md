@@ -224,3 +224,10 @@ sequenceDiagram
 - **보안:** 두 동작 모두 `localOnlyControlActions`라 이 PC 화면이 아니면 403. 목록에는 키·토큰·해시를 내보내지 않는다.
 - **승인 기록:** `approval_logs.by_source`(`pc`·`direct`·`site`)와 `by_device`(직접 연결 기기 이름)에 누가 승인했는지 남기고 승인 기록 창에 "승인한 곳"으로 보인다.
 - **시험:** `remote-devices-test.cjs`.
+
+### 공개 공유 가독성·형식·필터 (#8000 항목 9~13)
+
+- **장문 보존 (`remote-sync.cjs`, `hub.cjs`):** `shareText` 상한을 `8,000`자에서 `30,000`자로 확대해 12,000자 이상의 장문 보고서도 결론부가 잘리지 않고 보존된다. `30,000`자 초과 시에는 앞부분+결론(뒷부분)을 남기고 중간 생략 글자 수를 명시한다.
+- **인라인 경로 마스킹 (`hub.cjs` `publicShareText`, `remote-site/handler.mjs` `sanitizeShareText`):** 로컬 경로가 들어간 줄 전체를 지우지 않고 `<REPO>/...`, `<LOCAL>/파일명`, `<ATTACHMENT>`로 접두사만 치환해 파일명·줄 번호·설명을 보존한다(비밀·토큰·인증 정보 마스킹과 첨부 블록 제외는 유지).
+- **형식·요약·탐색·필터 (`remote-site/handler.mjs` `handlePublicShare`):** `/share/<id>`에 `?format=md`, `?format=json`(동일 권한·철회 404·`noindex`/`no-store`)을 추가했고, 전체/표시 건수·기간(UTC/KST)·참여자·언급 커밋·버전 요약을 제공한다. `?order=asc`/`desc` 커서 탐색과 `?min_chars`, `?type=report,decision` 필터(기본 전체 보기에서는 짧은 승인도 유지, 필터 시 `#m-<seq>` 원문 연결 제공)를 지원한다.
+- **시험:** `remote-site/smoke-test.mjs`, `remote-site/share-layout-test.mjs`.

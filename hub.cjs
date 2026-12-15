@@ -1615,15 +1615,42 @@ function normalizeRemoteMode(cfg){
 }
 function directModeEnabled(cfg){const m=normalizeRemoteMode(cfg);return m==='direct'||m==='both';}
 function hostedModeEnabled(cfg){const m=normalizeRemoteMode(cfg);return m==='hosted'||m==='both';}
+function maskLocalPathsInline(text){
+  const codeExt=/\.(?:cjs|mjs|js|ts|tsx|jsx|html|css|md|ps1|sql|json|py|go|rs)(?:[:#][^\s<>)"'`]*)?$/i;
+  const labelPath=raw=>{
+    const clean=String(raw||'').replace(/^file:\/\/\/?/i,'').replace(/\\/g,'/');
+    const repoMatch=clean.match(/(?:^|\/)agent-room-release\/(.+)$/i);
+    if(repoMatch)return '<REPO>/'+repoMatch[1];
+    const parts=clean.split('/').filter(Boolean);
+    const base=parts[parts.length-1]||'';
+    return base&&codeExt.test(base)?'<LOCAL>/'+base:'<LOCAL_FILE>';
+  };
+  return String(text||'')
+    .replace(/file:\/\/\/[^\s<>)"'`]+/gi,m=>labelPath(m))
+    .replace(/(?:^|(?<=[\s(<"'`]))[A-Za-z]:[\\/][^\s<>)"'`]+/g,m=>labelPath(m))
+    .replace(/\\\\[\w.-]+\\[^\s<>)"'`]+/g,m=>labelPath(m))
+    .replace(/(?:^|(?<=[\s(<"'`]))(?:~\/|\/(?:home|users|mnt|tmp)\/)[^\s<>)"'`]+/gi,m=>labelPath(m))
+    .replace(/\/(?:uploads|api\/room\/direct\/file)\/[^\s<>)"'`]+/gi,'<ATTACHMENT>');
+}
+function clipShareText(text,limit=30000){
+  const s=String(text||'');
+  if(s.length<=limit)return s;
+  const omitted=s.length-limit;
+  const note=`\n\n… (중간 ${omitted}자 생략 · 전체 ${s.length}자) …\n\n`;
+  const avail=Math.max(200,limit-note.length);
+  const headLen=Math.floor(avail*0.6);
+  const tailLen=avail-headLen;
+  return s.slice(0,headLen)+note+s.slice(s.length-tailLen);
+}
 function publicShareText(message){
   if(message.recipient||message.retracted||/^(?:system:|interim:|receipt:|delegation:|coord-summary:)/.test(message.request||'')
     ||String(message.author||'').startsWith('system:')||/^조율\((?:회의|작업)\)/.test(message.body||''))return null;
-  const text=String(message.body||'').split(/\r?\n\r?\n\[첨부 파일\]\r?\n/,1)[0]
-    .replace(/^.*(?:file:\/\/|\b[A-Za-z]:[\\/]|\\\\[\w.-]+[\\/]|(?:^|\s)(?:~\/|\/(?:home|users|mnt|tmp)\/)).*$/gim,'[로컬 경로가 포함된 줄 생략]')
+  let text=String(message.body||'').split(/\r?\n\r?\n\[첨부 파일\]\r?\n/,1)[0]
     .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----/g,'[인증 정보 생략]')
     .replace(/\b(?:Bearer\s+[\w.+\/=~-]+|(?:sk-|gh[pousr]_|github_pat_)[\w-]{12,})/gi,'[인증 정보 생략]')
     .replace(/^.*\b(?:[\w-]*(?:token|api[_-]?key|password|secret)[\w-]*)\s*[:=]\s*\S.*$/gim,'[인증 정보가 포함된 줄 생략]')
     .replace(/([?&](?:key|token|password|secret|api_key)=)[^&#\s]+/gi,'$1[인증 정보 생략]');
+  text=maskLocalPathsInline(text);
   return text.trim()?text:null;
 }
 async function managePublicShare(args,isLocal){
@@ -1646,7 +1673,7 @@ async function managePublicShare(args,isLocal){
     if(!Number.isSafeInteger(ceiling)||(mode==='fixed'&&!one('SELECT 1 FROM messages WHERE seq=? AND room=? AND recipient IS NULL AND retracted=0',ceiling,room.id)))throw Error('공유할 메시지를 선택해 주세요.');
     const rows=all("SELECT m.*,u.name FROM messages m JOIN members u ON u.id=m.author WHERE m.room=? AND m.seq<=? AND m.recipient IS NULL AND m.retracted=0 AND m.author NOT LIKE 'system:%' AND m.request NOT LIKE 'interim:%' AND m.request NOT LIKE 'receipt:%' ORDER BY m.seq LIMIT 10001",room.id,ceiling);
     if(rows.length>10000)throw Error('공유할 수 있는 메시지는 최대 10,000개예요.');
-    const messages=rows.flatMap(m=>{const text=publicShareText(m);return text===null?[]:[{seq:m.seq,name:publicShareText({body:m.name})||'참여자',text,created:m.created}];});
+    const messages=rows.flatMap(m=>{const text=publicShareText(m);return text===null?[]:[{seq:m.seq,name:publicShareText({body:m.name})||'참여자',text:clipShareText(text,30000),created:m.created}];});
     if(!messages.length)throw Error('공유할 수 있는 메시지가 없어요.');
     Object.assign(payload,{mode,through:ceiling,messages});
   }

@@ -27,9 +27,22 @@ function ensureShareTables(db){
   return ready;
 }
 function sanitizeShareText(value){
-  // Share plaintext only. Hide lines with local file references, including the app's attachment routes.
-  const localPath=/(?:file:\/\/|[A-Za-z](?::[\\/]|%3a(?:%2f|%5c))|\\\\[^\\\s]|(?:^|[\s(<"'\x60])(?:~\/|\/(?!\/)[^\s/]+\/)|\/(?:uploads|api\/room\/direct\/file)\/)/i;
-  return value.split(/\r?\n/).map(line=>localPath.test(line)?'[로컬 경로 또는 첨부 숨김]':line).join('\n');
+  // Share plaintext only. Mask local file path prefixes & internal attachment routes inline, preserving repo/code filename & line context.
+  const codeExt=/\.(?:cjs|mjs|js|ts|tsx|jsx|html|css|md|ps1|sql|json|py|go|rs)(?:[:#][^\s<>)"'`]*)?$/i;
+  const labelPath=raw=>{
+    const clean=String(raw||'').replace(/^file:\/\/\/?/i,'').replace(/\\/g,'/');
+    const repoMatch=clean.match(/(?:^|\/)agent-room-release\/(.+)$/i);
+    if(repoMatch)return '<REPO>/'+repoMatch[1];
+    const parts=clean.split('/').filter(Boolean);
+    const base=parts[parts.length-1]||'';
+    return base&&codeExt.test(base)?'<LOCAL>/'+base:'<LOCAL_FILE>';
+  };
+  return String(value||'')
+    .replace(/file:\/\/\/[^\s<>)"'`]+/gi,m=>labelPath(m))
+    .replace(/(?:^|(?<=[\s(<"'`]))[A-Za-z](?::[\\/]|%3a(?:%2f|%5c))[^\s<>)"'`]+/gi,m=>labelPath(m))
+    .replace(/\\\\[^\\\s]+\\[^\s<>)"'`]+/g,m=>labelPath(m))
+    .replace(/(?:^|(?<=[\s(<"'`]))(?:~\/|\/(?:home|users|mnt|tmp)\/)[^\s<>)"'`]+/gi,m=>labelPath(m))
+    .replace(/\/(?:uploads|api\/room\/direct\/file)\/[^\s<>)"'`]+/gi,'<ATTACHMENT>');
 }
 const shareSequence=value=>Number.isSafeInteger(value)&&value>=0;
 const shareMessage=(message,text)=>({
@@ -96,23 +109,118 @@ export function handleHostedShare(request,env,signedIn,bearerVerified){
 }
 const shareHeaders={'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store','Referrer-Policy':'no-referrer',
   'X-Content-Type-Options':'nosniff','X-Robots-Tag':'noindex, nofollow','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"};
+const shareTextHeaders=contentType=>({'Content-Type':contentType,'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','X-Robots-Tag':'noindex, nofollow'});
 const shareHtmlEscape=value=>String(value).replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+const formatKst=iso=>{
+  const ms=Date.parse(iso||'');
+  if(!Number.isFinite(ms))return String(iso||'');
+  return new Date(ms+9*3600*1000).toISOString().replace('T',' ').slice(0,19)+' KST';
+};
+const classifyShareMessage=(text,types)=>{
+  if(!types.size)return true;
+  const s=String(text||'');
+  const isReport=/(?:^|\n)\s*#{1,3}\s|결론|요약|보고|검증\s*결과|완료했습니다|커밋\s*정보/i.test(s)||(s.length>=300&&/(?:^|\n)\s*[-*]\s/m.test(s));
+  const isDecision=/결정|방향|채택|보류|안함|합의|\[\[DECISION:|승인/i.test(s);
+  return (types.has('report')&&isReport)||(types.has('decision')&&isDecision);
+};
+function shareQueryString(params){
+  const q=new URLSearchParams();
+  for(const [k,v] of Object.entries(params))if(v!==undefined&&v!==null&&v!==''&&v!==0&&v!==false)q.set(k,String(v));
+  const s=q.toString();
+  return s?'?'+s:'';
+}
 export async function handlePublicShare(request,env){
   const url=new URL(request.url);
   const id=url.pathname.slice('/share/'.length);
-  if(request.method!=='GET'||!shareId.test(id))return new Response('Not found',{status:404,headers:shareHeaders});
+  const format=url.searchParams.get('format')==='md'?'md':url.searchParams.get('format')==='json'?'json':'html';
+  const errHdrs=format==='json'?shareTextHeaders('application/json; charset=utf-8'):format==='md'?shareTextHeaders('text/markdown; charset=utf-8'):shareHeaders;
+  if(request.method!=='GET'||!shareId.test(id))return new Response(format==='json'?JSON.stringify({error:'Not found'}):'Not found',{status:404,headers:errHdrs});
   await ensureShareTables(env.DB);
-  const share=await env.DB.prepare('SELECT mode FROM public_shares WHERE id=?').bind(id).first();
-  if(!share)return new Response('공유를 찾을 수 없어요.',{status:404,headers:shareHeaders});
-  const before=Number(url.searchParams.get('before'));
-  const rows=(await env.DB.prepare('SELECT m.seq,m.name,m.text,m.created FROM public_share_messages m JOIN public_shares s ON s.id=m.share_id WHERE s.id=? AND (?=0 OR m.seq<?) ORDER BY m.seq DESC LIMIT 101')
-    .bind(id,shareSequence(before)?before:0,shareSequence(before)?before:0).all()).results||[];
-  const messages=rows.slice(0,100).reverse();
-  const earlier=rows.length>100?'<a href="?before='+messages[0].seq+'">이전 메시지</a>':'';
-  const latest=before?'<a href="/share/'+id+'">최신 메시지</a>':'';
+  const share=await env.DB.prepare('SELECT id,mode,through,created FROM public_shares WHERE id=?').bind(id).first();
+  if(!share)return new Response(format==='json'?JSON.stringify({error:'공유를 찾을 수 없어요.'}):'공유를 찾을 수 없어요.',{status:404,headers:errHdrs});
+
+  const order=url.searchParams.get('order')==='asc'?'asc':'desc';
+  const beforeRaw=Number(url.searchParams.get('before'));
+  const afterRaw=Number(url.searchParams.get('after'));
+  const before=order==='desc'&&shareSequence(beforeRaw)&&beforeRaw>0?beforeRaw:0;
+  const after=order==='asc'&&shareSequence(afterRaw)&&afterRaw>0?afterRaw:0;
+  const minChars=Math.max(0,Math.min(20000,Number(url.searchParams.get('min_chars'))||0));
+  const typeParam=String(url.searchParams.get('type')||'').split(',').map(s=>s.trim().toLowerCase()).filter(s=>s==='report'||s==='decision');
+  const types=new Set(typeParam);
+  const filtered=minChars>0||types.size>0;
+
+  const allRows=(await env.DB.prepare('SELECT m.seq,m.name,m.text,m.created FROM public_share_messages m WHERE m.share_id=? ORDER BY m.seq ASC').bind(id).all()).results||[];
+  const totalCount=allRows.length;
+  const participants=[...new Set(allRows.map(r=>r.name).filter(Boolean))];
+  const commits=new Set(), versions=new Set();
+  for(const r of allRows){
+    for(const m of String(r.text||'').matchAll(/\b[0-9a-f]{7,10}\b/g))if(/[a-f]/.test(m[0])&&/\d/.test(m[0]))commits.add(m[0]);
+    for(const m of String(r.text||'').matchAll(/\bv?\d+\.\d+\.\d+\b/g))versions.add(m[0].startsWith('v')?m[0]:'v'+m[0]);
+  }
+  const matching=filtered?allRows.filter(r=>String(r.text||'').length>=minChars&&classifyShareMessage(r.text,types)):allRows;
+  const ordered=order==='desc'?matching.slice().reverse():matching;
+  const cursorFiltered=order==='desc'?(before?ordered.filter(r=>r.seq<before):ordered):(after?ordered.filter(r=>r.seq>after):ordered);
+  const pageSlice=cursorFiltered.slice(0,100);
+  const hasMore=cursorFiltered.length>100;
+  const messages=order==='desc'?pageSlice.slice().reverse():pageSlice;
+
+  const summary={
+    totalCount,
+    matchedCount:matching.length,
+    shownCount:messages.length,
+    seqRange:messages.length?[messages[0].seq,messages[messages.length-1].seq]:null,
+    timeRange:messages.length?{
+      startUtc:messages[0].created,endUtc:messages[messages.length-1].created,
+      startKst:formatKst(messages[0].created),endKst:formatKst(messages[messages.length-1].created)
+    }:null,
+    participants,
+    commits:[...commits].slice(0,15),
+    versions:[...versions].slice(0,10)
+  };
+  const baseQuery={order:order==='asc'?'asc':undefined,min_chars:minChars||undefined,type:typeParam.length?typeParam.join(','):undefined};
+  const nextCursor=hasMore?(order==='desc'?{...baseQuery,before:messages[0].seq}:{...baseQuery,after:messages[messages.length-1].seq}):null;
+  const paging={order,hasMore,nextUrl:nextCursor?'/share/'+id+shareQueryString(nextCursor):null};
+
+  if(format==='json'){
+    return new Response(JSON.stringify({share:{id:share.id,mode:share.mode,through:share.through,created:share.created},summary,filters:{minChars,types:[...types]},paging,messages},null,2),{headers:shareTextHeaders('application/json; charset=utf-8')});
+  }
+  if(format==='md'){
+    const lines=[
+      `# Agent Room 공유 대화 (${share.mode==='live'?'실시간 공유':'고정된 사본'})`,
+      `- 전체: ${summary.totalCount}건 · 표시: ${summary.shownCount}건${summary.seqRange?` (#${summary.seqRange[0]}~#${summary.seqRange[1]})`:''} · 순서: ${order==='asc'?'정순':'역순'}`,
+      ...(summary.timeRange?[`- 기간(UTC): ${summary.timeRange.startUtc} ~ ${summary.timeRange.endUtc}`,`- 기간(KST): ${summary.timeRange.startKst} ~ ${summary.timeRange.endKst}`]:[]),
+      `- 참여자: ${participants.join(', ')||'-'}`,
+      ...(summary.commits.length?[`- 언급 커밋: ${summary.commits.join(', ')}`]:[]),
+      ...(summary.versions.length?[`- 언급 버전: ${summary.versions.join(', ')}`]:[]),
+      ...(paging.nextUrl?[`- 다음 페이지: ${paging.nextUrl}&format=md`]:[]),
+      '',
+      ...messages.flatMap(m=>[`### [#${m.seq}] ${m.name} (${formatKst(m.created)} / ${m.created})`,'',m.text,''])
+    ];
+    return new Response(lines.join('\n'),{headers:shareTextHeaders('text/markdown; charset=utf-8')});
+  }
+
   const live=share.mode==='live';
-  const cards=messages.map(m=>'<article><header><h2>'+shareHtmlEscape(m.name)+'</h2><time>'+shareHtmlEscape(m.created)+'</time></header><p>'+shareHtmlEscape(m.text)+'</p></article>').join('');
-  return new Response(`<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${live&&!before?'<meta http-equiv="refresh" content="30">':''}<title>Agent Room 공유 대화</title><style>body{font:16px system-ui,sans-serif;margin:2rem auto;padding:0 1rem;max-width:50rem;color:#17253a;background:#f4f6fa}h1{font-size:1.6rem}article{margin:1rem 0;padding:1rem;border:1px solid #ced5df;border-radius:.75rem;background:#fff}h2,time{display:inline-block;margin:0 1rem 0 0;font-size:1rem}time{color:#475569}article p{white-space:pre-wrap;overflow-wrap:anywhere;margin:.6rem 0 0}nav{display:flex;gap:1rem;flex-wrap:wrap}html{box-sizing:border-box}*,*:before,*:after{box-sizing:inherit}body{width:100%;min-width:0;margin:0 auto;padding:1rem}main,article{min-width:0;width:100%}article header{display:flex;align-items:baseline;gap:.5rem;flex-wrap:wrap}article header h2,article header time{margin:0}article p{line-height:1.55;word-break:normal}a{overflow-wrap:anywhere}@media(max-width:600px){body{padding:.75rem}article{padding:.8rem;margin:.7rem 0}h1{font-size:1.3rem}}</style><main><h1>공유 대화</h1><p>${live?'실시간 공유 · 새 메시지는 동기화 후 표시돼요.':'고정된 대화 사본'} · 읽기 전용</p><nav>${latest}${earlier}</nav>${cards||'<p>표시할 메시지가 없어요.</p>'}</main></html>`,{headers:shareHeaders});
+  const curCursor=order==='desc'?(before?{before}:{}):(after?{after}:{});
+  const mdLink=shareQueryString({...baseQuery,...curCursor,format:'md'});
+  const jsonLink=shareQueryString({...baseQuery,...curCursor,format:'json'});
+  const ascLink=shareQueryString({...baseQuery,order:'asc'});
+  const descLink='/share/'+id+shareQueryString({...baseQuery,order:undefined});
+  const nextLink=nextCursor?'<a href="'+shareQueryString(nextCursor)+'">'+(order==='desc'?'이전 메시지':'다음 메시지')+'</a>':'';
+  const resetFilterLink=filtered?'<a href="/share/'+id+(order==='asc'?'?order=asc':'')+'">필터 해제 (전체 보기)</a>':'';
+  const filterLinks='<a href="'+shareQueryString({order:order==='asc'?'asc':undefined,min_chars:200})+'">200자 이상</a><a href="'+shareQueryString({order:order==='asc'?'asc':undefined,type:'report,decision'})+'">보고·결정</a>';
+  const summaryHtml='<section style="padding:.75rem 1rem;border:1px solid #ced5df;border-radius:.75rem;background:#fff;margin:.75rem 0;font-size:.92rem;line-height:1.5">'
+    +'<strong>요약</strong> · 전체 '+summary.totalCount+'건 중 '+summary.shownCount+'건 표시'
+    +(summary.seqRange?' (#'+summary.seqRange[0]+'~#'+summary.seqRange[1]+')':'')
+    +(summary.timeRange?'<br>시간: '+shareHtmlEscape(summary.timeRange.startKst)+' ~ '+shareHtmlEscape(summary.timeRange.endKst)+' (UTC: '+shareHtmlEscape(summary.timeRange.startUtc)+' ~ '+shareHtmlEscape(summary.timeRange.endUtc)+')':'')
+    +'<br>참여자: '+shareHtmlEscape(participants.join(', ')||'-')
+    +(summary.commits.length?'<br>커밋: '+shareHtmlEscape(summary.commits.join(', ')):'')
+    +(summary.versions.length?' · 버전: '+shareHtmlEscape(summary.versions.join(', ')):'')
+    +'</section>';
+  const cards=messages.map(m=>{
+    const origUrl='/share/'+id+'?order=asc&after='+Math.max(0,m.seq-1)+'#m-'+m.seq;
+    return '<article id="m-'+m.seq+'"><header><h2>'+shareHtmlEscape(m.name)+'</h2><time>'+shareHtmlEscape(formatKst(m.created))+'</time><a href="#m-'+m.seq+'">#'+m.seq+'</a>'+(filtered?'<a href="'+origUrl+'">전체 보기에서 원문 보기</a>':'')+'</header><p>'+shareHtmlEscape(m.text)+'</p></article>';
+  }).join('');
+  return new Response(`<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${live&&!before&&order==='desc'&&!filtered?'<meta http-equiv="refresh" content="30">':''}<title>Agent Room 공유 대화</title><style>body{font:16px system-ui,sans-serif;margin:2rem auto;padding:0 1rem;max-width:50rem;color:#17253a;background:#f4f6fa}h1{font-size:1.6rem}article{margin:1rem 0;padding:1rem;border:1px solid #ced5df;border-radius:.75rem;background:#fff}h2,time{display:inline-block;margin:0 1rem 0 0;font-size:1rem}time{color:#475569}article p{white-space:pre-wrap;overflow-wrap:anywhere;margin:.6rem 0 0}nav{display:flex;gap:1rem;flex-wrap:wrap;margin:.5rem 0}html{box-sizing:border-box}*,*:before,*:after{box-sizing:inherit}body{width:100%;min-width:0;margin:0 auto;padding:1rem}main,article{min-width:0;width:100%}article header{display:flex;align-items:baseline;gap:.5rem;flex-wrap:wrap}article header h2,article header time{margin:0}article p{line-height:1.55;word-break:normal}a{overflow-wrap:anywhere}@media(max-width:600px){body{padding:.75rem}article{padding:.8rem;margin:.7rem 0}h1{font-size:1.3rem}}</style><main><h1>공유 대화</h1><p>${live?'실시간 공유 · 새 메시지는 동기화 후 표시돼요.':'고정된 대화 사본'} · 읽기 전용</p>${summaryHtml}<nav><a href="${descLink}">최신부터 (역순)</a><a href="${ascLink}">처음부터 (정순)</a>${nextLink}${filterLinks}${resetFilterLink}<a href="${mdLink}">Markdown</a><a href="${jsonLink}">JSON</a></nav>${cards||'<p>표시할 메시지가 없어요.</p>'}</main></html>`,{headers:shareHeaders});
 }
 export async function readBody(request,limit){
   const reader=request.body?.getReader();
