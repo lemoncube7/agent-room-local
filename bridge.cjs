@@ -384,7 +384,9 @@ const roomTools=[
   {name:'read_room',description:'Read messages in your room. limit 1-10, after a seq, or one seq; full:true for the full text of long messages.',
     inputSchema:{type:'object',properties:{limit:{type:'integer',minimum:1,maximum:10},after:{type:'integer',minimum:0},seq:{type:'integer',minimum:1},full:{type:'boolean'}},additionalProperties:false}},
   {name:'room_status',description:'Room info: handoff_list (tasks), handoff_history (one task, needs id), agent_status, recent_errors (needs lines).',
-    inputSchema:{type:'object',properties:{what:{type:'string',enum:['handoff_list','handoff_history','agent_status','recent_errors']},id:{type:'integer',minimum:1},lines:{type:'integer',minimum:1,maximum:50}},required:['what'],additionalProperties:false}}
+    inputSchema:{type:'object',properties:{what:{type:'string',enum:['handoff_list','handoff_history','agent_status','recent_errors']},id:{type:'integer',minimum:1},lines:{type:'integer',minimum:1,maximum:50}},required:['what'],additionalProperties:false}},
+  {name:'set_effort',description:'Temporarily adjust your own reasoning effort for the next turn or until the current request finishes (auto-reverts afterward). Respects user min/max bounds and model support; never interrupts the running turn.',
+    inputSchema:{type:'object',properties:{effort:{type:'string',enum:['low','medium','high','xhigh','max']},reason:text('Short reason for changing reasoning effort'),scope:{type:'string',enum:['next_turn','until_done']}},required:['effort','reason'],additionalProperties:false}}
 ];
 async function invokeRoom(req){
   if(req.id===undefined)return;

@@ -113,6 +113,7 @@ $files += 'update-report-test.cjs'
 $files += 'sleep-resume-test.cjs'
 $files += 'cli-failure-retry-test.cjs'
 $files += 'remote-devices-test.cjs'
+$files += 'effort-control-test.cjs'
 $sourceArchive = Join-Path $stage 'source.tar'
 $files += @(git -C $repo ls-tree -r --name-only $sha -- docs/architecture)
 $files += 'docs/improvement-map.md'
@@ -219,6 +220,8 @@ try {
     Check 'insights and recovery test'
     node remote-devices-test.cjs
     Check 'remote devices list and revoke'
+    node effort-control-test.cjs
+    Check 'autonomous effort bounds and auto-revert'
     foreach ($script in 'setup.ps1','start.ps1','update.ps1','build-exe.ps1') {
         $tokens = $null
         $parseErrors = $null

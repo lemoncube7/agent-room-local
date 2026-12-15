@@ -518,6 +518,11 @@ stateDiagram-v2
 - 관리형 CLI(`managed-codex.cjs`의 `createStreamHost`·`createAcpHost`, `codex-app-server.cjs`의 `runAppServer`)가 **15분 동안** 응답이나 진행 이벤트를 내지 않으면 즉시 프로세스를 죽이지 않고, 먼저 **"중간출력으로 현재 상태를 알리고 작업을 계속 이어가라"**는 점검 지시(`IDLE_NUDGE_PROMPT`)를 해당 에이전트에게 전송합니다(`stream-json` stdin, ACP `session/cancel`+`session/prompt`, Codex `turn/steer`).
 - 점검 지시 뒤 **5분 안에** 이벤트가 돌아오면 무응답 타이머를 초기화하고 작업을 계속 이어 갑니다. 추가 5분 동안에도 아무 응답이 없거나 전체 턴이 최대 상한(2시간)을 넘기면 그때 프로세스를 종료하고 시간 초과 오류를 남깁니다(승인 대기 중인 ACP 턴은 무응답으로 세지 않으며, 활발히 진행 중인 장시간 턴은 30분마다 상태 보고를 올립니다).
 
+## 자율 추론 강도
+- 에이전트는 `room` MCP 도구 `set_effort` 또는 폴백 태그 `[[EFFORT: level | reason | scope?]]`로 자신의 추론 강도(`low`·`medium`·`high`·`xhigh`·`max`)를 일시 조절할 수 있습니다(`scope`: `next_turn` 기본 1턴 또는 `until_done` 작업 완료까지).
+- 에이전트 설정(`cli_sessions`)의 `auto_effort`(기본 허용)·`effort_min`·`effort_max` 범위와 제공자별 지원 강도(`codex`: `low~xhigh`, `claude`: `low~max`, `agy`: `low~high`) 안에서만 허용됩니다. 동일 루트 요청당 변경 횟수는 최대 2회로 제한됩니다.
+- 진행 중인 턴이나 상주 호스트를 중단(`invalidateAgentHost`/kill)하지 않고 `temp_effort`만 갱신해 다음 턴부터 적용하며, `next_turn`은 다음 1턴 종료 시, `until_done`은 완료 또는 `closeUnit` 시 기본 `effort`로 자동 복귀합니다. 변경 내역은 `effort_logs`에 기록됩니다. 검사: `effort-control-test.cjs`.
+
 ## 변경 기록
 
 - 2026-12-10 · **판정 AI의 작업 단위 초안** — 자동 순위 판정의 선택적 workItems로 공개 개발 요청의 체크리스트를 첫 턴 전에 연다. 참여 순위가 양수인 담당자만 제안할 수 있으며 배정·권한은 바꾸지 않는다. 첫 담당 턴에서 원문과 체크리스트를 대조하고, 근거가 비어 있는 완료는 카드에 별도 경고한다. (파일: hub.cjs, work-unit-test.cjs) · 요청 #6870

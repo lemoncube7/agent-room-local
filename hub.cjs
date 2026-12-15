@@ -983,6 +983,52 @@ function logJudgeFailure(plan,provider,error){try{fs.appendFileSync(path.join(lo
 const judgeLastSeq=new Map(); // room -> 판정 스레드가 이미 본 마지막 메시지 seq
 const cliCooldown=new Map(), limitNotified=new Set(), judgeCooldown=new Map(), cliRepeatErrors=new Map(), pendingProjectSwitch=new Map();
 const pendingAgentEdits=new Map();
+const EFFORT_ORDER={low:1,medium:2,high:3,xhigh:4,max:5};
+function supportedEffortsFor(provider){
+  if(provider==='codex')return ['low','medium','high','xhigh'];
+  if(provider==='claude')return ['low','medium','high','max'];
+  return ['low','medium','high'];
+}
+// @arch 03#자율-추론-강도
+// 에이전트가 자신의 추론 강도를 일시 조절한다. 실행 중인 턴/호스트를 끊지 않고 다음 턴부터 적용하며,
+// editAgent()의 호스트 무효화·실패 턴 재등록 같은 부작용을 피한다.
+function requestSelfEffortChange(participant,room,rootSeq,args={}){
+  const session=one('SELECT provider,model,effort,auto_effort,effort_min,effort_max,temp_effort,temp_effort_root,temp_effort_changes FROM cli_sessions WHERE member=?',participant);
+  if(!session)throw Error('CLI session not found.');
+  if(session.auto_effort===0)throw Error('사용자가 이 에이전트의 자율 추론 강도 조절을 비활성화했어요.');
+  const nextEffort=normalizeEffort(String(args.effort||'').trim().toLowerCase());
+  if(!nextEffort)throw Error('변경할 추론 강도(low/medium/high 등)를 지정해 주세요.');
+  const supported=supportedEffortsFor(session.provider,session.model);
+  if(!supported.includes(nextEffort))throw Error(`${session.provider} 모델은 '${nextEffort}' 추론 강도를 지원하지 않아요 (지원: ${supported.join(', ')}).`);
+  const minE=session.effort_min||'low', maxE=session.effort_max||'high';
+  if(EFFORT_ORDER[nextEffort]<(EFFORT_ORDER[minE]||1)||EFFORT_ORDER[nextEffort]>(EFFORT_ORDER[maxE]||3)){
+    throw Error(`허용된 추론 강도 범위(${minE}~${maxE})를 벗어났어요.`);
+  }
+  const sameRoot=rootSeq&&session.temp_effort_root===rootSeq;
+  const nextCount=(sameRoot?Number(session.temp_effort_changes||0):0)+1;
+  if(rootSeq&&nextCount>2)throw Error('같은 요청에서는 추론 강도를 최대 2회까지만 변경할 수 있어요.');
+  const reason=cleanToolText(args.reason||'',160);
+  if(!reason)throw Error('추론 강도 변경 이유를 적어 주세요.');
+  const scope=args.scope==='until_done'?'until_done':'next_turn';
+  const prevEffort=session.temp_effort||session.effort||'default';
+  run('UPDATE cli_sessions SET temp_effort=?,temp_effort_reason=?,temp_effort_scope=?,temp_effort_root=?,temp_effort_changes=? WHERE member=?',
+    nextEffort,reason,scope,rootSeq||null,rootSeq?nextCount:0,participant);
+  run('INSERT INTO effort_logs(room,member,from_effort,to_effort,reason,scope,root,at) VALUES(?,?,?,?,?,?,?,?)',
+    room,participant,prevEffort,nextEffort,reason,scope,rootSeq||null,new Date().toISOString());
+  notifyStateChange();
+  return {ok:true,effort:nextEffort,baseEffort:session.effort||'default',scope,reason};
+}
+function stripEffortTags(text){
+  const changes=[];
+  const cleaned=splitAgentTagLines(String(text??''),line=>{
+    const m=line.trim().match(/^\[\[EFFORT:([^\]]+)\]\]$/i);
+    if(!m)return false;
+    const parts=m[1].split('|').map(s=>s.trim());
+    changes.push({effort:parts[0]||'',reason:parts[1]||'작업 복잡도에 따른 자율 조절',scope:parts[2]==='until_done'?'until_done':'next_turn'});
+    return true;
+  }).trim();
+  return {text:cleaned,changes};
+}
 function editAgent(args){
   const agent=one("SELECT provider,model,effort,permission_profile,members.name FROM cli_sessions JOIN members ON members.id=cli_sessions.member WHERE member=? AND room=? AND state='approved'",args.participant,args.room);
   if(!agent)throw Error('Connected CLI agent not found.');
@@ -1010,7 +1056,11 @@ function editAgent(args){
     }
     nextParent=want;
   }
-  run('UPDATE cli_sessions SET model=?,effort=?,permission_profile=? WHERE member=?',model,args.effort===undefined?agent.effort:normalizeEffort(args.effort),args.permission===undefined?agent.permission_profile:normalizePermission(args.permission),args.participant);
+  const autoEffort=args.autoEffort===undefined?undefined:(args.autoEffort?1:0);
+  const effortMin=args.effortMin===undefined?undefined:(normalizeEffort(args.effortMin)||'low');
+  const effortMax=args.effortMax===undefined?undefined:(normalizeEffort(args.effortMax)||'high');
+  run('UPDATE cli_sessions SET model=?,effort=?,permission_profile=?,auto_effort=COALESCE(?,auto_effort),effort_min=COALESCE(?,effort_min),effort_max=COALESCE(?,effort_max) WHERE member=?',
+    model,args.effort===undefined?agent.effort:normalizeEffort(args.effort),args.permission===undefined?agent.permission_profile:normalizePermission(args.permission),autoEffort??null,effortMin??null,effortMax??null,args.participant);
   cliCooldown.delete(args.participant);limitNotified.delete(args.participant);cliRepeatErrors.delete(args.participant);
   if(args.clearRules===true)run('DELETE FROM approval_rules WHERE member=?',args.participant);
   const uniqueName=uniqueMemberName(roomId,name,args.participant);
@@ -2246,6 +2296,13 @@ function runRoomTool({turn,name,args={}}){
         const t=needTurn();t.tags=t.tags.filter(x=>!/^\[\[(DONE|CONTINUE|WAIT:|AGENT_ROOM_NO_REPLY)/.test(x));t.tags.push(tag);
         return {ok:true};
       }
+      case 'set_effort':{
+        const t=needTurn();
+        const rootSeq=t.seq?(unitRootSeq(t.seq)||t.seq):null;
+        const res=requestSelfEffortChange(participant,room,rootSeq,args);
+        t.effortChanged=true;
+        return {...res,note:'다음 턴부터 적용됩니다(현재 턴은 중단되지 않음). 바로 새 강도로 이어가려면 [[CONTINUE]]로 턴을 마무리하세요.'};
+      }
       default:return {ok:false,error:'Unknown Agent Room tool.'};
     }
   }catch(error){return {ok:false,error:error.message};}
@@ -3246,6 +3303,11 @@ async function cliTurn(participant, prompt, inputSeq){
     const delegationReminder=residentChildren.length?'\nSubagents available: '+residentChildren.map(c=>c.name).join(', ')+' (delegate heavy/parallel work with the room tool delegate; do small quick edits yourself to save cache/turns).':'';
     const parentName=row.parent?one('SELECT name FROM members WHERE id=?',row.parent)?.name:'';
     const subagentPolicy=row.parent?'\nYou are a subagent of '+JSON.stringify(parentName||'your parent')+'. Your replies wake your parent by default so it can review them. When a reply does NOT need your parent (a progress note, a thought, something only the room should see), put [[NOT_CALL_PARENT]] on its own line in that reply and your parent will not be woken.':'';
+    const usedTempEffort=session.temp_effort||null, usedTempScope=session.temp_effort_scope||null;
+    const effectiveEffort=usedTempEffort||session.effort;
+    const effortNote=session.auto_effort!==0
+      ?'\nAutonomous effort: allowed ['+(session.effort_min||'low')+'..'+(session.effort_max||'high')+'] (supported: '+supportedEffortsFor(session.provider,session.model).join(', ')+'; current: '+(effectiveEffort||'default')+'). Use room tool set_effort (or [[EFFORT: level | reason | scope?]]) only when complexity clearly warrants changing effort for the next turn (auto-reverts afterward).'
+      :'';
     const context='';
     const workspaceContext=origin?.author==='human:'+row.room&&isDefaultRoomWorkspace({id:row.room,project:session.project})
       &&!one('SELECT 1 FROM messages WHERE room=? AND author=? AND seq<? AND retracted=0 LIMIT 1',row.room,origin.author,originSeq)
@@ -3357,7 +3419,7 @@ async function cliTurn(participant, prompt, inputSeq){
     const policyBlock=compact&&!policyOutdated
       ?(sendCompactPolicy?coreRules+questionPolicy:coreRulesBrief)
       :'\n\n'+(policyOutdated?'(Room policy updated; it replaces the earlier one.)\n':'')+replyPolicy+'\n'+questionPolicy;
-    fullPrompt=(compact&&!policyOutdated?shortContext:'')+audience+policyBlock+(sendDelegation?delegationPolicy:delegationReminder)+subagentPolicy+structurePolicy+multiP1Policy+handoffPolicy+discussPolicy+(interruptedTurns.delete(jobId)?' Your previous turn on this message was interrupted by an app restart. Check what was already done (files, git status) before continuing, and do not repeat completed work.':'')+statusBlock+memoBlock+(sendTasks?tasksBlock:'')+(sendLock?lockBlock:'')+historyBlock+retractBlock+receivedBlock+answeredBlock+(sendDecisions?decBlock:'')+assignmentBlock+coordinationBlock+(origin?.remote_source?'\nOriginal request connection: '+remoteSourceLabel(origin.remote_source)+'.':'')+unitText+'\n\n'+prompt;
+    fullPrompt=(compact&&!policyOutdated?shortContext:'')+audience+policyBlock+(sendDelegation?delegationPolicy:delegationReminder)+subagentPolicy+effortNote+structurePolicy+multiP1Policy+handoffPolicy+discussPolicy+(interruptedTurns.delete(jobId)?' Your previous turn on this message was interrupted by an app restart. Check what was already done (files, git status) before continuing, and do not repeat completed work.':'')+statusBlock+memoBlock+(sendTasks?tasksBlock:'')+(sendLock?lockBlock:'')+historyBlock+retractBlock+receivedBlock+answeredBlock+(sendDecisions?decBlock:'')+assignmentBlock+coordinationBlock+(origin?.remote_source?'\nOriginal request connection: '+remoteSourceLabel(origin.remote_source)+'.':'')+unitText+'\n\n'+prompt;
     const opinionPhase=inputSeq&&one("SELECT 1 FROM reply_plans WHERE seq=? AND state='opinions'",inputSeq);
     const discussionReply=opinionPhase||input?.request.startsWith('coord-summary:');
     const approvedMeeting=input?.author==='human:'+row.room&&meetingForStart(row.room,inputSeq,input.body);
@@ -3387,8 +3449,8 @@ async function cliTurn(participant, prompt, inputSeq){
       /^unit-review-back:/.test(input?.request||'')?'revision':/^unit-cascade:/.test(input?.request||'')?'cascade':/^job-review:/.test(input?.request||'')?'summary':'execution';
     let result;
     const turnStarted=Date.now();
-    const turnExtra=(ok,code)=>({member:participant,effort:session.effort||null,ok,durationMs:Date.now()-turnStarted,code:code||null});
-    try{result=await invokeCli(session.project,fullPrompt,session.thread,session.provider,session.model,session.effort,turnOptions);}
+    const turnExtra=(ok,code)=>({member:participant,effort:effectiveEffort||null,ok,durationMs:Date.now()-turnStarted,code:code||null});
+    try{result=await invokeCli(session.project,fullPrompt,session.thread,session.provider,session.model,effectiveEffort,turnOptions);}
     catch(error){
       if(prevSig)promptBlockMemo.set(participant,prevSig);else promptBlockMemo.delete(participant);
       recordTurnUsage(row.room,inputSeq,usagePhase,session.provider,session.model,error.usage,turnExtra(false,error.cliCode||'error'));
@@ -3454,6 +3516,18 @@ async function cliTurn(participant, prompt, inputSeq){
     else replyText=supervise.applyTags(acceptDelegationLines(replyText,row.room,participant,delegationId,input?.relay_root??inputSeq??null),row.room,participant,input?.relay_root??inputSeq??null);
     let notCallParent=false;
     {const stripped=stripParentTags(replyText);replyText=stripped.text;notCallParent=(stripped.notCall||supervise.isAttached(row.room,participant))&&Boolean(row.parent);}
+    let effortChangedInTurn=Boolean(activeRoomTurns.get(participant)?.effortChanged);
+    {
+      const eff=stripEffortTags(replyText);
+      replyText=eff.text;
+      if(!discussionReply&&!result.issue&&eff.changes.length){
+        for(const ch of eff.changes){
+          try{requestSelfEffortChange(participant,row.room,input?.relay_root??inputSeq??null,ch);effortChangedInTurn=true;}
+          catch(err){storeMessage(row.room,participant,'추론 강도 조절 실패: '+err.message);}
+        }
+      }
+      if(effortChangedInTurn&&!replyText.trim()&&!discussionReply&&!result.issue)replyText='추론 강도를 조절해 이어서 진행할게요.\n[[CONTINUE]]';
+    }
     const initialEndTag=replyText.match(leadingEndTag);
     if(initialEndTag)replyText=replyText.slice(initialEndTag[0].length).trimStart();
     const called=new Set(), forwarded=new Set(), afterTargets=[], completedTaskIds=new Set();
@@ -3598,6 +3672,12 @@ async function cliTurn(participant, prompt, inputSeq){
     }
     const interimDelivered=silent&&jobId&&one('SELECT 1 FROM messages WHERE room=? AND author=? AND retracted=0 AND request GLOB ? LIMIT 1',row.room,participant,interimPrefix+'*');
     if(inputSeq)run('UPDATE deliveries SET state=? WHERE seq=? AND member=?',result.issue?'failed':silent&&!interimDelivered&&!questionResult.asked?'no_reply':'answered',inputSeq,participant);
+    if(!result.issue&&usedTempEffort&&!effortChangedInTurn){
+      if(usedTempScope==='next_turn'||(usedTempScope==='until_done'&&endTag!=='CONTINUE')){
+        run('UPDATE cli_sessions SET temp_effort=NULL,temp_effort_reason=NULL,temp_effort_scope=NULL WHERE member=? AND temp_effort=?',participant,usedTempEffort);
+        notifyStateChange();
+      }
+    }
     if(result.issue)supervise.noteFailure(row.room,participant,inputSeq);
     const reporter=input?.author?one("SELECT id FROM members WHERE id=? AND parent=? AND sub_kind='task' AND state IN ('approved','starting')",input.author,participant):null;
     if(reporter&&!result.issue&&!called.has(reporter.id)&&endTag!=='WAIT'){
@@ -4238,10 +4318,13 @@ async function createManagedAgent(args,onCreated){
   const matchedSession=thread?discoverSessions(provider).find(s=>s.id===thread):null;
   const sessionProject=matchedSession?.project&&fs.existsSync(matchedSession.project)?matchedSession.project:(parentProject&&fs.existsSync(parentProject)?parentProject:project);
   const effort=normalizeEffort(args.effort);
+  const autoEffort=args.autoEffort===false?0:1;
+  const effortMin=normalizeEffort(args.effortMin)||'low';
+  const effortMax=normalizeEffort(args.effortMax)||'high';
   db.exec('BEGIN IMMEDIATE');
   try{
     run('INSERT INTO members(id,room,name,state,role,parent) VALUES(?,?,?,?,?,?)',id,args.room,uniqueMemberName(args.room,name),thread?'approved':'starting',role,parentId);
-    run('INSERT INTO cli_sessions(member,project,provider,model,effort,permission_profile,thread) VALUES(?,?,?,?,?,?,?)',id,sessionProject,provider,model,effort,normalizePermission(args.permission),thread);
+    run('INSERT INTO cli_sessions(member,project,provider,model,effort,permission_profile,thread,auto_effort,effort_min,effort_max) VALUES(?,?,?,?,?,?,?,?,?,?)',id,sessionProject,provider,model,effort,normalizePermission(args.permission),thread,autoEffort,effortMin,effortMax);
     run("INSERT OR IGNORE INTO members(id,room,name,state) VALUES(?,?,?,'human')",'human:'+args.room,args.room,'나');
     onCreated?.(id);
     db.exec('COMMIT');
@@ -5071,6 +5154,7 @@ function closeUnit(seq,report){
   const unit=ensureUnit(seq);
   if(!unit)return;
   run('UPDATE work_units SET closing=?,closed_at=COALESCE(closed_at,?) WHERE seq=?',String(report||'').trim().slice(0,2000)||null,new Date().toISOString(),unit.seq);
+  run('UPDATE cli_sessions SET temp_effort=NULL,temp_effort_reason=NULL,temp_effort_scope=NULL WHERE temp_effort_root=?',unit.seq);
   jobCache.delete(unit.seq);
 }
 // @arch 03#교차-검토
@@ -5644,7 +5728,7 @@ function state(roomId=null,options={}){
   const includeLogs=options.includeLogs!==false;
   const brief=options.brief===true;
   const waits=new Map(all('SELECT member,label FROM agent_waits').map(wait=>[wait.member,wait.label]));
-  const members=all("SELECT members.id,room,name,state,parent,members.sub_kind,members.paused,members.role,cli_sessions.provider,cli_sessions.model,cli_sessions.effort,cli_sessions.permission_profile,cli_sessions.last_cli_error,cli_sessions.thread,cli_sessions.turns,cli_sessions.input_tokens,cli_sessions.output_tokens,cli_sessions.cost_usd,cli_sessions.last_usage FROM members LEFT JOIN cli_sessions ON cli_sessions.member=members.id WHERE state<>'human' ORDER BY COALESCE(members.position,members.rowid),members.rowid").map(({thread,paused,...row})=>{
+  const members=all("SELECT members.id,room,name,state,parent,members.sub_kind,members.paused,members.role,cli_sessions.provider,cli_sessions.model,cli_sessions.effort,cli_sessions.auto_effort,cli_sessions.effort_min,cli_sessions.effort_max,cli_sessions.temp_effort,cli_sessions.temp_effort_reason,cli_sessions.temp_effort_scope,cli_sessions.permission_profile,cli_sessions.last_cli_error,cli_sessions.thread,cli_sessions.turns,cli_sessions.input_tokens,cli_sessions.output_tokens,cli_sessions.cost_usd,cli_sessions.last_usage FROM members LEFT JOIN cli_sessions ON cli_sessions.member=members.id WHERE state<>'human' ORDER BY COALESCE(members.position,members.rowid),members.rowid").map(({thread,paused,...row})=>{
     const busy=cliBusy.has(row.id);
     const progress=busy?readProgress(row.id):null;
     const editing=progress?.step?.startsWith('파일 수정 중: ')?progress.step.slice('파일 수정 중: '.length).trim():null;
@@ -5686,6 +5770,7 @@ function state(roomId=null,options={}){
   const updateProgress=readUpdateStatus(updateLog,version,updatePending,updateTarget);
   return {updateReport:readUpdateReport(),questions:all("SELECT q.id,q.room,q.question,q.details,q.options,q.kind,q.created,m.name FROM agent_questions q JOIN members m ON m.id=q.member AND m.room=q.room JOIN rooms r ON r.id=q.room WHERE q.answered IS NULL AND m.state='approved' ORDER BY q.created,q.rowid"),dbIssue:startupDbIssue,deliveryHistory,version,uiStamp:readUiStamp(),openMode:readLauncherMode(),project:readActiveProject(),recentProjects:readRecentProjects(),approvals:[...approvals.values()].filter(item=>item.state==='pending').map(({id,room,name,tool,input,rule,created})=>({id,room,name,tool,input,rule,created})),approvalRules:all('SELECT member,rule FROM approval_rules'),approvalLogs:includeLogs?(scoped?all('SELECT * FROM approval_logs WHERE room=? ORDER BY created DESC LIMIT 100',scoped):all('SELECT * FROM approval_logs ORDER BY created DESC LIMIT 100')):[],limits:readLimits(),serviceStatus:readServiceStatus(),quotaNotices:quotaNotices.filter(n=>(!scoped||(n.rooms||[n.room]).includes(scoped))&&Date.now()-n.at<3600000),ranking:supervise.decorate(all('SELECT room,enabled,mode,main_member,judge_provider,judge_model,judge_effort,judge_prompt FROM room_ranking'),messages),replyPlans,remoteConfigured:remoteConfigured(),directSeenAt,appSettings:readAppSettings(),cliSetup:cliSetupState(),gitBash:gitBashState(),restartRecovery:restartRecovery.at?{at:restartRecovery.at,items:restartRecovery.items.map(({seq,member})=>{const d=one('SELECT state FROM deliveries WHERE seq=? AND member=?',seq,member)?.state||'';return {seq,name:one('SELECT name FROM members WHERE id=?',member)?.name||'에이전트',status:d==='answered'?'done':['failed','start_failed','retracted'].includes(d)?'failed':['queued','working','submitting','accepted','uncertain'].includes(d)?'running':'done'};})}:null,remoteShareAll:Boolean(one('SELECT share_all FROM remote_options LIMIT 1')?.share_all),remoteRooms:selectedRemoteRooms(),remoteSync:remoteSyncState(),mesh:getMeshStatus(),taskCopies:brief?[]:handoff.copies(scoped),tasks:tasksForState(handoff.list(scoped),brief),jobs:jobsForState(scoped,brief),...(brief?{brief:true}:{}),updateStatus:updateProgress.detail||null,updateProgress,rooms:all('SELECT rooms.*,m.latest_incoming_seq FROM rooms LEFT JOIN (SELECT room,MAX(seq) AS last_seq,MAX(CASE WHEN author<>\'human:\'||room AND author NOT LIKE \'system:%\' AND retracted=0 AND request NOT LIKE \'receipt:%\' AND request NOT LIKE \'interim:%\' AND request NOT LIKE \'progress:%\' AND request NOT LIKE \'coord:%\' AND request NOT LIKE \'coord-summary:%\' THEN seq END) AS latest_incoming_seq FROM messages GROUP BY room) m ON m.room=rooms.id ORDER BY COALESCE(m.last_seq,0) DESC, rooms.rowid DESC').map(room=>({...room,default_workspace:isDefaultRoomWorkspace(room)})),
     sharedRooms:sharedRoomState(),
+    effortLogs:scoped?all('SELECT * FROM effort_logs WHERE room=? ORDER BY id DESC LIMIT 30',scoped):all('SELECT * FROM effort_logs ORDER BY id DESC LIMIT 30'),
     members,
     messages,
     hasMoreMessages,
