@@ -5602,7 +5602,7 @@ function unitChange(unit,project){
   repos.sort((x,y)=>y.lines-x.lines);
   return {repos,lines:repos.reduce((sum,r)=>sum+r.lines,0)};
 }
-const HIGH_IMPACT_FILES=/^(?:db\.cjs|hub\.cjs|bridge\.cjs|remote-site\/handler\.mjs|remote-site\/cloudflare\/|scripts\/release\.ps1|update\.ps1|start\.ps1)$/i;
+const HIGH_IMPACT_FILES=/^(?:db\.cjs|hub\.cjs|bridge\.cjs|remote-site\/handler\.mjs|remote-site\/cloudflare\/.+|scripts\/release\.ps1|update\.ps1|start\.ps1)$/i;
 const DOC_ONLY_FILES=/^(?:docs\/|CHANGELOG\.md$|VERSION$|README\.md$)/i;
 function unitReviewReasons(items,change){
   const has=(kind,done)=>items.some(i=>new RegExp('(?:^|\\s)'+kind+':').test(String(i.text||''))&&(!done||i.state==='done'||i.state==='unverified'));

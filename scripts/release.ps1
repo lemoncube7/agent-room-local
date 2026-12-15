@@ -13,8 +13,14 @@ function Check([string]$Step, [object]$Output = $null) {
     }
 }
 function RunTest([string]$Step, [string]$Cmd) {
-    $out = Invoke-Expression $Cmd 2>&1
-    $out | ForEach-Object { $_ }
+    $prevPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $out = Invoke-Expression $Cmd 2>&1
+    } finally {
+        $ErrorActionPreference = $prevPref
+    }
+    $out | ForEach-Object { if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.ToString() } else { $_ } }
     Check $Step $out
 }
 
