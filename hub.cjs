@@ -1169,6 +1169,7 @@ function executeSessionRotation(participant,row,session,req,activeThread){
   const pendingPayload={...req,fromThread:prevThread,historyId,status:'ready'};
   run('UPDATE cli_sessions SET thread=NULL,policy_version=0,session_rotations=?,session_rotate_root=?,pending_handoff=?,rollback_thread=?,rollback_history_id=? WHERE member=?',
     req.nextCount,req.root||null,JSON.stringify(pendingPayload),prevThread,historyId,participant);
+  run("UPDATE agent_questions SET answered=? WHERE member=? AND answered IS NULL AND (id LIKE 'rot:%' OR id LIKE 'rest:%')",now,participant);
   promptBlockMemo.delete(participant);
   try{invalidateAgentHost(participant);}catch{}
   notifyStateChange();
@@ -1200,6 +1201,7 @@ function executeSessionRestore(participant,room,historyId){
     }
     run('UPDATE cli_sessions SET thread=?,policy_version=0,pending_handoff=NULL,rollback_thread=NULL,rollback_history_id=NULL WHERE member=?',target.thread,participant);
     run("UPDATE session_history SET status='restored' WHERE id=?",target.id);
+    run("UPDATE agent_questions SET answered=? WHERE member=? AND answered IS NULL AND (id LIKE 'rot:%' OR id LIKE 'rest:%')",now,participant);
     db.exec('COMMIT');
   }catch(error){db.exec('ROLLBACK');throw error;}
   promptBlockMemo.delete(participant);
@@ -3832,8 +3834,13 @@ async function cliTurn(participant, prompt, inputSeq){
     if(!recipient&&!discussionReply&&!questionResult.asked&&!result.issue)for(const target of agentMentionTargets(body,peers,participant))called.add(target);
     const flowCommand=parseFlowCommand(body);
     const silent=!body;
+    let hasAwaitingRotation=false;
+    if(session.pending_handoff){try{hasAwaitingRotation=JSON.parse(session.pending_handoff)?.status==='awaiting_approval';}catch{}}
+    const clearHandoffSql=!result.issue
+      ?((session.pending_handoff&&!hasAwaitingRotation?', pending_handoff=NULL':'')+(session.rollback_thread?', rollback_thread=NULL, rollback_history_id=NULL':''))
+      :'';
     run('UPDATE cli_sessions SET thread=?, last_cli_error=?, turns=turns+?, input_tokens=input_tokens+?, output_tokens=output_tokens+?, cost_usd=cost_usd+?, last_usage=?, policy_version=?'
-      +(!result.issue&&(session.pending_handoff||session.rollback_thread)?', pending_handoff=NULL, rollback_thread=NULL, rollback_history_id=NULL':'')
+      +clearHandoffSql
       +' WHERE member=?',
       rolledBackThread||result.id,result.issue?JSON.stringify(result.issue):null,result.usage?.turns||1,result.usage?.inputTokens||0,result.usage?.outputTokens||0,result.usage?.costUsd||0,JSON.stringify(result.usage||null),nextPolicyVersion,participant);
     if(result.issue?.code==='auth_expired')openLoginTerminal(session.provider,session.project);
@@ -4538,18 +4545,26 @@ function resolveAgentQuestion(action,{id,room,answer},source=null){
     const session=one('SELECT * FROM cli_sessions WHERE member=?',question.member);
     let pending=null;try{pending=JSON.parse(session?.pending_handoff||'null');}catch{}
     const now=new Date().toISOString();
-    run('UPDATE agent_questions SET answered=? WHERE id=?',now,question.id);
-    if(approved&&session&&pending?.status==='awaiting_approval'&&(session.thread||pending.fromThread)){
-      if(executeSessionRotation(question.member,{room:question.room},session,pending,session.thread||pending.fromThread)){
-        const human='human:'+question.room;
-        run("INSERT OR IGNORE INTO members(id,room,name,state) VALUES(?,?,?,'human')",human,question.room,'나');
-        storeMessage(question.room,question.member,'세션 교체 승인을 받아 새 세션으로 이어갈게요.',pending.inputSeq||null,null,'rot-ok:'+randomUUID());
-        setImmediate(()=>void cliTurn(question.member,'[Agent Room session-handoff] 사용자가 세션 교체를 승인했습니다. 이어받기 맥락을 바탕으로 중단 없이 작업을 이어가세요.',pending.inputSeq||null));
-        notifyStateChange();
-        return {ok:true,approved:true};
+    if(approved){
+      if(cliBusy.has(question.member))throw Error('에이전트가 현재 작업 중이에요. 작업이 끝난 뒤 다시 승인해 주세요.');
+      if(session&&pending?.status==='awaiting_approval'&&(session.thread||pending.fromThread)){
+        if(executeSessionRotation(question.member,{room:question.room},session,pending,session.thread||pending.fromThread)){
+          run('UPDATE agent_questions SET answered=? WHERE id=?',now,question.id);
+          const human='human:'+question.room;
+          run("INSERT OR IGNORE INTO members(id,room,name,state) VALUES(?,?,?,'human')",human,question.room,'나');
+          storeMessage(question.room,question.member,'세션 교체 승인을 받아 새 세션으로 이어갈게요.',pending.inputSeq||null,null,'rot-ok:'+randomUUID());
+          setImmediate(()=>void cliTurn(question.member,'[Agent Room session-handoff] 사용자가 세션 교체를 승인했습니다. 이어받기 맥락을 바탕으로 중단 없이 작업을 이어가세요.',pending.inputSeq||null));
+          notifyStateChange();
+          return {ok:true,approved:true};
+        }
       }
+      run('UPDATE agent_questions SET answered=? WHERE id=?',now,question.id);
+      storeMessage(question.room,question.member,'대기 중인 세션 교체 요청이 만료되어 현재 세션을 유지합니다.',pending?.inputSeq||null,null,'rot-expired:'+randomUUID());
+      notifyStateChange();
+      return {ok:true,approved:false,expired:true};
     }
-    run('UPDATE cli_sessions SET pending_handoff=NULL WHERE member=?',question.member);
+    run('UPDATE agent_questions SET answered=? WHERE id=?',now,question.id);
+    if(pending?.status==='awaiting_approval')run('UPDATE cli_sessions SET pending_handoff=NULL WHERE member=?',question.member);
     storeMessage(question.room,question.member,'세션 교체가 거절되어 현재 세션을 유지합니다.',pending?.inputSeq||null,null,'rot-deny:'+randomUUID());
     notifyStateChange();
     return {ok:true,approved:false};
@@ -4558,10 +4573,13 @@ function resolveAgentQuestion(action,{id,room,answer},source=null){
     const ans=answer.trim();
     const approved=/^(?:승인|예$|o\b|yes\b|approve)/i.test(ans);
     const historyId=Number(String(question.id).split(':')[2]||0);
-    run('UPDATE agent_questions SET answered=? WHERE id=?',new Date().toISOString(),question.id);
     if(approved&&historyId>0){
-      return executeSessionRestore(question.member,question.room,historyId);
+      const res=executeSessionRestore(question.member,question.room,historyId);
+      run('UPDATE agent_questions SET answered=? WHERE id=?',new Date().toISOString(),question.id);
+      notifyStateChange();
+      return res;
     }
+    run('UPDATE agent_questions SET answered=? WHERE id=?',new Date().toISOString(),question.id);
     storeMessage(question.room,question.member,'세션 복귀가 거절되어 현재 세션을 유지합니다.',null,null,'rest-deny:'+randomUUID());
     notifyStateChange();
     return {ok:true,approved:false};

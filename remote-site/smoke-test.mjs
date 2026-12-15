@@ -496,7 +496,7 @@ console.log('Passed: two PCs on one Site keep rooms, same-seq events, snapshots 
  assert.equal(syncNotifs[1].closed,true,'resolved approval notification must be closed');
  assert.equal(syncNotifs[2].closed,false,'active tag-only approval notification with room prefix must NOT be closed');
  // Urgent approval/question pushes must use Urgency: high so Android Doze does not delay them past the approval timeout.
- assert(pushSrc.includes("const urgency=['approval','question'].includes(item?.kind)?'high':'normal'")&&pushSrc.includes('Urgency:urgency'));
+ assert(pushSrc.includes("const urgency=['approval','question','important'].includes(item?.kind)?'high':'normal'")&&pushSrc.includes('Urgency:urgency'));
  // Net log timestamps must render in device local time rather than raw UTC ISO slicing (seq 7646).
  const nlStart=pageSrc.indexOf('function fmtLocalLogTime(');
  const nlEnd=pageSrc.indexOf('let lastDirectState=',nlStart);

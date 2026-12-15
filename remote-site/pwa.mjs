@@ -42,8 +42,8 @@ self.addEventListener('push', event => {
     const list=await self.clients.matchAll({type:'window'});
     list.forEach(client=>client.postMessage({type:'agent-room-push-preview',preview}));
   })().catch(()=>{}):Promise.resolve();
-  const urgent=kind==='approval'||kind==='question';
-  const kindTag=kind==='approval'?'approval-':kind==='question'?'question-':'';
+  const urgent=kind==='approval'||kind==='question'||kind==='important';
+  const kindTag=kind==='approval'?'approval-':kind==='question'?'question-':kind==='important'?'important-':'';
   const tag=data?.tag||('agent-room-'+kindTag+(room||'reply')+(urgent&&itemId?'-'+itemId:''));
   const actions=Array.isArray(data?.actions)?data.actions:undefined;
   event.waitUntil(Promise.all([save,self.registration.showNotification(data?.title || 'Agent Room', {

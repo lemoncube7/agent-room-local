@@ -521,7 +521,7 @@ function renderRemoteImportant(){
   }
   if(!item.acked_at){
    const ack=el('button','확인');ack.type='button';
-   ack.onclick=async()=>{ack.disabled=true;await sendControl({control:'ack_important',room:item.room,id_target:item.id});renderRemoteImportant();};
+   ack.onclick=async()=>{ack.disabled=true;const ok=await sendControl({control:'ack_important',room:item.room,id_target:item.id});if(!ok)ack.disabled=false;renderRemoteImportant();};
    acts.append(ack);
   }
   head.append(acts);
@@ -1650,6 +1650,9 @@ async function syncRemoteNotifications(roomId,approvalsList){
   if(!reg?.getNotifications)return;
   const activeIds=new Set((approvalsList||[]).map(a=>String(a.id)));
   const activeTags=new Set((approvalsList||[]).map(a=>'agent-room-approval-'+a.room+'-'+a.id));
+  const activeImportant=(typeof lastSnap!=='undefined'&&Array.isArray(lastSnap?.importantNotices)?lastSnap.importantNotices:[]).filter(i=>!i.acked_at);
+  const activeImportantIds=new Set(activeImportant.map(i=>String(i.id)));
+  const activeImportantTags=new Set(activeImportant.map(i=>'agent-room-important-'+i.room+'-'+i.id));
   for(const n of await reg.getNotifications()){
    const tag=String(n.tag||'');
    if(!document.hidden&&roomId&&tag==='agent-room-'+roomId){n.close();continue;}
@@ -1657,6 +1660,10 @@ async function syncRemoteNotifications(roomId,approvalsList){
     const dataId=n.data?.id?String(n.data.id):'';
     const suffix=tag.startsWith('agent-room-approval-')?tag.slice('agent-room-approval-'.length):'';
     const stillActive=(dataId&&activeIds.has(dataId))||activeTags.has(tag)||(suffix&&activeIds.has(suffix));
+    if(!stillActive)n.close();
+   }else if(n.data?.kind==='important'||tag.startsWith('agent-room-important-')){
+    const dataId=n.data?.id?String(n.data.id):'';
+    const stillActive=(dataId&&activeImportantIds.has(dataId))||activeImportantTags.has(tag);
     if(!stillActive)n.close();
    }
   }

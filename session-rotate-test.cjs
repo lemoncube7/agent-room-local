@@ -108,6 +108,18 @@ exports.runCodex = async (project, prompt, session, provider, model, effort, opt
     fs.writeFileSync(path.join(project, 'mcp-wait.json'), JSON.stringify(out));
     return { id: session || 'new-thread-2', reply: '사용자 확인 대기' };
   }
+  if (reqPart.includes('ROTATE-RACE-FLOW') && !p.includes('session-handoff')) {
+    return { id: session || 'old-thread-1', reply: '[[ROTATE_SESSION: 경쟁 조건 테스트 | 새 세션으로 | 완료 | 없음 | 없음 | 경쟁 보존]]' };
+  }
+  if (p.includes('session-handoff') && p.includes('경쟁 보존')) {
+    return { id: 'new-thread-3', reply: '경쟁 조건 교체 완료' };
+  }
+  if (reqPart.includes('BUSY-HOLD-TURN') && !p.includes('session-handoff')) {
+    const gate = path.join(project, 'busy-release.flag');
+    const end = Date.now() + 10000;
+    while (!fs.existsSync(gate) && Date.now() < end) await new Promise(r => setTimeout(r, 80));
+    return { id: session || 'old-thread-1', reply: '다른 턴 정상 완료' };
+  }
   return { id: session || 'new-thread-2', reply: '일반 응답' };
 };
 `);
@@ -268,7 +280,50 @@ async function main() {
     const preservedCurrent = db.prepare('SELECT * FROM session_history WHERE member=? AND thread=? ORDER BY id DESC LIMIT 1').get(agentId, 'new-thread-2');
     assert.ok(preservedCurrent, 'current session must be archived in session_history upon restore');
 
-    console.log('Passed: session rotation approval, restart persistence, rejection, result.issue rollback, silent turn, WAIT guard, and session history restore.');
+    // 7. Approval race-condition guards (#8020 / #8000 item 14):
+    // 7a. Start a rotation request (awaiting_approval) + also create a second open rest: approval card
+    await control({ action: 'user_message', room, text: '@솔 ROTATE-RACE-FLOW' });
+    const raceRotQ = await until(async () => (await state()).questions.find(q => q.room === room && q.id.startsWith('rot:')), 'race rot question');
+    await control({ action: 'restore_session', room, participant: agentId, historyId: preservedCurrent.id });
+    const raceRestQ = (await state()).questions.find(q => q.room === room && q.id.startsWith('rest:'));
+    assert.ok(raceRestQ, 'rest approval card created alongside rot card');
+
+    // 7b. Trigger a slow/busy turn while both approval cards are open
+    const gateFile = path.join(root, 'busy-release.flag');
+    await control({ action: 'user_message', room, text: '@솔 BUSY-HOLD-TURN' });
+    await until(async () => (await state()).members.find(m => m.id === agentId)?.busy, 'agent busy during BUSY-HOLD-TURN');
+
+    // While busy, approving rot: or rest: MUST fail with retryable error AND leave both cards open!
+    const rawControl = async (body) => {
+      const cookie = 'agent_room=' + fs.readFileSync(path.join(root, 'local/browser-key'), 'utf8').trim();
+      const r = await fetch(config.url + '/control', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: config.url, Cookie: cookie },
+        body: JSON.stringify(body)
+      });
+      return { status: r.status, body: await r.json().catch(() => ({})) };
+    };
+    const busyRot = await rawControl({ action: 'answer_question', room, id: raceRotQ.id, answer: '승인: 새 세션으로 교체' });
+    assert.equal(busyRot.status, 400, 'rot approval while busy must be rejected');
+    const busyRest = await rawControl({ action: 'answer_question', room, id: raceRestQ.id, answer: '승인: 이전 세션으로 복귀' });
+    assert.equal(busyRest.status, 400, 'rest approval while busy must be rejected');
+    const stillOpenWhileBusy = (await state()).questions.filter(q => q.id === raceRotQ.id || q.id === raceRestQ.id);
+    assert.equal(stillOpenWhileBusy.length, 2, 'failed approvals while busy must keep both cards open for retry');
+
+    // 7c. Release the other turn; once it finishes, pending_handoff(awaiting_approval) MUST STILL be preserved!
+    fs.writeFileSync(gateFile, 'go');
+    await until(async () => (await state()).messages.some(m => m.body === '다른 턴 정상 완료') && !(await state()).members.find(m => m.id === agentId)?.busy, 'other turn done');
+    const preservedPending = JSON.parse(db.prepare('SELECT pending_handoff FROM cli_sessions WHERE member=?').get(agentId).pending_handoff || 'null');
+    assert.equal(preservedPending?.status, 'awaiting_approval', 'other turn completion must preserve pending_handoff awaiting_approval');
+
+    // 7d. Now approving raceRotQ succeeds, switches to new-thread-3, AND cleans up stale raceRestQ!
+    await control({ action: 'answer_question', room, id: raceRotQ.id, answer: '승인: 새 세션으로 교체' });
+    await until(async () => (await state()).messages.some(m => m.body === '경쟁 조건 교체 완료') && !(await state()).members.find(m => m.id === agentId)?.busy, 'race rotation completed');
+    assert.equal(db.prepare('SELECT thread FROM cli_sessions WHERE member=?').get(agentId).thread, 'new-thread-3');
+    const staleCardsAfterSuccess = (await state()).questions.filter(q => q.member === agentId && (q.id.startsWith('rot:') || q.id.startsWith('rest:')));
+    assert.equal(staleCardsAfterSuccess.length, 0, 'successful rotation must close all stale rot:/rest: cards for that member');
+
+    console.log('Passed: session rotation approval, restart persistence, rejection, result.issue rollback, silent turn, WAIT guard, session history restore, and approval race-condition guards.');
   } finally {
     db.close();
     await stopHub();

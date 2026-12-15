@@ -90,7 +90,7 @@ export async function sendReplyPush(db,ownerHash,subject,event,send=fetch,onlyEn
   if(event.room)try{roomName=(await db.prepare('SELECT name FROM remote_rooms WHERE id=?').bind(event.room).first())?.name||'';}catch{}
   const kind=event.kind&&event.id?event.kind:Number.isSafeInteger(event.seq)&&event.seq>0?'message':'';
   const item=kind&&event.id?{kind,id:String(event.id)}:kind==='message'?{kind:'message',id:String(event.seq)}:undefined;
-  const tag=event.room&&item?.id&&['approval','question'].includes(item.kind)
+  const tag=event.room&&item?.id&&['approval','question','important'].includes(item.kind)
     ?`agent-room-${item.kind}-${event.room}-${item.id}`
     :'agent-room-'+(event.room||'reply');
   const actions=item?.kind==='approval'
@@ -109,7 +109,7 @@ export async function sendReplyPush(db,ownerHash,subject,event,send=fetch,onlyEn
     if(!url)return;
     if(!tokens.has(url.origin))tokens.set(url.origin,token(url.origin));
     const body=p256dh&&auth?await encryptPushPayload(payload,p256dh,auth):undefined;
-    const urgency=['approval','question'].includes(item?.kind)?'high':'normal';
+    const urgency=['approval','question','important'].includes(item?.kind)?'high':'normal';
     const response=await send(url,{method:'POST',body,redirect:'manual',signal:AbortSignal.timeout(8000),headers:{
       Authorization:'vapid t='+await tokens.get(url.origin)+', k='+public_key,
       TTL:'300',Urgency:urgency,Topic:topic,...(body?{'Content-Encoding':'aes128gcm','Content-Type':'application/octet-stream'}:{})

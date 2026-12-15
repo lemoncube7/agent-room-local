@@ -209,7 +209,62 @@ async function main() {
     const ackedRow = afterAck.importantNotices.find(n => n.id === targetNotice.id);
     assert.ok(ackedRow && ackedRow.acked_at, 'acked important notice must remain in history with acked_at');
 
-    console.log('Passed: important MCP/tag, code/quote ignore, non-blocking execution, restart persistence, ack history, and remote scope.');
+    // 5. Remote Site handler (/api/room/browser ack_important) + push.mjs high urgency & unique tag
+    const { handleRoom } = await import(require('node:url').pathToFileURL(path.join(root, 'remote-site/handler.mjs')).href);
+    const { sendReplyPush } = await import(require('node:url').pathToFileURL(path.join(root, 'remote-site/cloudflare/push.mjs')).href);
+    const siteDb = new DatabaseSync(':memory:');
+    siteDb.exec(`
+      CREATE TABLE remote_rooms(id TEXT PRIMARY KEY, name TEXT NOT NULL, node TEXT);
+      CREATE TABLE remote_commands(id TEXT PRIMARY KEY, text TEXT NOT NULL, created INTEGER NOT NULL, room TEXT, delivered INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE remote_push_key(id INTEGER PRIMARY KEY, private_jwk TEXT NOT NULL, public_key TEXT NOT NULL);
+      CREATE TABLE remote_push_subscriptions(endpoint TEXT PRIMARY KEY, owner_hash TEXT NOT NULL, expires_at INTEGER NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL);
+    `);
+    siteDb.prepare('INSERT INTO remote_rooms(id,name) VALUES(?,?)').run(sharedRoom, 'shared-room');
+    const wrapD1 = (sqlite) => {
+      const prep = (sql) => {
+        const make = (params = []) => ({
+          bind: (...p) => make(p),
+          first: async () => sqlite.prepare(sql).get(...params) ?? null,
+          all: async () => ({ results: sqlite.prepare(sql).all(...params) }),
+          run: async () => ({ meta: sqlite.prepare(sql).run(...params) })
+        });
+        return make();
+      };
+      return { prepare: prep, batch: async (list) => Promise.all(list.map(s => s.run())) };
+    };
+    const d1 = wrapD1(siteDb);
+    const envSite = { DB: d1, REMOTE_OWNER_ID: 'owner-1', REMOTE_DEVICE_KEY: 'k'.repeat(40), BEARER_VERIFIED: true };
+    const reqAckOk = new Request('https://site.example/api/room/browser', {
+      method: 'POST',
+      headers: { Origin: 'https://site.example', 'Content-Type': 'application/json', Authorization: 'Bearer tok', 'oai-authenticated-user-id': 'owner-1' },
+      body: JSON.stringify({ id: randomUUID(), room: sharedRoom, control: 'ack_important', id_target: targetNotice.id })
+    });
+    const resAckOk = await handleRoom(reqAckOk, envSite);
+    assert.equal(resAckOk.status, 200, 'Site /api/room/browser must accept ack_important');
+    const reqAckBad = new Request('https://site.example/api/room/browser', {
+      method: 'POST',
+      headers: { Origin: 'https://site.example', 'Content-Type': 'application/json', Authorization: 'Bearer tok', 'oai-authenticated-user-id': 'owner-1' },
+      body: JSON.stringify({ id: randomUUID(), room: sharedRoom, control: 'ack_important', id_target: 'not-a-uuid' })
+    });
+    const resAckBad = await handleRoom(reqAckBad, envSite);
+    assert.equal(resAckBad.status, 400, 'Site /api/room/browser must reject malformed ack_important id_target');
+
+    // Push tag & Urgency: 'high' verification for important notices
+    const kp = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+    const rawPub = new Uint8Array(await crypto.subtle.exportKey('raw', kp.publicKey));
+    const b64u = b => Buffer.from(b).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    const authBytes = require('node:crypto').randomBytes(16);
+    siteDb.prepare('INSERT INTO remote_push_subscriptions VALUES(?,?,?,?,?)')
+      .run('https://fcm.googleapis.com/fcm/send/imp-test', 'owner-hash', Date.now() + 60000, b64u(rawPub), b64u(authBytes));
+    const pushCalls = [];
+    const pushRes = await sendReplyPush(d1, 'owner-hash', 'https://site.example', {
+      kind: 'important', id: targetNotice.id, room: sharedRoom, name: '필독 · 클로드', text: '실제 장애 발견'
+    }, async (url, opts) => { pushCalls.push({ url: String(url), headers: opts.headers }); return new Response('', { status: 201 }); });
+    assert.equal(pushRes.accepted, 1);
+    assert.equal(pushCalls[0].headers.Urgency, 'high', 'important push must use high urgency');
+    siteDb.close();
+
+    console.log('Passed: important MCP/tag, code/quote ignore, non-blocking execution, restart persistence, ack history, remote scope, Site ack_important, and high-urgency push.');
   } finally {
     db.close();
     await stopHub();
