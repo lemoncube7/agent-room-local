@@ -6044,7 +6044,7 @@ const NO_REPLY_WANTED=/답장\s*(?:안|하지)\s*해도|답장\s*(?:필요|없)|
 function recheckUnansweredAssignments(now=Date.now()){
   const minAge=Number(process.env.AGENT_ROOM_RECHECK_AFTER_MS)||60000;
   const since=new Date(now-24*3600000).toISOString();
-  const END=new Set(['no_reply','failed','uncertain']);
+  const END=new Set(['no_reply','failed','uncertain','context_seen']);
   for(const msg of all("SELECT seq,room,body,request,created FROM messages WHERE author LIKE 'human:%' AND retracted=0 AND created>? AND request NOT LIKE 'receipt:%' AND request NOT LIKE 'agent-flow:%' AND seq NOT IN (SELECT seq FROM assignment_rechecks) ORDER BY seq",since)){
     if(NO_REPLY_WANTED.test(String(msg.body||'')))continue;
     const assigned=all('SELECT member,state,priority FROM deliveries WHERE seq=?',msg.seq).filter(r=>(r.priority||0)>=1);

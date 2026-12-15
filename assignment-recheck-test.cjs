@@ -72,9 +72,13 @@ async function main(){
     db.prepare("INSERT OR IGNORE INTO members(id,room,name,state) VALUES('human:t',?,'나','human')").run(room);
     let nextSeq=0;
     const human=(body,{retracted=0,states=[['일꾼1','no_reply'],['일꾼2','failed']]}={})=>{
-      const seq=Number(db.prepare("INSERT INTO messages(room,author,request,body,created,retracted) VALUES(?,'human:t',?,?,?,?)").run(room,'req-'+(++nextSeq)+'-'+randomUUID(),body,new Date().toISOString(),retracted).lastInsertRowid);
-      for(const [name,state] of states)db.prepare("INSERT INTO deliveries(seq,member,state,priority) VALUES(?,?,?,1)").run(seq,{일꾼1:worker1,일꾼2:worker2,감독:sup}[name],state);
-      return seq;
+      db.exec('BEGIN');
+      try{
+        const seq=Number(db.prepare("INSERT INTO messages(room,author,request,body,created,retracted) VALUES(?,'human:t',?,?,?,?)").run(room,'req-'+(++nextSeq)+'-'+randomUUID(),body,new Date().toISOString(),retracted).lastInsertRowid);
+        for(const [name,state] of states)db.prepare("INSERT INTO deliveries(seq,member,state,priority) VALUES(?,?,?,1)").run(seq,{일꾼1:worker1,일꾼2:worker2,감독:sup}[name],state);
+        db.exec('COMMIT');
+        return seq;
+      }catch(e){db.exec('ROLLBACK');throw e;}
     };
     const recheckMsg=seq=>db.prepare("SELECT seq,recipient,body FROM messages WHERE request=?").get('assign-recheck:'+seq);
     const warnMsg=seq=>db.prepare("SELECT body FROM messages WHERE room=? AND author LIKE 'system:recheck:%' AND body LIKE ?").get(room,'%seq '+seq+':%');
