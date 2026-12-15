@@ -175,9 +175,17 @@ function checkCommitScope({ project, plannedFiles, baseline, peerTasks, currentM
   const foreignStaged = [];
   const outOfScopeStaged = [];
 
+  const repoPrefixes = snap.repos.map(r => r.rel).filter(r => r && r !== '.');
+  const fileMatchesScope = (file, scope) => {
+    if (scopesOverlap(file, scope)) return true;
+    for (const pre of repoPrefixes) {
+      if (file.startsWith(pre + '/') && scopesOverlap(file.slice(pre.length + 1), scope)) return true;
+    }
+    return false;
+  };
   for (const file of snap.staged) {
-    const inPlanned = planned.some(p => scopesOverlap(file, p));
-    const peerOwner = activePeers.find(t => parseFileScope(t.files).some(pf => scopesOverlap(file, pf)));
+    const inPlanned = planned.some(p => fileMatchesScope(file, p));
+    const peerOwner = activePeers.find(t => parseFileScope(t.files).some(pf => fileMatchesScope(file, pf)));
     if (baseStaged.has(file) && !inPlanned) {
       foreignStaged.push({ file, reason: 'baseline_staged' });
       continue;
@@ -199,8 +207,8 @@ function checkCommitScope({ project, plannedFiles, baseline, peerTasks, currentM
 
   const overlappingPeers = detectParallelConflicts(activePeers, currentMember, planned);
   const baselinePreserved =
-    [...baseStaged].every(f => stagedSet.has(f) || planned.some(p => scopesOverlap(f, p))) &&
-    baseUnstaged.every(f => unstagedSet.has(f) || stagedSet.has(f) || planned.some(p => scopesOverlap(f, p)));
+    [...baseStaged].every(f => stagedSet.has(f) || planned.some(p => fileMatchesScope(f, p))) &&
+    baseUnstaged.every(f => unstagedSet.has(f) || stagedSet.has(f) || planned.some(p => fileMatchesScope(f, p)));
 
   const safeToCommit = foreignStaged.length === 0 && outOfScopeStaged.length === 0;
   const parts = [];
