@@ -994,7 +994,7 @@ function supportedEffortsFor(provider,model){
     if(/opus/i.test(m))return ['low','medium','high','max'];
     return ['low','medium','high'];
   }
-  return ['low','medium','high'];
+  return [];
 }
 // @arch 03#자율-추론-강도
 // 에이전트가 자신의 추론 강도를 일시 조절한다. 실행 중인 턴/호스트를 끊지 않고 다음 턴부터 적용하며,
@@ -1006,6 +1006,7 @@ function requestSelfEffortChange(participant,room,rootSeq,args={}){
   const nextEffort=normalizeEffort(String(args.effort||'').trim().toLowerCase());
   if(!nextEffort)throw Error('변경할 추론 강도(low/medium/high 등)를 지정해 주세요.');
   const supported=supportedEffortsFor(session.provider,session.model);
+  if(!supported.length)throw Error(`${session.provider}는 실행 중 추론 강도 조절을 지원하지 않아요.`);
   if(!supported.includes(nextEffort))throw Error(`${session.provider}${session.model?'/'+session.model:''} 모델은 '${nextEffort}' 추론 강도를 지원하지 않아요 (지원: ${supported.join(', ')}).`);
   const minE=session.effort_min||'low', maxE=session.effort_max||'high';
   if(EFFORT_ORDER[nextEffort]<(EFFORT_ORDER[minE]||1)||EFFORT_ORDER[nextEffort]>(EFFORT_ORDER[maxE]||3)){
@@ -1153,6 +1154,31 @@ function rollbackFailedRotation(participant,room,session){
   notifyStateChange();
   return true;
 }
+// @arch 03#세션-이력-및-복귀
+function executeSessionRestore(participant,room,historyId){
+  if(cliBusy.has(participant))throw Error('에이전트가 작업 중일 때는 세션을 복귀할 수 없어요.');
+  const target=one('SELECT * FROM session_history WHERE id=? AND member=? AND room=?',historyId,participant,room);
+  if(!target)throw Error('복귀할 이전 세션을 찾을 수 없어요.');
+  const session=one('SELECT * FROM cli_sessions WHERE member=?',participant);
+  if(!session)throw Error('CLI session not found.');
+  const now=new Date().toISOString();
+  db.exec('BEGIN');
+  try{
+    if(session.thread&&session.thread!==target.thread){
+      run("INSERT INTO session_history(member,room,provider,model,thread,reason,handoff_json,root,turns,input_tokens,output_tokens,cost_usd,status,created_at,archived_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'archived',?,?)",
+        participant,room,session.provider,session.model||null,session.thread,'이전 세션 복귀로 인한 현재 세션 보관',null,null,
+        Number(session.turns||0),Number(session.input_tokens||0),Number(session.output_tokens||0),Number(session.cost_usd||0),now,now);
+    }
+    run('UPDATE cli_sessions SET thread=?,policy_version=0,pending_handoff=NULL,rollback_thread=NULL,rollback_history_id=NULL WHERE member=?',target.thread,participant);
+    run("UPDATE session_history SET status='restored' WHERE id=?",target.id);
+    db.exec('COMMIT');
+  }catch(error){db.exec('ROLLBACK');throw error;}
+  promptBlockMemo.delete(participant);
+  try{invalidateAgentHost(participant);}catch{}
+  storeMessage(room,participant,'이전 세션(#'+target.id+')으로 복귀했어요. 기존 세션은 이력에 보관되었습니다.');
+  notifyStateChange();
+  return {ok:true,restoredThread:target.thread,historyId:target.id};
+}
 function editAgent(args){
   const agent=one("SELECT provider,model,effort,permission_profile,auto_effort,effort_min,effort_max,temp_effort,members.name FROM cli_sessions JOIN members ON members.id=cli_sessions.member WHERE member=? AND room=? AND state='approved'",args.participant,args.room);
   if(!agent)throw Error('Connected CLI agent not found.');
@@ -1187,6 +1213,7 @@ function editAgent(args){
   const effAuto=autoEffort??(agent.auto_effort??1);
   const effMin=effortMin??(agent.effort_min||'low');
   const effMax=effortMax??(agent.effort_max||'high');
+  if((EFFORT_ORDER[effMin]||1)>(EFFORT_ORDER[effMax]||3))throw Error('허용 최소 추론 강도는 허용 최대보다 높을 수 없어요.');
   const clearTemp=Boolean(agent.temp_effort)&&(
     effAuto===0
     ||(args.effort!==undefined&&nextEffort!==agent.effort)
@@ -2426,7 +2453,7 @@ function runRoomTool({turn,name,args={}}){
         const rootSeq=t.seq?(unitRootSeq(t.seq)||t.seq):null;
         const res=requestSelfEffortChange(participant,room,rootSeq,args);
         t.effortChanged=true;
-        return {...res,note:'다음 턴부터 적용됩니다(현재 턴은 중단되지 않음). 바로 새 강도로 이어가려면 [[CONTINUE]]로 턴을 마무리하세요.'};
+        return {...res,note:'다음 턴부터 적용됩니다(현재 턴은 중단되지 않음). 바로 새 강도로 이어가려면 finish(status:"continue")(또는 [[CONTINUE]])로 턴을 마무리하세요. 이미 같은 내용을 출력한 경우 중복 실행하지 마세요.'};
       }
       case 'rotate_session':{
         const t=needTurn();
@@ -3447,8 +3474,9 @@ async function cliTurn(participant, prompt, inputSeq){
     const usedTempEffort=tempAllowed&&rootMatches?rawTempEffort:null;
     const usedTempScope=usedTempEffort?rawTempScope:null;
     const effectiveEffort=usedTempEffort||session.effort;
-    const effortNote=session.auto_effort!==0
-      ?'\nAutonomous effort: allowed ['+(session.effort_min||'low')+'..'+(session.effort_max||'high')+'] (supported: '+supportedEffortsFor(session.provider,session.model).join(', ')+'; current: '+(effectiveEffort||'default')+'). Use room tool set_effort (or [[EFFORT: level | reason | scope?]]) only when complexity clearly warrants changing effort for the next turn (auto-reverts afterward).'
+    const supportedList=supportedEffortsFor(session.provider,session.model);
+    const effortNote=session.auto_effort!==0&&supportedList.length
+      ?'\nAutonomous effort: allowed ['+(session.effort_min||'low')+'..'+(session.effort_max||'high')+'] (supported: '+supportedList.join(', ')+'; current: '+(effectiveEffort||'default')+'). Use room tool set_effort (or [[EFFORT: level | reason | scope?]]) only when complexity clearly warrants changing effort for the next turn (auto-reverts afterward).'
       :'';
     const context='';
     const workspaceContext=origin?.author==='human:'+row.room&&isDefaultRoomWorkspace({id:row.room,project:session.project})
@@ -3592,7 +3620,7 @@ async function cliTurn(participant, prompt, inputSeq){
       /^unit-review-back:/.test(input?.request||'')?'revision':/^unit-cascade:/.test(input?.request||'')?'cascade':/^job-review:/.test(input?.request||'')?'summary':'execution';
     let result, rolledBackThread=null;
     const turnStarted=Date.now();
-    const turnExtra=(ok,code)=>({member:participant,effort:effectiveEffort||null,ok,durationMs:Date.now()-turnStarted,code:code||null});
+    const turnExtra=(ok,code)=>({member:participant,effort:session.provider==='agy'?null:(effectiveEffort||null),ok,durationMs:Date.now()-turnStarted,code:code||null});
     try{result=await invokeCli(session.project,fullPrompt,session.thread,session.provider,session.model,effectiveEffort,turnOptions);}
     catch(error){
       if(prevSig)promptBlockMemo.set(participant,prevSig);else promptBlockMemo.delete(participant);
@@ -4479,6 +4507,18 @@ function resolveAgentQuestion(action,{id,room,answer},source=null){
     notifyStateChange();
     return {ok:true,approved:false};
   }
+  if(String(question.id).startsWith('rest:')){
+    const ans=answer.trim();
+    const approved=/^(?:승인|예$|o\b|yes\b|approve)/i.test(ans);
+    const historyId=Number(String(question.id).split(':')[2]||0);
+    run('UPDATE agent_questions SET answered=? WHERE id=?',new Date().toISOString(),question.id);
+    if(approved&&historyId>0){
+      return executeSessionRestore(question.member,question.room,historyId);
+    }
+    storeMessage(question.room,question.member,'세션 복귀가 거절되어 현재 세션을 유지합니다.',null,null,'rest-deny:'+randomUUID());
+    notifyStateChange();
+    return {ok:true,approved:false};
+  }
   db.exec('BEGIN');
   try{
     const human='human:'+question.room;
@@ -4526,6 +4566,7 @@ async function createManagedAgent(args,onCreated){
   const autoEffort=args.autoEffort===false?0:1;
   const effortMin=normalizeEffort(args.effortMin)||'low';
   const effortMax=normalizeEffort(args.effortMax)||'high';
+  if((EFFORT_ORDER[effortMin]||1)>(EFFORT_ORDER[effortMax]||3))throw Error('허용 최소 추론 강도는 허용 최대보다 높을 수 없어요.');
   db.exec('BEGIN IMMEDIATE');
   try{
     run('INSERT INTO members(id,room,name,state,role,parent) VALUES(?,?,?,?,?,?)',id,args.room,uniqueMemberName(args.room,name),thread?'approved':'starting',role,parentId);
@@ -7187,6 +7228,35 @@ const server=http.createServer(async(req,res)=>{
       else if(args.action==='answer_question'||args.action==='dismiss_question'){
         if(!isLocalSession&&!selectedRemoteRooms().some(entry=>entry.room===args.room))return res.writeHead(403).end();
         result=resolveAgentQuestion(args.action,{id:args.id,room:args.room,answer:args.answer??args.text},isLocalSession?null:'direct');
+      }
+      else if(args.action==='list_session_history'){
+        if(!isLocalSession)return res.writeHead(403).end();
+        const agent=one("SELECT m.id,m.name,m.room,c.provider,c.model,c.thread,c.turns,c.input_tokens,c.output_tokens,c.cost_usd,c.pending_handoff FROM members m JOIN cli_sessions c ON c.member=m.id WHERE m.id=? AND m.room=?",args.participant,args.room);
+        if(!agent)throw Error('Agent not found.');
+        const history=all('SELECT id,member,room,provider,model,thread,reason,handoff_json,root,turns,input_tokens,output_tokens,cost_usd,status,created_at,archived_at FROM session_history WHERE member=? AND room=? ORDER BY id DESC LIMIT 30',args.participant,args.room).map(h=>{
+          let handoff=null;try{handoff=JSON.parse(h.handoff_json||'null');}catch{}
+          return {...h,handoff};
+        });
+        result={ok:true,current:agent,history};
+      }
+      else if(args.action==='restore_session'){
+        if(!isLocalSession)return res.writeHead(403).end();
+        const historyId=Number(args.historyId);
+        if(!Number.isInteger(historyId)||historyId<=0)throw Error('복귀할 세션 이력을 선택해 주세요.');
+        if(args.confirmed===true){
+          result=executeSessionRestore(args.participant,args.room,historyId);
+        }else{
+          const target=one('SELECT id,reason,archived_at FROM session_history WHERE id=? AND member=? AND room=?',historyId,args.participant,args.room);
+          const mRow=one('SELECT name FROM members WHERE id=? AND room=?',args.participant,args.room);
+          if(!target||!mRow)throw Error('복귀할 이전 세션을 찾을 수 없어요.');
+          run("INSERT INTO agent_questions(id,room,member,question,details,created,options,kind) VALUES(?,?,?,?,?,?,?,?)",
+            'rest:'+randomUUID()+':'+historyId,args.room,args.participant,
+            `${mRow.name}의 이전 세션(#${historyId})으로 복귀할까요?`,
+            `사유: ${target.reason||'-'}\n보관 시각: ${target.archived_at}\n현재 세션은 이력에 보관되어 유실되지 않습니다.`,
+            new Date().toISOString(),JSON.stringify(['승인: 이전 세션으로 복귀','거절: 현재 세션 유지']),'choice');
+          notifyStateChange();
+          result={ok:true,awaitingApproval:true};
+        }
       }
       else if(args.action==='stop_coordination'){
         if(!one('SELECT id FROM rooms WHERE id=?',args.room))throw Error('Invalid room.');

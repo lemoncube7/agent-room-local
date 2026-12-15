@@ -278,7 +278,16 @@ async function main() {
     const afterClamp = (await state()).members.find(m => m.id === codexId);
     assert.equal(afterClamp.temp_effort, null, 'edit_agent lowering effortMax must clear out-of-bounds temp_effort');
 
-    // 8. Per-model effort support differences (spark rejects xhigh; claude haiku rejects max; claude opus allows max)
+    // 8. Per-model effort support differences & effortMin > effortMax rejection
+    const cookie = 'agent_room=' + fs.readFileSync(path.join(root, 'local/browser-key'), 'utf8').trim();
+    const invRes = await fetch(config.url + '/control', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: config.url, Cookie: cookie },
+      body: JSON.stringify({ action: 'edit_agent', room, participant: codexId, name: '코덱스', provider: 'codex', model: '', effort: 'medium', autoEffort: true, effortMin: 'high', effortMax: 'low', project: root, role: '', permission: 'dev' })
+    });
+    assert.equal(invRes.status, 400, 'effortMin > effortMax must be rejected');
+    const agyUsage = db.prepare('SELECT effort FROM turn_usage WHERE member=? ORDER BY id DESC LIMIT 1').get(agyId);
+    assert.equal(agyUsage?.effort ?? null, null, 'agy ACP turn_usage.effort must stay null');
     await control({ action: 'edit_agent', room, participant: codexId, name: '코덱스', provider: 'codex', model: 'gpt-5.3-codex-spark', effort: 'medium', autoEffort: true, effortMin: 'low', effortMax: 'xhigh', project: root, role: '', permission: 'dev' });
     await control({ action: 'user_message', room, text: '@코덱스 EFFORT-SPARK-UNSUPPORTED' });
     await until(async () => fs.existsSync(path.join(root, 'mcp-spark.json')) && (await state()).members.every(m => !m.busy), 'spark unsupported');

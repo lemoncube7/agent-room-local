@@ -520,7 +520,7 @@ stateDiagram-v2
 
 ## 자율 추론 강도
 - 에이전트는 `room` MCP 도구 `set_effort` 또는 폴백 태그 `[[EFFORT: level | reason | scope?]]`로 자신의 추론 강도(`low`·`medium`·`high`·`xhigh`·`max`)를 일시 조절할 수 있습니다(`scope`: `next_turn` 기본 1턴 또는 `until_done` 작업 완료까지).
-- 에이전트 설정(`cli_sessions`)의 `auto_effort`(기본 허용)·`effort_min`·`effort_max` 범위와 모델별 지원 강도(`supportedEffortsFor(provider, model)` — 미확인/경량 모델은 `low~high`로 보수 제한, `codex` 상위 모델 `xhigh`, `claude` `opus` 계열 `max`) 안에서만 허용됩니다. 사용자가 `editAgent`로 `auto_effort`를 끄거나 기본 강도·상하한·모델을 바꿔 기존 임시 강도가 어긋나면 즉시 `temp_effort`를 비워 사용자 설정을 우선 적용합니다.
+- 에이전트 설정(`cli_sessions`)의 `auto_effort`(기본 허용)·`effort_min`·`effort_max`(생성·수정 시 `effortMin <= effortMax` 검증) 범위와 모델별 지원 강도(`supportedEffortsFor(provider, model)` — `codex` 상위 모델 `xhigh`, `claude` `opus` 계열 `max`, 미확인/경량 모델 `low~high`, `agy` ACP는 미지원 `[]`으로 차단하고 `turn_usage.effort`에도 기록하지 않음) 안에서만 허용됩니다. 사용자가 `editAgent`로 `auto_effort`를 끄거나 기본 강도·상하한·모델을 바꿔 기존 임시 강도가 어긋나면 즉시 `temp_effort`를 비워 사용자 설정을 우선 적용합니다. MCP `set_effort` 응답에는 `finish(status:"continue")` 후속 안내를 포함합니다.
 - 동일 루트 요청당 변경 횟수는 최대 2회로 제한되며, `until_done`은 `temp_effort_root`와 같은 요청에만 적용되어 다른 요청으로 전파되지 않습니다.
 - 진행 중인 턴이나 상주 호스트를 중단(`invalidateAgentHost`/kill)하지 않고 `temp_effort`만 갱신해 다음 턴부터 적용하며, `next_turn`은 다음 1턴 종료 시, `until_done`은 완료 또는 `closeUnit` 시 기본 `effort`로 자동 복귀합니다. 변경 내역은 `effort_logs`에 기록됩니다. 검사: `effort-control-test.cjs`.
 
@@ -529,6 +529,10 @@ stateDiagram-v2
 - **매번 사용자 명시 승인(#8000):** 턴이 끝나면 바로 세션을 바꾸지 않고 `cli_sessions.pending_handoff`(`status='awaiting_approval'`)와 `agent_questions`(`rot:...`) 승인 카드를 DB에 저장해 허브가 재시작되어도 승인 대기를 유지합니다. 사용자가 승인하면 기존 `thread`를 `session_history`(`archived`)에 보관하고 `cli_sessions.thread=NULL`, `policy_version=0`으로 초기화해 새 세션 첫 턴에서 전체 규칙과 허브가 보완한 자기 인계 맥락(원래 사용자 요청, 작업 단위·체크리스트, 담당 작업·파일, 최신 사용자 지시)을 전달합니다. 거절·닫기 시 `pending_handoff`만 비우고 기존 세션을 유지합니다.
 - 에이전트 ID·모델·역할·권한·작업 책임·사용량 누적·대화 기록은 그대로 유지되며, 새 세션 시작이 예외 또는 `result.issue`로 실패하면 `rollback_thread`로 자동 복귀(`status='rollback'`, `thread` 덮어쓰기 방지)합니다.
 - 중복 요청, 동일 요청 2회 초과 교체, 활성 세션 없음(`thread=NULL`), 사용자 중지(`stoppedForCli`)·일시정지(`paused`)·메시지 회수(`retracted`)·질문/대기(`WAIT`)·승인 대기 중에는 교체를 막아 루프와 사용자 방해를 방지합니다. 검사: `session-rotate-test.cjs`.
+
+## 세션 이력 및 복귀
+- 에이전트 설정 창(`#agent-dialog`)의 `세션 이력` 버튼(`#session-history-dialog`)에서 `list_session_history`로 현재 세션과 `session_history`에 보관된 이전 세션(인계 메시지 `goal`/`done`/`failed`/`open`/`next`, 교체 사유, 보관 시각, 누적 사용량)을 조회할 수 있습니다.
+- `restore_session`은 매번 사용자 확인/승인(`confirmed: true` 또는 `rest:` 승인 카드)을 거쳐 실행되며, 복귀 직전 현재 활성 `thread`도 `session_history`에 먼저 보관해 현재 세션이 유실되지 않도록 합니다. 검사: `session-rotate-test.cjs`.
 
 ## 변경 기록
 

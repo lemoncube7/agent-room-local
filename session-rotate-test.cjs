@@ -247,7 +247,28 @@ async function main() {
     await until(async () => fs.existsSync(path.join(root, 'mcp-wait.json')) && (await state()).members.every(m => !m.busy), 'wait skip');
     assert.equal((await state()).questions.some(q => q.room === room && q.id.startsWith('rot:')), false, 'must NOT create rot: card when ask_user is active');
 
-    console.log('Passed: session rotation approval, restart persistence, rejection, result.issue rollback preservation, silent turn, and WAIT guards.');
+    // 5. Session history list & restore with explicit approval (preserving current session)
+    const histRes = await control({ action: 'list_session_history', room, participant: agentId });
+    assert.equal(histRes.ok, true);
+    assert.ok(histRes.history.length >= 2);
+    const archivedOld = histRes.history.find(h => h.thread === 'old-thread-1');
+    assert.ok(archivedOld && archivedOld.handoff?.goal === '세션 정리' && archivedOld.reason === '컨텍스트 비대화' && archivedOld.turns === 6);
+
+    // Unconfirmed restore creates rest: approval card without changing thread yet
+    const reqRestore = await control({ action: 'restore_session', room, participant: agentId, historyId: archivedOld.id });
+    assert.equal(reqRestore.awaitingApproval, true);
+    const restQ = (await state()).questions.find(q => q.room === room && q.id.startsWith('rest:'));
+    assert.ok(restQ, 'restore_session without confirmed:true must create approval card');
+    assert.equal(db.prepare('SELECT thread FROM cli_sessions WHERE member=?').get(agentId).thread, 'new-thread-2');
+
+    // Approve restore -> switches to old-thread-1 AND archives new-thread-2 so current session is NOT lost
+    await control({ action: 'answer_question', room, id: restQ.id, answer: '승인: 이전 세션으로 복귀' });
+    assert.equal(db.prepare('SELECT thread FROM cli_sessions WHERE member=?').get(agentId).thread, 'old-thread-1');
+    assert.equal(db.prepare('SELECT status FROM session_history WHERE id=?').get(archivedOld.id).status, 'restored');
+    const preservedCurrent = db.prepare('SELECT * FROM session_history WHERE member=? AND thread=? ORDER BY id DESC LIMIT 1').get(agentId, 'new-thread-2');
+    assert.ok(preservedCurrent, 'current session must be archived in session_history upon restore');
+
+    console.log('Passed: session rotation approval, restart persistence, rejection, result.issue rollback, silent turn, WAIT guard, and session history restore.');
   } finally {
     db.close();
     await stopHub();
