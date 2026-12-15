@@ -164,10 +164,15 @@ export async function handlePublicShare(request,env){
   const hasMore=cursorFiltered.length>100;
   const messages=order==='desc'?pageSlice.slice().reverse():pageSlice;
 
+  const totalPages=Math.max(1,Math.ceil(matching.length/100));
+  const skippedCount=Math.max(0,matching.length-cursorFiltered.length);
+  const page=Math.min(totalPages,Math.floor(skippedCount/100)+1);
   const summary={
     totalCount,
     matchedCount:matching.length,
     shownCount:messages.length,
+    page,
+    totalPages,
     seqRange:messages.length?[messages[0].seq,messages[messages.length-1].seq]:null,
     timeRange:messages.length?{
       startUtc:messages[0].created,endUtc:messages[messages.length-1].created,
@@ -179,7 +184,7 @@ export async function handlePublicShare(request,env){
   };
   const baseQuery={order:order==='asc'?'asc':undefined,min_chars:minChars||undefined,type:typeParam.length?typeParam.join(','):undefined};
   const nextCursor=hasMore?(order==='desc'?{...baseQuery,before:messages[0].seq}:{...baseQuery,after:messages[messages.length-1].seq}):null;
-  const paging={order,hasMore,nextUrl:nextCursor?'/share/'+id+shareQueryString(nextCursor):null};
+  const paging={order,page,totalPages,hasMore,nextUrl:nextCursor?'/share/'+id+shareQueryString({...nextCursor,...(format!=='html'?{format}:{})}):null};
 
   if(format==='json'){
     return new Response(JSON.stringify({share:{id:share.id,mode:share.mode,through:share.through,created:share.created},summary,filters:{minChars,types:[...types]},paging,messages},null,2),{headers:shareTextHeaders('application/json; charset=utf-8')});
@@ -187,12 +192,12 @@ export async function handlePublicShare(request,env){
   if(format==='md'){
     const lines=[
       `# Agent Room 공유 대화 (${share.mode==='live'?'실시간 공유':'고정된 사본'})`,
-      `- 전체: ${summary.totalCount}건 · 표시: ${summary.shownCount}건${summary.seqRange?` (#${summary.seqRange[0]}~#${summary.seqRange[1]})`:''} · 순서: ${order==='asc'?'정순':'역순'}`,
+      `- 전체: ${summary.totalCount}건 · 표시: ${summary.shownCount}건 (페이지 ${summary.page}/${summary.totalPages})${summary.seqRange?` (#${summary.seqRange[0]}~#${summary.seqRange[1]})`:''} · 순서: ${order==='asc'?'정순':'역순'}`,
       ...(summary.timeRange?[`- 기간(UTC): ${summary.timeRange.startUtc} ~ ${summary.timeRange.endUtc}`,`- 기간(KST): ${summary.timeRange.startKst} ~ ${summary.timeRange.endKst}`]:[]),
       `- 참여자: ${participants.join(', ')||'-'}`,
       ...(summary.commits.length?[`- 언급 커밋: ${summary.commits.join(', ')}`]:[]),
       ...(summary.versions.length?[`- 언급 버전: ${summary.versions.join(', ')}`]:[]),
-      ...(paging.nextUrl?[`- 다음 페이지: ${paging.nextUrl}&format=md`]:[]),
+      ...(paging.nextUrl?[`- 다음 페이지: ${paging.nextUrl}`]:[]),
       '',
       ...messages.flatMap(m=>[`### [#${m.seq}] ${m.name} (${formatKst(m.created)} / ${m.created})`,'',m.text,''])
     ];
@@ -209,7 +214,7 @@ export async function handlePublicShare(request,env){
   const resetFilterLink=filtered?'<a href="/share/'+id+(order==='asc'?'?order=asc':'')+'">필터 해제 (전체 보기)</a>':'';
   const filterLinks='<a href="'+shareQueryString({order:order==='asc'?'asc':undefined,min_chars:200})+'">200자 이상</a><a href="'+shareQueryString({order:order==='asc'?'asc':undefined,type:'report,decision'})+'">보고·결정</a>';
   const summaryHtml='<section style="padding:.75rem 1rem;border:1px solid #ced5df;border-radius:.75rem;background:#fff;margin:.75rem 0;font-size:.92rem;line-height:1.5">'
-    +'<strong>요약</strong> · 전체 '+summary.totalCount+'건 중 '+summary.shownCount+'건 표시'
+    +'<strong>요약</strong> · 전체 '+summary.totalCount+'건 중 '+summary.shownCount+'건 표시 (페이지 '+summary.page+'/'+summary.totalPages+')'
     +(summary.seqRange?' (#'+summary.seqRange[0]+'~#'+summary.seqRange[1]+')':'')
     +(summary.timeRange?'<br>시간: '+shareHtmlEscape(summary.timeRange.startKst)+' ~ '+shareHtmlEscape(summary.timeRange.endKst)+' (UTC: '+shareHtmlEscape(summary.timeRange.startUtc)+' ~ '+shareHtmlEscape(summary.timeRange.endUtc)+')':'')
     +'<br>참여자: '+shareHtmlEscape(participants.join(', ')||'-')
