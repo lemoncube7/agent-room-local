@@ -392,7 +392,9 @@ const roomTools=[
   {name:'important',description:'Mark a must-read notice for the user (나) without stopping your work. Use only for critical completion, discovered defects/risks, or design decisions the user must see.',
     inputSchema:{type:'object',properties:{summary:text('Concise 1-2 sentence summary of why this is must-read for the user')},required:['summary'],additionalProperties:false}},
   {name:'check_git_scope',description:'Before committing, check staged files and working tree against your task file scope, baseline snapshot, and peer active tasks to avoid committing someone else\'s staged or edited files.',
-    inputSchema:{type:'object',properties:{files:text('Comma-separated files you intend to commit (optional if your active task has files)'),task_id:{type:'integer',minimum:1,description:'Optional handoff task id'}},additionalProperties:false}}
+    inputSchema:{type:'object',properties:{files:text('Comma-separated files you intend to commit (optional if your active task has files)'),task_id:{type:'integer',minimum:1,description:'Optional handoff task id'}},additionalProperties:false}},
+  {name:'verification_cache',description:'Record or look up fingerprint-verified test pass evidence for the current commit/working tree (never reused on code changes or final release).',
+    inputSchema:{type:'object',properties:{op:{type:'string',enum:['record','lookup','list']},test_cmd:text('Test command'),test_file:text('Test file path'),watch_files:{type:'array',items:{type:'string'}},exit_code:{type:'integer'},pass_marker:text('Observed pass output line'),log_path:text('Optional log path'),high_impact:{type:'boolean'},final_release:{type:'boolean'}},required:['op'],additionalProperties:false}}
 ];
 async function invokeRoom(req){
   if(req.id===undefined)return;

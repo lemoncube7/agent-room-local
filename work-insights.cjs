@@ -131,19 +131,22 @@ function quotaResetFor(provider, model, limits) {
   return earliest ? new Date(earliest).toISOString() : null;
 }
 
+const TASK_TYPES = ['coding', 'review', 'research', 'light'];
+function classifyTaskType(body, phase) {
+  if (phase === 'review') return 'review';
+  const text = String(body || '').trim();
+  if (phase === 'judge' || phase === 'summary') return 'light';
+  if (/교차\s*검토|리뷰|검증/i.test(text) && !/(구현|수정|고쳐|추가|작성|배포)/i.test(text)) return 'review';
+  if (/조사|분석|원인|확인|조회|측정|찾아/i.test(text) && !/(구현|수정|고쳐|추가|작성|배포)/i.test(text)) return 'research';
+  if (text.length > 0 && text.length <= 140 && /[?？]|^(?:안녕|상태|뭐|어때|어떻게|요약|번역)/i.test(text) && !/(구현|수정|고쳐|추가|작성|배포)/i.test(text)) return 'light';
+  return 'coding';
+}
+
 function recommendModels(models) {
-  const eligible = (Array.isArray(models) ? models : []).filter(m => m.turns >= 5 && (m.quotaPct == null || m.quotaPct > 0));
-  if (!eligible.length) {
-    return {
-      status: 'insufficient_sample',
-      message: '표본 부족 · 사용자 선택 유지 (모델별 5턴 이상 누적 시 참고 추천을 표시합니다)',
-      coding: null,
-      review: null,
-      light: null
-    };
-  }
-  const pick = (scoreFn, reasonFn) => {
-    const sorted = [...eligible].sort((a, b) => scoreFn(b) - scoreFn(a));
+  const arr = Array.isArray(models) ? models : [];
+  const eligible = arr.filter(m => m.turns >= 5 && (m.quotaPct == null || m.quotaPct > 0));
+  const pick = (pool, scoreFn, reasonFn) => {
+    const sorted = [...pool].sort((a, b) => scoreFn(b) - scoreFn(a));
     const best = sorted[0];
     return best ? {
       provider: best.provider,
@@ -156,24 +159,68 @@ function recommendModels(models) {
       reason: reasonFn(best)
     } : null;
   };
+  const byTaskType = {};
+  for (const type of TASK_TYPES) {
+    const pool = arr
+      .map(m => ({ m, t: m.byTaskType?.[type] }))
+      .filter(({ m, t }) => t && t.turns >= 5 && (m.quotaPct == null || m.quotaPct > 0));
+    if (!pool.length) {
+      byTaskType[type] = { status: 'insufficient_sample', message: '표본 부족 · 사용자 선택 유지', model: null, turns: 0 };
+      continue;
+    }
+    pool.sort((a, b) => {
+      const sa = (a.t.passRatePct ?? 50) - (a.t.reworkRatePct ?? 0) * 0.5 - Math.min(a.m.interventionRatePct ?? 0, 100) * 0.35 + (a.m.quotaPct ?? 50) * 0.15;
+      const sb = (b.t.passRatePct ?? 50) - (b.t.reworkRatePct ?? 0) * 0.5 - Math.min(b.m.interventionRatePct ?? 0, 100) * 0.35 + (b.m.quotaPct ?? 50) * 0.15;
+      return sb - sa;
+    });
+    const { m, t } = pool[0];
+    byTaskType[type] = {
+      status: 'ready',
+      provider: m.provider,
+      model: m.model,
+      effort: m.effort || '',
+      turns: t.turns,
+      passRatePct: t.passRatePct,
+      reworkRatePct: t.reworkRatePct,
+      interventionRatePct: m.interventionRatePct,
+      quotaPct: m.quotaPct,
+      reason: `${t.turns}턴 · 성공 ${t.passRatePct ?? '-'}% · 재작업 ${t.reworkRatePct ?? 0}% · 한도 ${m.quotaPct ?? '-'}%`
+    };
+  }
+  if (!eligible.length) {
+    return {
+      status: 'insufficient_sample',
+      userSelectionPriority: true,
+      message: '표본 부족 · 사용자 선택 유지 (모델별 5턴 이상 누적 시 참고 추천을 표시합니다 · 사용자 지명 우선)',
+      coding: null,
+      review: null,
+      light: null,
+      byTaskType
+    };
+  }
   const coding = pick(
+    eligible,
     m => (m.passRatePct ?? 50) * 1.0 + (m.reviewPassPct ?? 70) * 0.5 - Math.min(m.interventionRatePct ?? 0, 100) * 0.5 + (m.quotaPct ?? 50) * 0.15,
     m => `성공률 ${m.passRatePct ?? '-'}% · 100턴당 개입 ${m.interventionRatePct ?? 0} · 한도 ${m.quotaPct ?? '-'}%`
   );
   const review = pick(
+    eligible,
     m => (m.reviewPassPct ?? m.passRatePct ?? 50) * 1.1 - (m.failRatePct ?? 0) * 0.8 + (m.quotaPct ?? 50) * 0.2,
     m => `검토 통과 ${m.reviewPassPct ?? m.passRatePct ?? '-'}% · 한도 ${m.quotaPct ?? '-'}%`
   );
   const light = pick(
+    eligible,
     m => (m.passRatePct ?? 50) * 0.6 + (m.cacheHitPct ?? 0) * 0.25 + (m.quotaPct ?? 50) * 0.2 - Math.min(m.avgSeconds ?? 30, 120) * 0.3,
     m => `평균 ${m.avgSeconds ?? '-'}초 · 캐시 ${m.cacheHitPct ?? '-'}% · 한도 ${m.quotaPct ?? '-'}%`
   );
   return {
     status: 'ready',
-    message: '참고용 추천 (사용자 모델 설정은 자동 변경하지 않습니다)',
+    userSelectionPriority: true,
+    message: '참고용 추천 · 사용자 지명·설정 최우선 (자동 변경 없음)',
     coding,
     review,
-    light
+    light,
+    byTaskType
   };
 }
 
@@ -250,9 +297,42 @@ function modelEfficiency(db, roomId = null, options = {}) {
   };
   if (hasTable('agent_questions')) countFor('SELECT room, member, created FROM agent_questions WHERE 1=1');
   if (hasTable('approval_logs')) countFor("SELECT room, member, created FROM approval_logs WHERE decision IN ('allowed','allowed_always','denied')");
+  const typeStats = new Map();
+  const hasMsgTbl = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='messages'").get());
+  const rawTurns = db.prepare(hasMsgTbl
+    ? `SELECT t.provider, t.model, COALESCE(t.effort,'') AS effort, t.phase, t.ok, t.duration_ms, ${cols.has('uncached_input') ? 't.uncached_input' : 't.input'} AS uncached_input, m.body FROM turn_usage t LEFT JOIN messages m ON m.seq = COALESCE(t.root, t.message)${scoped ? ' WHERE t.room = ?' : ''}`
+    : `SELECT provider, model, COALESCE(effort,'') AS effort, phase, ok, duration_ms, ${cols.has('uncached_input') ? 'uncached_input' : 'input'} AS uncached_input, '' AS body FROM turn_usage${scoped ? ' WHERE room = ?' : ''}`).all(...args);
+  for (const r of rawTurns) {
+    const k = keyOf(r.provider, r.model, r.effort);
+    if (!typeStats.has(k)) typeStats.set(k, {});
+    const bucket = typeStats.get(k);
+    const tt = classifyTaskType(r.body, r.phase);
+    const s = bucket[tt] || (bucket[tt] = { turns: 0, okTurns: 0, judgedTurns: 0, revisions: 0, durationSum: 0, durationN: 0, uncachedSum: 0, uncachedN: 0 });
+    s.turns++;
+    if (r.ok === 1) { s.okTurns++; s.judgedTurns++; } else if (r.ok === 0) s.judgedTurns++;
+    if (r.phase === 'revision') s.revisions++;
+    if (r.duration_ms != null) { s.durationSum += Number(r.duration_ms) || 0; s.durationN++; }
+    if (r.uncached_input != null) { s.uncachedSum += Number(r.uncached_input) || 0; s.uncachedN++; }
+  }
   const pct = (n, d) => d ? Math.round((n / d) * 100) : null;
   const list = [...models.values()].map(e => {
     const q = limits && e.provider ? agentQuotaSummary(e.provider, e.model, limits) : null;
+    const rawTypes = typeStats.get(keyOf(e.provider, e.model, e.effort)) || {};
+    const byTaskType = {};
+    const invRate = pct(e.userInterventions, e.turns);
+    for (const tt of TASK_TYPES) {
+      const s = rawTypes[tt];
+      if (!s) continue;
+      byTaskType[tt] = {
+        turns: s.turns,
+        passRatePct: pct(s.okTurns, s.judgedTurns),
+        reworkRatePct: pct(s.revisions, s.turns),
+        interventionRatePct: invRate,
+        avgSeconds: s.durationN ? Math.round(s.durationSum / s.durationN / 1000) : null,
+        avgUncachedInput: s.uncachedN ? Math.round(s.uncachedSum / s.uncachedN) : null,
+        sampleSufficient: s.turns >= 5
+      };
+    }
     return {
       ...e,
       passRatePct: pct(e.okTurns, e.judgedTurns),
@@ -261,10 +341,11 @@ function modelEfficiency(db, roomId = null, options = {}) {
       reviewPassPct: pct(e.reviewPass, e.reviewPass + e.reviewReject),
       cacheHitPct: (e.inputTokens + e.cachedTokens) > 0 ? Math.round((e.cachedTokens / (e.inputTokens + e.cachedTokens)) * 100) : null,
       // 100턴당 개입 횟수: 승인은 한 턴에 여러 번 나올 수 있어 100을 넘을 수 있다(비율이 아님). 추천 점수에서는 100으로 자른다.
-      interventionRatePct: pct(e.userInterventions, e.turns),
+      interventionRatePct: invRate,
       quotaPct: q ? q.minRemainingPct : null,
       quotaConfidence: q ? q.confidence : null,
-      quotaResetAt: limits && e.provider ? quotaResetFor(e.provider, e.model, limits) : null
+      quotaResetAt: limits && e.provider ? quotaResetFor(e.provider, e.model, limits) : null,
+      byTaskType
     };
   }).sort((a, b) => b.turns - a.turns);
   return list;

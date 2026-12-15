@@ -574,6 +574,11 @@ stateDiagram-v2
 - `resolveArchRoot(project)`가 `archRootFor`, `archDocFor`, `decisionDocPath`, `recordArchNote`, `recordDecision`, `decisionsBlock`의 단일 경로 기준입니다. 상위 폴더에 예전 양식 문서가 있어도 하위 정식 저장소(`docs/architecture/`)가 1곳이면 하위 저장소로 통일해 분산 기록을 막고, 하위 저장소가 2개 이상이라 모호하면 쓰기를 보류하고 `{ ambiguous: true, candidates }`를 반환합니다.
 - `recordDecision`은 `완료`/`대체` 시 기존 `예정`/`보류`/`방향성` 항목을 `## 끝난 것`(`[완료]`/`[대체됨]`)으로 정리하며, `decisionsBlock`은 `## 끝난 것`과 `[완료]`/`[대체됨]` 항목을 프롬프트에 재전달하지 않습니다. 검사: `project-horizon-arch-test.cjs`.
 
+## 검증 재사용 보고 간소화
+- `verify-cache.cjs`는 커밋(`HEAD`)·작업 트리 상태·감시 파일 해시·Node/OS 환경을 조합한 지문으로 `verification_cache` 테이블에 시험 통과/실패 근거를 기록·조회합니다. 코드나 감시 파일이 바뀌면 지문이 즉시 달라져 자동 무효화되며, 실패 기록은 재사용하지 않습니다.
+- `bridge.cjs`·`hub.cjs`의 `verification_cache` MCP 도구(`record`/`lookup`/`list`)를 통해 동일 조건 통과 근거를 조회할 수 있고, `high_impact` 변경은 독립 재확인 권고를 붙이며 `final_release: true`(최종 배포)는 캐시를 건너뛰고 강제 재실행을 요구합니다.
+- `unitReviewGate` 교차 검토 요청과 `handoff` 검증 알림에 현재 커밋의 최근 통과 검증 근거를 첨부하고, 내부 검증/인계 메시지에는 `formatCompactWorkSummary` 구조화 요약(`작업 #id / 상태 / 커밋 / 변경 / 시험 / 미검증 / 다음 / 상세 read_room seq`)을 사용합니다(사용자 최종 보고는 상세 유지). 검사: `verify-cache-test.cjs`, `room-mcp-test.cjs`.
+
 ## 요청별 컨텍스트 차등화
 짧은 질문·상태 확인에 작업 카드 상세와 긴 과거 문맥까지 매번 보내지 않도록 `cliTurn`이 턴마다 "단순 질의"인지 본다(`hub.cjs` `isSimpleQuery`, #8048 5단계).
 

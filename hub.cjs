@@ -8,6 +8,7 @@ const http = require('node:http');
 const zlib = require('node:zlib');
 const {createHandoff}=require('./handoff.cjs');
 const {gitSnapshot,detectParallelConflicts,checkCommitScope}=require('./git-guard.cjs');
+const {createVerifyCache,formatCompactWorkSummary}=require('./verify-cache.cjs');
 const {createSuperviseMode}=require('./supervise-mode.cjs');
 const {resolveMeetingScope}=require('./meeting-scope.cjs');
 const {classifyHttpRequest}=require('./remote-request-security.cjs');
@@ -40,6 +41,7 @@ function openRoomDb(){
   }
 }
 const {db,all,one,run,local,outbox,spool,uploads,updateLog,selectedRemoteRooms,remoteConfigured}=openRoomDb();
+const verifyCache=createVerifyCache({db,one,all,run});
 const sharedSync=require('./shared-sync.cjs');
 const sharedPermissions=require('./shared-permissions.cjs');
 sharedPermissions.ensureTables(db);
@@ -1396,6 +1398,14 @@ async function planReplies(plan){
         const judgementModeLine=isAgent
           ?'- This message is an AGENT reply, not a new user message. Give rank 1 to the target peer(s) when the reply assigns remaining work, requests a fix/review/verification, asks a peer to act, or lists next steps for a named peer (even without @ or [[CALL]], e.g. "배포 전에 할 것 (수소)", "오퍼스가 확인해 주세요", "수소가 마무리하고 알려 주세요"). Otherwise — if it is only a completed report to the user, mere past-tense mention of a peer, or needs no peer action — give rank 0 to everyone.'
           :'- A user message always gets at least one rank-1 agent, unless the user says no reply is needed (e.g. "답장 안 해도 돼", "참고만 해").';
+        const modelHint=(()=>{
+          if(allPeople.some(named))return '';
+          try{
+            const recs=insights.recommendModels(insights.modelEfficiency(db,plan.room,{limits}));
+            const ready=Object.entries(recs?.byTaskType||{}).filter(([,v])=>v?.status==='ready').map(([k,v])=>k+':'+v.model+'('+v.turns+'t)');
+            return ready.length?'\nModel efficiency hint (reference only; user-named agent/model always overrides): '+ready.join(', '):'';
+          }catch{return '';}
+        })();
         const prompt=[
           'You are the response-priority judge for a multi-agent chat room. You are not a participant: do not use tools and do not answer the message.',
           'Output only JSON: {"ranks":[{"name":"exact roster name","rank":0,"instruction":""}],"coordinate":false,"coordinateMode":"work","opinionsFirst":false,"direct":[],"wrapUp":true,"workItems":[]}',
@@ -1434,7 +1444,7 @@ async function planReplies(plan){
           'Roster fields: status (working/idle), recent (turns in this room recently), quota (lowest remaining quota %), role. Recent messages are the latest room messages, oldest first.',
           '',
           '## This judgement',
-          judgementModeLine,
+          judgementModeLine+modelHint,
           judgeData(recentMessages)
         ].join('\n');
         // 판정 스레드 이어 쓰기: 같은 스레드에는 규칙을 다시 보내지 않고 마지막 판정 뒤 새로 온 메시지와 이번 메시지만 보낸다.
@@ -1444,7 +1454,7 @@ async function planReplies(plan){
           'Judge the next message with the same rules and output format as before.',
           '',
           '## This judgement',
-          judgementModeLine,
+          judgementModeLine+modelHint,
           judgeData(newMessages)
         ].join('\n');
         const rulesKey=createHash('sha1').update(customRules+'\n'+(execSupId||'')+':'+(decLeadId||'')+'\n'+JSON.stringify(usageBudget||{})).digest('hex').slice(0,12);
@@ -2585,6 +2595,22 @@ function runRoomTool({turn,name,args={}}){
         let baseline=null;try{baseline=JSON.parse(task?.baseline_json||'null');}catch{}
         const peerTasks=all("SELECT t.id,t.owner,t.status,t.files,o.name AS owner_name FROM handoff_tasks t LEFT JOIN members o ON o.id=t.owner WHERE t.room=? AND t.status<>'done' AND (t.owner IS NULL OR t.owner<>?)",room,participant);
         return checkCommitScope({project,plannedFiles,baseline,peerTasks,currentMember:participant});
+      }
+      case 'verification_cache':{
+        const project=one('SELECT project FROM cli_sessions WHERE member=?',participant)?.project||readActiveProject();
+        const op=String(args.op||'').trim();
+        if(op==='list')return {ok:true,entries:verifyCache.recent(room,20)};
+        if(op==='record'){
+          if(!args.test_cmd)return {ok:false,error:'test_cmd is required for record.'};
+          const rec=verifyCache.record({project,testCmd:args.test_cmd,testFile:args.test_file||null,watchFiles:Array.isArray(args.watch_files)?args.watch_files:[],exitCode:Number(args.exit_code??0),passMarker:args.pass_marker||'',logPath:args.log_path||null,actor:member?.name||participant,room});
+          return {ok:true,entry:rec};
+        }
+        if(op==='lookup'){
+          if(!args.test_cmd)return {ok:false,error:'test_cmd is required for lookup.'};
+          const res=verifyCache.lookup({project,testCmd:args.test_cmd,testFile:args.test_file||null,watchFiles:Array.isArray(args.watch_files)?args.watch_files:[],highImpact:Boolean(args.high_impact),finalRelease:Boolean(args.final_release)});
+          return {ok:true,...res};
+        }
+        return {ok:false,error:'op must be record, lookup, or list.'};
       }
       default:return {ok:false,error:'Unknown Agent Room tool.'};
     }
@@ -4637,7 +4663,21 @@ const handoff=createHandoff({db,all,one,run,member,checkEditor:assertMeshEditor,
 },notify(room,target,id,title,next,revision){
   const system='system:'+room;
   run("INSERT OR IGNORE INTO members(id,room,name,state) VALUES(?,?,?,'human')",system,room,'작업 위임');
-  const seq=storeMessage(room,system,'작업 #'+id+' 위임 요청: '+title+'\n다음 행동: '+next+'\n작업 위임 메뉴 또는 handoff_accept 도구에서 수락할 수 있어요.',null,target);
+  let extra='';
+  if(String(title||'').startsWith('[검증 요청]')){
+    const taskRow=one('SELECT files,job_seq FROM handoff_tasks WHERE id=?',id);
+    const passed=verifyCache.recent(room,6).filter(e=>e.exit_code===0&&e.pass_marker);
+    const compact=formatCompactWorkSummary({
+      taskId:id,status:'검증 대기',
+      commit:passed[0]?.commit_sha&&passed[0].commit_sha!=='nogit'?passed[0].commit_sha:null,
+      changedFiles:taskRow?.files?taskRow.files.split(',').map(s=>s.trim()).filter(Boolean):[],
+      testsPassed:passed.slice(0,3).map(e=>e.test_cmd),
+      nextStep:'검증 확인 후 [[HANDOFF_COMPLETE:'+id+']]',
+      detailSeq:taskRow?.job_seq||null
+    });
+    if(compact)extra='\n'+compact;
+  }
+  const seq=storeMessage(room,system,'작업 #'+id+' 위임 요청: '+title+'\n다음 행동: '+next+extra+'\n작업 위임 메뉴 또는 handoff_accept 도구에서 수락할 수 있어요.',null,target);
   run('INSERT INTO handoff_alerts VALUES(?,?,?)',seq,id,revision);
   queueForRoom(room,system,seq,target);
 }});
@@ -5740,9 +5780,12 @@ function unitReviewGate(unit,author,report){
   // Short on purpose (user seq 7385: the diff made the room message very long). The reviewer reads the diff with git
   // itself; the room shows only what changed in numbers, and the original request is one seq away.
   const request=String(one('SELECT body FROM messages WHERE seq=?',unit.seq)?.body||'').replace(/\s+/g,' ').trim();
+  const recentEvidence=verifyCache.recent(unit.room,8).filter(e=>e.exit_code===0&&e.pass_marker&&(!change?.repos?.[0]?.base||e.commit_sha==='nogit'||e.commit_sha.startsWith(change.repos[0].base.slice(0,7))));
+  const cacheNote=recentEvidence.length?'최근 통과 검증 근거('+recentEvidence[0].commit_sha.slice(0,7)+' · '+recentEvidence[0].at.slice(0,16)+'): '+recentEvidence[0].test_cmd+' → '+recentEvidence[0].pass_marker+(reasons.includes('high_impact')?' (핵심 변경 포함: 독립 재확인 필수)':''):'';
   const body=['[교차 검토 요청 · 작업 #'+unit.seq+' · '+round+'/'+REVIEW_MAX_ROUNDS+'회차] '+authorName+'의 작업 · 검토 이유: '+reasons.map(r=>REVIEW_REASON_TEXT[r]).join(', '),
     '요청: '+(request.length>200?request.slice(0,200)+'… (전문은 read_room seq '+unit.seq+')':request),
     '체크리스트:',items,'종료 보고: '+String(report||'').replace(/\s+/g,' ').slice(0,400),
+    ...(cacheNote?[cacheNote]:[]),
     ...(change?change.repos.flatMap(r=>['변경: '+r.repo+' · '+r.stat+(r.files.length?' · '+r.files.slice(0,6).join(', ')+(r.files.length>6?' 외 '+(r.files.length-6)+'개':''):''),
       '  보는 법: 그 폴더에서 git diff '+r.base.slice(0,10)]).concat(['(다른 사람의 변경이 섞여 있을 수 있어요. 종료 보고에 커밋이 적혀 있으면 그것도 보세요)']):[]),
     '코드는 고치지 말고 읽기와 테스트만 하세요. 끝나면 review_verdict를 한 번: 통과 pass:true, 반려 pass:false와 notes(고칠 점). 도구가 없으면 답에 [[REVIEW: pass / 메모]] 또는 [[REVIEW: fail / 고칠 점]]을 한 줄로 쓰세요. 근거 없이 통과시키지 말고 취향 차이로 반려하지 마세요.'].join('\n');

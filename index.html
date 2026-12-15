@@ -1168,9 +1168,16 @@ function showModelEfficiency(room){
    tbl.append(tr);
   }
   const rec=d.recommendations||{},recBox=el('div','');recBox.style.cssText='display:grid;gap:4px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;margin-bottom:8px';
-  recBox.append(el('b','추천 요약 · 참고용 · 모델 설정은 바꾸지 않음'));
-  if(rec.status!=='ready')recBox.append(el('small',rec.message||'표본 부족'));
-  else for(const [label,r] of [['코딩',rec.coding],['검토',rec.review],['가벼운 일',rec.light]])recBox.append(el('small',label+': '+(r?(r.model||r.provider)+(r.effort?' · '+r.effort:'')+' — '+r.reason:'표본 부족')));
+  recBox.append(el('b','유형별 추천 요약 · 참고용 · 모델 설정은 바꾸지 않음 (사용자 지명 우선)'));
+  const typeRecs=rec.byTaskType||{};
+  const hasTypeRecs=Object.keys(typeRecs).length>0;
+  if(hasTypeRecs){
+   for(const [key,label] of [['coding','코딩'],['review','검토'],['research','조사'],['light','경량']]){
+    const r=typeRecs[key];
+    recBox.append(el('small',label+': '+(r&&r.status==='ready'?(r.model||r.provider)+(r.effort?' · '+r.effort:'')+' ('+r.turns+'턴) — '+r.reason:(r?.message||'표본 부족 · 사용자 선택 유지'))));
+   }
+  }else if(rec.status!=='ready')recBox.append(el('small',rec.message||'표본 부족 · 사용자 선택 유지'));
+  else for(const [label,r] of [['코딩',rec.coding],['검토',rec.review],['가벼운 일',rec.light]])recBox.append(el('small',label+': '+(r?(r.model||r.provider)+(r.effort?' · '+r.effort:'')+' ('+(r.turns||0)+'턴) — '+r.reason:'표본 부족 · 사용자 선택 유지')));
   body.replaceChildren(recBox,tbl);
  });
 }
