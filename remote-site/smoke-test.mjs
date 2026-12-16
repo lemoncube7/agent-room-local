@@ -417,14 +417,15 @@ console.log('Passed: host loss, concurrent election, returning host, stable offl
  const sync=async(node,roomList,evs=[],snapshot,acknowledged=[])=>{const r=await call('device',device,{rooms:roomList,events:evs,acknowledged,snapshot,node});assert.equal(r.status,200);return r.json();};
   const pushes=[];env.onJobDone=job=>pushes.push(job);
   const job1={id:42,room:C,title:'first',summarySeq:null},job2={id:42,room:D,title:'second',summarySeq:null};
-  await sync(n1,[{id:C,name:'PC1 room'}],[{room:C,seq:7,name:'A1',text:'from pc1',created:new Date().toISOString()}],{members:[{id:'m1',room:C,name:'A1'}],jobs:[job1],directLinks:[{label:'LAN',url:'http://pc1'}]});
-  await sync(n2,[{id:D,name:'PC2 room'}],[{room:D,seq:7,name:'A2',text:'from pc2',created:new Date().toISOString()}],{members:[{id:'m2',room:D,name:'A2'}],jobs:[job2],directLinks:[{label:'LAN',url:'http://pc2'}]});
+  await sync(n1,[{id:C,name:'PC1 room'}],[{room:C,seq:7,name:'A1',text:'from pc1',created:new Date().toISOString()}],{members:[{id:'m1',room:C,name:'A1'}],jobs:[job1],statusBoards:[{room:C,totals:{running:1},rows:[]}],directLinks:[{label:'LAN',url:'http://pc1'}]});
+  await sync(n2,[{id:D,name:'PC2 room'}],[{room:D,seq:7,name:'A2',text:'from pc2',created:new Date().toISOString()}],{members:[{id:'m2',room:D,name:'A2'}],jobs:[job2],statusBoards:[{room:D,totals:{running:2},rows:[]}],directLinks:[{label:'LAN',url:'http://pc2'}]});
  const view=await (await call('browser',browser)).json();
  assert.ok(view.rooms.some(r=>r.id===C)&&view.rooms.some(r=>r.id===D),'both PCs rooms listed');
  assert.equal(view.rooms.find(r=>r.id===C).node,n1,'room identifies its owning PC');
  assert.equal(view.rooms.find(r=>r.id===D).node,n2,'other room identifies its owning PC');
  assert.deepEqual(view.snapshot.members.map(m=>m.name).sort(),['A1','A2']);
   assert.deepEqual(view.snapshot.jobs.map(j=>j.title).sort(),['first','second']);
+  assert.deepEqual(view.snapshot.statusBoards.map(b=>b.room).sort(),[C,D].sort(),'전체 현황 축소본도 PC별로 합쳐진다');
   const finished={...job1,summarySeq:51};
   await sync(n1,[{id:C,name:'PC1 room'}],[],{jobs:[finished]});
   await sync(n1,[{id:C,name:'PC1 room'}],[],{jobs:[finished]});

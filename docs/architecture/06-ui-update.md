@@ -270,3 +270,11 @@ PC 화면을 연 뒤 5초에 확인하고 이후 15분 간격과 화면 복귀 �
 - **추천 요약 (작업 유형별: 코딩·검토·조사·경량):** `modelEfficiency`는 `byTaskType`(`coding`/`review`/`research`/`light`)별로 턴 수, 성공률, 재작업률, 개입률, 평균 시간, 평균 순수 입력, 표본 충족 여부(`sampleSufficient: turns >= 5`)를 집계하고, `recommendModels`는 유형별 5턴 이상이고 한도가 남은 모델만 비교해 추천을 만든다(5턴 미만은 `"표본 부족 · 사용자 선택 유지"`). `planReplies`는 사용자 지명이 없을 때만 표본이 충분한 유형별 힌트를 판정 AI에 1줄 참고로 전달하며, **사용자 지명·설정이 항상 최우선**이다(자동 변경 없음).
 - **사용량 관리 설정 (`index.html` `#app-settings-dialog`):** 배정 전략(균형·성능·절약·사용자 지정), 초기화 시점·주간·맥락·자동 재개 토글, 계열별 선호도(Claude·Antigravity·Codex)와 실시간 계열별 권장 배정 요약을 표시한다(`usage-budget.cjs`).
 - **시험:** `context-efficiency-test.cjs`, `usage-budget-test.cjs`.
+
+## 전체 현황
+- **무엇:** 방의 요청(작업 단위)마다 한 줄로 상태를 보여 주는 표. PC는 현황 패널의 "전체 현황" 버튼(`index.html` `showStatusBoard`), 휴대폰은 에이전트 패널 머리의 📋 버튼(`remote-site/page.html` `openRemoteBoard`). 맨 위 합계: 진행 중 · 사용자 확인 필요 · 미확인 · 설치된 버전. 필터: 전체·진행 중·사용자 확인 필요·미확인·끝남. PC에서 줄을 누르면 그 요청 메시지로 이동한다.
+- **데이터:** `status-board.cjs`의 `buildStatusBoard`가 `work_units`·`messages`·`deliveries`·`handoff_tasks`·`agent_questions`를 읽는다(허브 함수에 묶이지 않음). 상태(끝남·진행 중·대기·멈춤·검토 중·판정 없음·반려)는 저장된 상태에서 계산하고 에이전트 말투로 정하지 않는다. 요청 번호가 적힌 커밋과 들어간 버전은 `project-ledger.cjs`의 git 색인(`loadGitIndex`)에서 온다. 위쪽 "계획" 요약은 같은 모듈의 `buildProjectStatus` 결과이고, 추정·미확인 표시는 그쪽 값을 그대로 쓴다.
+- **경로:** `/tool` 액션 `status_board`(`compact`면 휴대폰용 축소본). 원격 호출은 공유된 방만(`model_efficiency`와 같은 검사). 휴대폰으로는 `remote-sync.cjs`가 스냅샷의 `statusBoards`로 올리고(`handler.mjs` `ARRAY_KEYS`가 PC별로 합침), 직접 연결은 `/api/room/direct` 스냅샷에 현재 방 것을 싣는다.
+- **오래된 열린 작업 정리:** 24시간 넘게 움직임이 없는 열린 작업과 판정 없음 작업만 목록에 나온다. **자동으로 닫는 곳은 없다.** 사용자가 고른 것만 `cleanup_stale_units`(휴대폰은 컨트롤 `cleanup_units`)로 닫고, 종료 보고에 "사용자가 정리함 · 시각"을 남긴다. 미확인 항목이 남은 작업은 경고를 보이고 확인을 받는다. 판정 없음은 "통과로 처리" 또는 "그대로 둠".
+- **에이전트용:** room MCP 도구 `project_status({filter?, item?})`(대체 태그 `[[TOOL:project_status {...}]]`). 짧은 요약이 먼저, `item`(계획 id)으로 자세히. 자기 방 저장소만 읽고 `room_status`는 넓히지 않는다.
+- **시험:** `status-board-test.cjs`, `room-mcp-test.cjs`(도구 목록).

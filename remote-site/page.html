@@ -239,7 +239,7 @@ body:not(.agents-hidden){grid-template-columns:clamp(170px,18vw,230px) minmax(0,
 @media(prefers-reduced-motion:reduce){.act-dot.busy{animation:none}}
 
 #compose>button{display:grid;place-items:center;width:44px;height:44px;padding:0}
-#remote-agent-dialog{width:min(440px,92vw);max-height:85dvh;overflow:auto;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:14px;padding:18px;margin:auto}
+#remote-board-dialog{width:min(520px,94vw);max-height:85dvh;overflow:auto;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:14px;padding:14px;margin:auto}#remote-board-dialog::backdrop{background:#0009}#remote-board-dialog table{width:100%;border-collapse:collapse;font-size:12.5px}#remote-board-dialog td,#remote-board-dialog th{text-align:left;padding:6px 4px;border-bottom:1px solid var(--line);vertical-align:top}#remote-board-dialog .bar{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}#remote-board-dialog .bar button[aria-pressed=true]{outline:2px solid var(--accent,#4c8)}#remote-agent-dialog{width:min(440px,92vw);max-height:85dvh;overflow:auto;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:14px;padding:18px;margin:auto}
 #remote-agent-dialog::backdrop{background:#0009}
 #remote-agent-form{display:grid;gap:10px}
 #remote-agent-form label{display:grid;gap:4px}
@@ -323,7 +323,7 @@ body:not(.agents-hidden){grid-template-columns:clamp(170px,18vw,230px) minmax(0,
 </main>
 <button id="panel-scrim" type="button" aria-label="패널 닫기" hidden></button>
 <section id="agent-panel" aria-label="에이전트 패널">
- <div class="agent-panel-head"><h3>에이전트</h3><button type="button" id="remote-add-agent" title="이 방에 에이전트 추가" aria-label="에이전트 추가">+</button><button type="button" id="limits-split" title="한도 따로 모아 보기" aria-label="한도 따로 모아 보기" aria-pressed="false">▥</button><button type="button" id="limit-style" title="원형 게이지로 보기" aria-label="사용량 게이지 모양 전환" aria-pressed="false">◔</button><button type="button" id="agent-view" title="간결히 보기" aria-label="간결히 보기" aria-pressed="false">▤</button><button id="close-agents" type="button" aria-label="에이전트 목록 닫기" title="에이전트 목록 닫기">✕</button></div>
+ <div class="agent-panel-head"><h3>에이전트</h3><button type="button" id="remote-board-open" title="요청별 전체 현황" aria-label="전체 현황">📋</button><button type="button" id="remote-add-agent" title="이 방에 에이전트 추가" aria-label="에이전트 추가">+</button><button type="button" id="limits-split" title="한도 따로 모아 보기" aria-label="한도 따로 모아 보기" aria-pressed="false">▥</button><button type="button" id="limit-style" title="원형 게이지로 보기" aria-label="사용량 게이지 모양 전환" aria-pressed="false">◔</button><button type="button" id="agent-view" title="간결히 보기" aria-label="간결히 보기" aria-pressed="false">▤</button><button id="close-agents" type="button" aria-label="에이전트 목록 닫기" title="에이전트 목록 닫기">✕</button></div>
  <section id="remote-jobs" hidden aria-label="협업 작업"></section>
  <section id="desktop-status" hidden></section>
  <div id="service-status-bar" class="svc-bar" hidden aria-label="AI 서비스 서버 상태"></div>
@@ -2051,6 +2051,69 @@ function openRemoteAddAgent(){
  remoteAgentDialog.showModal();
 }
 document.querySelector('#remote-add-agent')?.addEventListener('click',openRemoteAddAgent);
+// 전체 현황: 허브가 올린 축소본(statusBoards)을 그대로 보여 준다. 오래된 열린 작업 정리는 사용자가 고른 것만 PC에 보낸다.
+const BOARD_FILTERS=[['all','전체'],['running','진행 중'],['needsUser','사용자 확인 필요'],['unverified','미확인'],['done','끝남']];
+function openRemoteBoard(){
+ const board=(Array.isArray(lastSnap?.statusBoards)?lastSnap.statusBoards:[]).find(b=>b.room===selected);
+ let dlg=document.querySelector('#remote-board-dialog');
+ if(!dlg){dlg=document.createElement('dialog');dlg.id='remote-board-dialog';document.body.append(dlg);}
+ let filter='all',cleanup=false;
+ const render=()=>{
+  const head=el('div','');head.style.cssText='display:flex;justify-content:space-between;align-items:center';
+  const title=el('b','전체 현황'),close=el('button','✕');close.type='button';close.onclick=()=>dlg.close();head.append(title,close);
+  if(!board){dlg.replaceChildren(head,el('p','아직 PC에서 현황을 받지 못했어요. 잠시 뒤 다시 열어 주세요.'));return;}
+  const t=board.totals||{},p=board.project?.summary||null;
+  const nodes=[head,el('div','진행 중 '+t.running+' · 사용자 확인 필요 '+t.needsUser+' · 미확인 '+t.unverified+' · 설치된 버전 '+(t.installedVersion||'-'))];
+  nodes[1].style.cssText='font-weight:600;margin-top:8px';
+  if(p){const pr=el('div','계획 '+p.plans+' · 완료 '+p.done+' · 진행 '+p.inProgress+' · 배포 대기 '+p.pendingDeploy+' · 확인 필요 '+p.needsUser+' · 멈춤 '+p.stalled);pr.style.cssText='font-size:12px;color:var(--muted)';nodes.push(pr);}
+  const bar=el('div','');bar.className='bar';
+  for(const [key,label] of BOARD_FILTERS){const b=el('button',label);b.type='button';b.setAttribute('aria-pressed',String(!cleanup&&filter===key));b.onclick=()=>{filter=key;cleanup=false;render();};bar.append(b);}
+  nodes.push(bar);
+  const rows=board.rows||[];
+  if(cleanup){
+   const targets=rows.filter(r=>r.stale||r.noVerdict);
+   const wrap=el('div','');wrap.style.cssText='display:grid;gap:8px';
+   wrap.append(el('p',(board.idleHours||24)+'시간 넘게 움직임이 없는 열린 작업이에요. 자동으로 닫는 것은 없고, 고른 것만 닫아요.'));
+   const sels=new Map();
+   for(const r of targets){
+    const row=el('label','');row.style.cssText='display:flex;gap:8px;align-items:flex-start';
+    const sel=document.createElement('select');
+    for(const [v,l] of (r.noVerdict?[['keep','그대로 둠'],['pass','통과로 처리']]:[['keep','그대로 둠'],['close','정리해서 닫기']])){const o=document.createElement('option');o.value=v;o.textContent=l;sel.append(o);}
+    sels.set(r.seq,{sel,r});
+    row.append(sel,el('span','#'+r.seq+' '+r.title+' · '+r.statusLabel+(r.unverified?' · ⚠ 미확인 '+r.unverified+'건':'')));
+    wrap.append(row);
+   }
+   if(!targets.length)wrap.append(el('p','정리할 작업이 없어요.'));
+   const go=el('button','고른 대로 적용');go.type='button';
+   go.onclick=async()=>{
+    const picks=[...sels].map(([seq,{sel}])=>({seq,choice:sel.value})).filter(x=>x.choice!=='keep');
+    if(!picks.length){dlg.close();return;}
+    const warn=picks.filter(x=>sels.get(x.seq).r.unverified).map(x=>'#'+x.seq);
+    if(warn.length&&!confirm('미확인 항목이 남은 작업이 있어요: '+warn.join(', ')+'\n그래도 닫을까요?'))return;
+    if(await sendControl({control:'cleanup_units',answer:JSON.stringify(picks)}))dlg.close();
+   };
+   wrap.append(go);nodes.push(wrap);
+  }else{
+   const pick={all:()=>true,running:r=>['running','waiting','reviewing','stalled'].includes(r.status),needsUser:r=>r.needsUser,unverified:r=>r.unverified>0,done:r=>r.status==='done'}[filter];
+   const shown=rows.filter(pick);
+   if(!shown.length)nodes.push(el('p','이 조건에 맞는 요청이 없어요.'));
+   else{
+    const tbl=document.createElement('table');
+    for(const r of shown){
+     const tr=document.createElement('tr');
+     const a=document.createElement('td');a.textContent='#'+r.seq+' '+r.title;
+     const b=document.createElement('td');b.textContent=r.statusLabel+(r.needsUser?' · 확인 필요':'')+'\n'+r.done+'/'+r.total+(r.unverified?' · 미확인 '+r.unverified:'')+(r.versions?.length?' · v'+r.versions.join(', v'):'');b.style.whiteSpace='pre-line';
+     tr.append(a,b);tbl.append(tr);
+    }
+    nodes.push(tbl);
+   }
+   if(t.stale>0){const c=el('button','오래된 열린 작업 정리 ('+t.stale+')');c.type='button';c.onclick=()=>{cleanup=true;render();};nodes.push(c);}
+  }
+  dlg.replaceChildren(...nodes);
+ };
+ render();dlg.showModal();
+}
+document.querySelector('#remote-board-open')?.addEventListener('click',openRemoteBoard);
 remoteAgentForm.onsubmit=async event=>{
  event.preventDefault();
  if(!selected)return;

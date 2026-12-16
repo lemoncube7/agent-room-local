@@ -1349,6 +1349,7 @@ function formatCompactProjectStatus(result, { maxItems = 20 } = {}) {
 }
 
 module.exports = {
+  loadGitIndex,
   buildProjectStatus,
   formatCompactProjectStatus,
   createProjectLinksTable,

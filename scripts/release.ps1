@@ -147,6 +147,10 @@ $files += 'usage-instrumentation-test.cjs'
 $files += 'verify-cache.cjs'
 $files += 'verify-cache-test.cjs'
 $files += 'prompt-optimization-test.cjs'
+$files += 'project-ledger.cjs'
+$files += 'project-ledger-test.cjs'
+$files += 'status-board.cjs'
+$files += 'status-board-test.cjs'
 $sourceArchive = Join-Path $stage 'source.tar'
 $files += @(git -C $repo ls-tree -r --name-only $sha -- docs/architecture)
 $files += 'docs/improvement-map.md'
@@ -272,6 +276,8 @@ try {
     RunTest 'simple-query context, model interventions, limits and recommendations' 'node context-efficiency-test.cjs'
     RunTest 'unanswered assignment is re-assigned once' 'node assignment-recheck-test.cjs'
     RunTest 'follow-up and pair ping-pong limits suppress contradictory notices' 'node followup-limit-test.cjs'
+    RunTest 'plan ledger links commits, requests and versions per plan' 'node project-ledger-test.cjs'
+    RunTest 'status board: per-request lines, filters, user-chosen cleanup, remote limits' 'node status-board-test.cjs'
     foreach ($script in 'setup.ps1','start.ps1','update.ps1','build-exe.ps1') {
         $tokens = $null
         $parseErrors = $null

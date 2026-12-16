@@ -37,6 +37,7 @@
 | 기존 대화 연결 · 외부에서 메시지 보내기 | 다른 터미널의 AI 데려오기 | 참여 코드 · 외부 메시지 코드 | `다른 터미널의 AI 데려오기` · `기존 대화 연결 코드` · `외부 메시지 코드` |
 | 전체 대화 | — | 공개 메시지(`recipient IS NULL`) | `공용 대화` |
 | 연결된 기기 (직접 연결 기기 목록 · 연결 끊기) | — | `remote_devices` · `list_remote_devices` · `revoke_remote_device` | `접속 기기` · `세션 목록` |
+| 전체 현황 (요청별 한 줄 현황판 · 오래된 열린 작업 정리) | — | `status_board` · `cleanup_stale_units` · `project_status` · `status-board.cjs` | `대시보드` · `현황판` · `청소` |
 | 승인 요청 · 승인 기록 | — | `approvals` · `approvals.log` | `허용 요청` · `권한 승인 로그` |
 | 현황 | — | 대시보드 | `현황 대시보드` |
 | 점검 · 에이전트 점검 · 앱 전체 점검 | — | `setup-check` · 진단 | `자가 진단` |

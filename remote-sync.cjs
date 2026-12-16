@@ -73,6 +73,19 @@ async function main(){
   try{node=JSON.parse(fs.readFileSync(nodePath,'utf8')).node||'';}catch{}
   if(!/^[0-9a-f-]{8,64}$/.test(node)){node=require('crypto').randomUUID();try{fs.writeFileSync(nodePath,JSON.stringify({node}));}catch{}}
   function save(){try{const temp=cursorPath+'.tmp';fs.writeFileSync(temp,JSON.stringify(cursor));fs.renameSync(temp,cursorPath);}catch(error){console.error('Remote cursor save failed: '+error.message);}}
+  const boardCache=new Map();
+  async function collectStatusBoards(hub,rooms){
+    const out=[];
+    for(const room of rooms){
+      const hit=boardCache.get(room);
+      if(hit&&Date.now()-hit.at<20000){out.push(hit.value);continue;}
+      try{
+        const value=await request(hub.url+'/tool',post({Authorization:'Bearer '+hub.token},{action:'status_board',room,compact:true}));
+        boardCache.set(room,{at:Date.now(),value});out.push(value);
+      }catch{if(hit)out.push(hit.value);}
+    }
+    return out;
+  }
   let acknowledged=[],lastError='',lastSyncKey='',lastHeartbeat=0,lastUrgentKey='';
   let retryJobPushAt=0;
   let consecutiveFailures=0;
@@ -118,7 +131,9 @@ async function main(){
         directLinks:(state.remoteSync?.directUrls||[]).map(({label,url})=>({label,url})).slice(0,6),
         controlResults:[...controlResults.values()].filter(item=>item.room===null||allowed.has(item.room)),
         // Collaborative jobs (same shape as /state.jobs). The Site shows the card and sends the job_done push on summarySeq.
-        jobs:(state.jobs||[]).filter(j=>allowed.has(j.room)).slice(0,40)
+        jobs:(state.jobs||[]).filter(j=>allowed.has(j.room)).slice(0,40),
+        // 전체 현황 축소본(방마다 요청 한 줄씩). 허브가 만든 것을 그대로 올리고, 실패하면 이전 값을 유지한다.
+        statusBoards:await collectStatusBoards(hub,[...allowed])
       };
       const messages=state.messages.filter(m=>allowed.has(m.room)&&m.seq>floors.get(m.room));
       const syncKey=JSON.stringify({rooms,snapshot});
@@ -159,7 +174,7 @@ async function main(){
             let ok=false;
             if(ctrl.control==='create'||allowed.has(command.room)){
               try{
-                const allowedControls=['approval_decide','retry_agent','pause_agent','room_ranking','create','rename_room','edit_agent','set_work_mode','answer_question','dismiss_question','ack_important','new_agent','set_agent_parent'];
+                const allowedControls=['approval_decide','retry_agent','pause_agent','room_ranking','create','rename_room','edit_agent','set_work_mode','answer_question','dismiss_question','ack_important','new_agent','set_agent_parent','cleanup_units'];
                 if(!allowedControls.includes(ctrl.control))throw Object.assign(Error('Unsupported control'),{status:400});
                 const {control,name,id,answer,allow,always,participant,paused,enabled,mode,mainMember,execSupervisor,decisionLead,model,effort,role,workMode,provider,parent,permission}=ctrl;
                 const result=await request(hub.url+'/tool',post({Authorization:'Bearer '+hub.token},{action:'remote_control',room:command.room,control,name,id,answer,allow,always,participant,paused,enabled,mode,mainMember,execSupervisor,decisionLead,model,effort,role,workMode,provider,parent,permission,request:command.id}));

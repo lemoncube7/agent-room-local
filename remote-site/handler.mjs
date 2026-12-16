@@ -261,7 +261,7 @@ async function ensureStateTable(db){
   }
   stateTableReady=true;
 }
-const ARRAY_KEYS=['members','questions','importantNotices','approvals','deliveries','deliveryHistory','quotaNotices','ranking','workModes','controlResults','jobs'];
+const ARRAY_KEYS=['members','questions','importantNotices','approvals','deliveries','deliveryHistory','quotaNotices','ranking','workModes','controlResults','jobs','statusBoards'];
 // PC별 스냅샷을 휴대폰이 보는 하나의 스냅샷으로 합친다. 직결 링크는 살아 있는 PC가 하나일 때만 준다
 // (직결은 한 PC로만 가므로, 두 대가 켜져 있으면 다른 PC 방의 요청이 엉뚱한 PC로 가는 것을 막는다).
 function mergeSnapshots(list){
@@ -516,7 +516,7 @@ export async function handleRoom(request,env){
   if(!isId(payload.id))return json({error:'Invalid message'},400);
   let storedText=payload.text, targetRoom=payload.room;
   if(payload.control){
-    if(!['approval_decide','retry_agent','pause_agent','room_ranking','create','rename_room','new_agent','edit_agent','set_work_mode','answer_question','dismiss_question','ack_important'].includes(payload.control))return json({error:'Unsupported control'},400);
+    if(!['approval_decide','retry_agent','pause_agent','room_ranking','create','rename_room','new_agent','edit_agent','set_work_mode','answer_question','dismiss_question','ack_important','cleanup_units'].includes(payload.control))return json({error:'Unsupported control'},400);
     if(payload.control==='create'){
       if(!isText(payload.name,70))return json({error:'Invalid room name'},400);
       targetRoom=null;
@@ -525,6 +525,7 @@ export async function handleRoom(request,env){
       if(!isId(targetRoom)||!await env.DB.prepare('SELECT id FROM remote_rooms WHERE id=?').bind(targetRoom).first())return json({error:'Room is not shared'},404);
       if(['answer_question','dismiss_question'].includes(payload.control)&&(!isId(payload.id_target)||(payload.control==='answer_question'&&!isText(payload.answer,8000))))return json({error:'Invalid question response'},400);
       if(payload.control==='ack_important'&&!isId(payload.id_target))return json({error:'Invalid important notice'},400);
+      if(payload.control==='cleanup_units'&&!isText(payload.answer,4000))return json({error:'Invalid cleanup list'},400);
       if(payload.control==='approval_decide'&&(!isId(payload.id_target)||typeof payload.allow!=='boolean'))return json({error:'Invalid approval decision'},400);
       if(['pause_agent','retry_agent'].includes(payload.control)&&(!isId(payload.participant)||(payload.control==='pause_agent'&&typeof payload.paused!=='boolean')))return json({error:'Invalid agent control'},400);
       if(payload.control==='set_work_mode'&&!['dev','chat'].includes(payload.workMode))return json({error:'Invalid work mode'},400);
