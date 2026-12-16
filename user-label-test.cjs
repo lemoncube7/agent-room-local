@@ -60,11 +60,27 @@ async function main(){
     assert.equal(human(),'사용자');
     const long=await control({action:'set_app_setting',key:'userLabel',value:'가'.repeat(40)});
     assert.equal(long.appSettings.userLabel.length,12,'열두 글자까지');
+    // 재시작만으로 예전 방 이름('나')이 맞춰진다(시작 때 호칭 적용이 초기화 순서 때문에 조용히 실패하던 문제)
+    await control({action:'set_app_setting',key:'userLabel',value:'주인'});
+    hub.kill();await once(hub,'exit');
+    db.prepare("UPDATE members SET name='나' WHERE id=?").run('human:'+room);
+    db.prepare("INSERT OR IGNORE INTO members(id,room,name,state) VALUES('human:other',?,'나','human')").run(room);
+    fs.rmSync(path.join(root,'local/hub.json'),{force:true});
+    hub=spawn(process.execPath,[path.join(root,'hub.cjs')],{env,stdio:['ignore','ignore','pipe'],windowsHide:true});
+    hub.stderr.on('data',c=>errors+=c);
+    config=await until(()=>{try{return JSON.parse(fs.readFileSync(path.join(root,'local/hub.json'),'utf8'));}catch{return null;}},'hub.json again');
+    await until(()=>human()==='주인','restart renames the old room human member');
+    assert.equal(db.prepare("SELECT name FROM members WHERE id='human:other'").get().name,'나','human:<방> 범위만 바꾼다(다른 사용자 이름은 그대로)');
+    // 휴대폰: 작성자 구분은 이름이 아니라 own·commandId·remoteSource, 사이트 저장은 remote_source 열
+    const remoteSync=fs.readFileSync(path.join(root,'remote-sync.cjs'),'utf8');
+    assert(/else if\(event\.own\)event\.remoteSource='own'/.test(remoteSync),'내가 쓴 글은 사이트에도 own 표시로 남는다');
+    const pageSrc=fs.readFileSync(path.join(root,'remote-site/page.html'),'utf8');
+    assert(/function isOwnEvent/.test(pageSrc)&&/cls=isOwnEvent\(event\)\?'own'/.test(pageSrc)&&!/name===lastSnap\.userLabel/.test(pageSrc),'휴대폰은 표시 이름이 아니라 own 표시로 내 메시지를 가른다');
     // 화면·휴대폰·지침이 같은 값을 쓴다
     const ui=fs.readFileSync(path.join(root,'index.html'),'utf8'),page=fs.readFileSync(path.join(root,'remote-site/page.html'),'utf8'),hubSrc=fs.readFileSync(path.join(root,'hub.cjs'),'utf8');
     assert(ui.includes('user-label-input')&&ui.includes('내 호칭'),'PC 설정에 내 호칭 입력이 있다');
     assert(/userLabelNow\(\)/.test(ui)&&!/\?'나':/.test(ui),'PC 화면은 호칭 값을 쓴다');
-    assert(page.includes('lastSnap.userLabel'),'휴대폰은 스냅샷의 호칭을 쓴다');
+    assert(/userLabel/.test(fs.readFileSync(path.join(root,'remote-sync.cjs'),'utf8')),'휴대폰 스냅샷에 호칭이 실린다');
     assert(/appears as \\"'\+userLabel\(\)\+'\\"/.test(hubSrc)||hubSrc.includes("the user appears as \"'+userLabel()+'\""),'에이전트 지침이 호칭 값을 쓴다');
     assert(!/members\(id,room,name,state\) VALUES\(\?,\?,\?,'human'\)",human,[a-z.]+,'나'\)/.test(hubSrc),'사용자 멤버를 '+"'나'"+'로 고정해 만드는 곳이 없다');
     console.log('Passed: user label (default 사용자, changeable, applied to room members, sanitized, PC·phone·prompt use it).');

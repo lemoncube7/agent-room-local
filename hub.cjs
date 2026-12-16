@@ -45,7 +45,6 @@ const {db,all,one,run,local,outbox,spool,uploads,updateLog,selectedRemoteRooms,r
 const verifyCache=createVerifyCache({db,one,all,run});
 const wakeMgr=createWakeManager({db,one,all,run,quotaExhausted:id=>quotaExhausted(id),cliBusy:{has:id=>cliBusy.has(id)},notify:()=>notifyStateChange(),readAppSettings:()=>readAppSettings()});
 try{wakeMgr.reconcileWakesOnStartup();}catch{}
-applyUserLabel();
 setInterval(()=>{try{wakeMgr.expireIdleWakes(Number(process.env.AGENT_ROOM_WAKE_IDLE_MS)||10*60*1000);}catch{}},Number(process.env.AGENT_ROOM_WAKE_CHECK_MS)||60000).unref();
 const sharedSync=require('./shared-sync.cjs');
 const sharedPermissions=require('./shared-permissions.cjs');
@@ -651,6 +650,8 @@ const DEFAULT_USER_LABEL='사용자';
 const cleanUserLabel=value=>String(value??'').replace(/\s+/g,' ').replace(/[\[\]"<>]/g,'').trim().slice(0,12)||DEFAULT_USER_LABEL;
 const userLabel=()=>{try{return cleanUserLabel(JSON.parse(fs.readFileSync(appSettingsFile(),'utf8'))?.userLabel);}catch{return DEFAULT_USER_LABEL;}};
 function applyUserLabel(){try{run("UPDATE members SET name=? WHERE state='human' AND id='human:'||room AND name<>?",userLabel(),userLabel());}catch(error){console.error('user label apply failed',error.message);}}
+// 시작할 때 한 번: userLabel과 설정 읽기가 준비된 뒤라서 여기서 부른다(앞쪽에서 부르면 초기화 전이라 조용히 실패했다).
+applyUserLabel();
 function readAppSettings(){let c={};try{c=JSON.parse(fs.readFileSync(appSettingsFile(),'utf8'))||{};}catch{}return {archDocs:c.archDocs!==false,devLocalTools:c.devLocalTools===true,crossReview:c.crossReview!==false,quotaCascade:c.quotaCascade!==false,plainWords:c.plainWords===true,userLabel:cleanUserLabel(c.userLabel),allowPersistentAgentWake:c.allowPersistentAgentWake===true,usageBudget:normalizeBudgetSettings(c.usageBudget)};}
 function writeAppSetting(key,value){
   if(key==='userLabel'){

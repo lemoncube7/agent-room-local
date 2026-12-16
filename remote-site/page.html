@@ -598,8 +598,10 @@ function reconcileSentWatch(events,results){
 }
 restoreSentWatch();
 function el(tag,text){const e=document.createElement(tag);e.textContent=text;return e;}
+// 내 메시지 여부: 허브가 보낸 own 표시나 내가 보낸 명령(commandId·remoteSource)으로 정한다. 표시 이름으로 가르지 않는다(같은 호칭의 다른 사람·에이전트가 내 메시지가 되는 문제). 옛 기록은 이름 '나'만 내 것으로 본다.
+function isOwnEvent(ev){return Boolean(ev&&(ev.own===true||ev.commandId||ev.remoteSource||(ev.own===undefined&&ev.name==='나')));}
 function agentCls(name,provider){
- if(name==='나'||name==='사용자'||(lastSnap?.userLabel&&name===lastSnap.userLabel))return 'own';
+ if(name==='나')return 'own';
  if(provider==='agy'||/^(agy|antigravity)/i.test(name||'')||name?.includes('수소'))return 'agy';
  if(provider==='codex'||/^(codex|gpt|chatgpt|sol)\b/i.test(name||'')||name?.includes('솔'))return 'codex';
  if(provider==='claude'||/^(claude|opus|sonnet|haiku)/i.test(name||'')||name?.includes('오푸스'))return 'claude';
@@ -1338,7 +1340,7 @@ function renderEventsView(events,busy,preserveScroll=false){
  if(historyRoom!==selected){historyRoom=selected;historyLimit=historyPageSize;}
  renderedHistory={events,busy};
  const lastReply=events.at(-1);
- renderReplySuggestions(selected&&lastReply&&agentCls(lastReply.name)!=='own'?lastReply.text:'');
+ renderReplySuggestions(selected&&lastReply&&!isOwnEvent(lastReply)&&agentCls(lastReply.name)!=='own'?lastReply.text:'');
  const visibleEvents=events.slice(-historyLimit);
  const hiddenCount=events.length-visibleEvents.length;
  const delMap=new Map();
@@ -1352,7 +1354,7 @@ function renderEventsView(events,busy,preserveScroll=false){
  const delStatus={queued:'대기 중',working:'작업 중',submitting:'전달 중',accepted:'전달 접수',answered:'답변 완료',ranking:'담당 정하기 중',coordination_wait:'조율 대기',coordination_speaking:'조율 중',coordination_done:'조율 완료',no_reply:'별도 답변 없음',context_only:'문맥만 전달',context_seen:'문맥 확인',coordination_blocked:'조율 응답 실패',failed:'전송 실패',uncertain:'응답 확인 중'};
  const foldedInterim=new Set((lastSnap?.ranking||[]).filter(r=>r.room===selected).flatMap(r=>r.folded||[]));
  const nodes=visibleEvents.map(event=>{
-  const a=document.createElement('article'),m=lastSnap?.members?.find(x=>x.room===selected&&x.name===event.name),cls=agentCls(event.name,m?.provider);
+  const a=document.createElement('article'),m=lastSnap?.members?.find(x=>x.room===selected&&x.name===event.name),cls=isOwnEvent(event)?'own':agentCls(event.name,m?.provider);
   const isOwn=cls==='own';
   const nb=m?.provider==='agy'&&m?.model?(/claude|sonnet|opus|haiku/i.test(m.model)?'name-claude':/gpt|codex|o[134]/i.test(m.model)?'name-codex':''):'';
   if(cls)a.className=cls+(nb?' '+nb:'');
@@ -1607,7 +1609,7 @@ async function refresh({abortPrevious=false}={}){
    const prevMax=seenMaxSeq.get(selected);
    const maxSeq=events[events.length-1].seq;
    if(prevMax!==undefined&&maxSeq>prevMax){
-    const incoming=events.filter(e=>e.seq>prevMax&&agentCls(e.name)!=='own');
+    const incoming=events.filter(e=>e.seq>prevMax&&!isOwnEvent(e)&&agentCls(e.name)!=='own');
     const quotaEvents=incoming.filter(e=>String(e.text||'').startsWith('🔔'));
     if(quotaEvents.length){const q=quotaEvents[quotaEvents.length-1];notifyRemote('Agent Room · 한도 복구',String(q.text||'').replace(/^🔔\s*/,''));}
     const normal=incoming.filter(e=>!String(e.text||'').startsWith('🔔'));

@@ -35,6 +35,8 @@ function buildRelayBatch(messages,body){
       const event={room:message.room,seq:message.seq,name:message.name,...(message.author==='human:'+message.room?{own:true}:{}),text:message.body.slice(0,30000),created:message.created};
       if(message.request?.startsWith("remote:"))event.commandId=message.request.slice(7);
       if(message.remote_source)event.remoteSource=message.remote_source;
+      // 내가 쓴 글은 호스팅 사이트에도 남도록 remote_source 열을 쓴다('own'). 표시 이름이 같은 다른 사람·에이전트와 섞이지 않게 작성자 구분을 이름이 아니라 이 표시로 한다.
+      else if(event.own)event.remoteSource='own';
       if(typeof message.shareText==='string'){event.shareText=clipSharePreservingTail(message.shareText,30000);event.shareName=message.shareName;}
       if(message.author&&!/^(human|system):/.test(message.author)&&!/^(interim|receipt|progress|coord|coord-summary|supervise-question):/.test(message.request||''))event.notifyReply=true;
       const next=Buffer.byteLength(JSON.stringify(event))+(events.length?1:0);

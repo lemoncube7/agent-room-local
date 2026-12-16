@@ -467,7 +467,7 @@ export async function handleRoom(request,env){
     }
     const newestReply=env.onNewReply&&payload.events.findLast((event,index)=>{
       const age=Date.now()-Date.parse(event.created);
-      return writes[eventOffset+index]?.meta?.changes>0&&event.notifyReply===true&&!event.commandId&&event.name!=='나'&&event.name!=='사용자'&&event.own!==true&&!event.text.startsWith('🔔')&&age>=-60000&&age<300000;
+      return writes[eventOffset+index]?.meta?.changes>0&&event.notifyReply===true&&!event.commandId&&event.name!=='나'&&event.own!==true&&event.remoteSource!=='own'&&!event.text.startsWith('🔔')&&age>=-60000&&age<300000;
     });
     if(newestReply)env.onNewReply(newestReply);
     // 각 PC는 자기 방 명령만 가져간다(다른 PC 방 명령을 가져가 실패 처리하면 그 명령이 사라진다).
