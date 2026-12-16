@@ -69,6 +69,7 @@ exports.runCodex=async(project,prompt,session)=>{
   if(p.includes('DECIDE-STEP1'))return {id:session||'t',reply:'[[DECISION: 안함 | 이름 호출 바로 전달 | 예외가 많다 | 판정이 느려지면]]\\n[[DECISION: 방향 | 사용자 수고 최소 | 빨리보다 덜 귀찮게]]\\n결정 답-1'};
   if(p.includes('DECIDE-STEP2'))return {id:session||'t',reply:'결정 답-2'+(p.includes('decided NOT to do: 이름 호출 바로 전달')?' SEEN':'')};
   if(p.includes('DECIDE-STEP3'))return {id:session||'t',reply:'결정 답-3'+(!p.includes('Project decisions')&&!p.includes('When user input is needed to proceed')&&p.includes('Earlier room rules')&&!p.includes('Unit tools (room MCP):')?' COMPACT':'')};
+  if(p.includes('PIPE-ITEM-CLOSE'))return {id:session||'t',reply:'[[CHECKLIST: 답변: 파이프 구분자 확인 ;; 제외 항목 확인]]\\n[[ITEM: 1 done | 파이프 구분자 근거]]\\n[[ITEM: 2 | dropped | 파이프 제외 사유]]\\n[[CLOSE: 파이프 근거로 정상 종료]]\\n파이프-답변'};
   return {id:session||'t',reply:'기타'};
 };
 `);
@@ -139,6 +140,18 @@ async function main(){
     await until(()=>reply('결정 답-2 SEEN'),'decisions block in the next prompt');
     await control({action:'user_message',room,text:'DECIDE-STEP3 같은 세션 이어서'});
     await until(()=>reply('결정 답-3 COMPACT'),'same-session compact prompt omits unchanged decisions & long policy');
+    // [[ITEM: n done | 근거]] / [[ITEM: n | dropped | 사유]] 처럼 파이프 구분자를 써도 정상 파싱돼 종료 보류가 뜨지 않아야 한다(#8238).
+    await control({action:'user_message',room,text:'PIPE-ITEM-CLOSE 파이프 구분자 확인'});
+    const pipeReply=await until(()=>reply('파이프-답변'),'pipe-separated ITEM tag reply');
+    assert.ok(!pipeReply.body.includes('종료 보류'),'파이프 구분자 ITEM 태그에서 종료 보류가 떴다: '+pipeReply.body);
+    const pipeSeq=db.prepare("SELECT seq FROM messages WHERE room=? AND body LIKE 'PIPE-ITEM-CLOSE %'").get(room).seq;
+    const pipeUnit=db.prepare('SELECT checklist,closed_at,closing FROM work_units WHERE seq=?').get(pipeSeq);
+    assert.ok(pipeUnit&&pipeUnit.closed_at,'파이프 구분자 작업 단위가 닫히지 않았다');
+    assert.equal(pipeUnit.closing,'파이프 근거로 정상 종료');
+    assert.deepEqual(JSON.parse(pipeUnit.checklist).map(({state,evidence,reason})=>({state,evidence,reason})),[
+      {state:'done',evidence:'파이프 구분자 근거',reason:null},
+      {state:'dropped',evidence:null,reason:'파이프 제외 사유'},
+    ]);
     const reviewer=randomUUID();
     db.prepare("INSERT INTO members(id,room,name,state) VALUES(?,?,'검토자','approved')").run(reviewer,room);
     db.prepare("INSERT INTO cli_sessions(member,project,provider,thread,permission_profile) VALUES(?,?,'claude',?,'dev')").run(reviewer,root,'thread-'+reviewer);

@@ -6314,8 +6314,8 @@ function applyUnitTags(text,room,member,seq){
     try{
       if(tag==='CHECKLIST')setUnitChecklist(seq,arg.split(/\s*;;\s*/),member);
       else if(tag==='ITEM'){
-        const it=arg.match(/^#?(\d+)\s*[:\s]\s*(done|완료|dropped|drop|제외|축소|open)\s*(?::\s*([\s\S]*))?$/i);
-        if(it){const st=/^(done|완료)$/i.test(it[2])?'done':/^open$/i.test(it[2])?'open':'dropped';setUnitItem(seq,Number(it[1]),st,st==='dropped'?it[3]:null,st==='done'?it[3]:null);}
+        const it=arg.match(/^#?(\d+)\s*[:|\s]\s*(done|완료|dropped|drop|제외|축소|open)(?:\s*(?:[:|]\s*|[—–-]\s+)([\s\S]*)|\s+([\s\S]+))?$/i);
+        if(it){const st=/^(done|완료)$/i.test(it[2])?'done':/^open$/i.test(it[2])?'open':'dropped',detail=(it[3]??it[4]??'').trim()||null;setUnitItem(seq,Number(it[1]),st,st==='dropped'?detail:null,st==='done'?detail:null);}
       }else if(tag==='CLOSE'){
         const res=tryCloseWorkUnit(seq,member,arg);
         if(!res.ok)notes.push('⚠️ 종료 보류: '+res.error);
@@ -6413,7 +6413,7 @@ function unitBlock(room,seq,{compactTools=false,sameUnit=false}={}){
   const openItems=items.map((i,n)=>i.state==='open'?n+1:0).filter(Boolean);
   const toolsNote=compactTools
     ?'\nUpdate checklist via check_item (with evidence) / close_work / record_architecture (or [[ITEM]]/[[CLOSE]]/[[ARCH]]).'
-    :'\nUnit tools (room MCP): check_item n done with evidence (the test, the screen check, or 확인 못 함 which shows as unverified) / dropped with the reason · close_work with the report (한 것 / 안 한 것 / 줄인 것과 이유) when the whole request is finished · record_architecture for each architecture change instead of hand-writing a change log (the hub writes it to the doc and the card). Without the tools: [[ITEM: n done]] · [[ITEM: n dropped: 이유]] · [[CLOSE: ...]] · [[ARCH: 영역 | 제목 | 무엇을·왜 | 관련 파일]], each on its own line.';
+    :'\nUnit tools (room MCP): check_item n done with evidence (the test, the screen check, or 확인 못 함 which shows as unverified) / dropped with the reason · close_work with the report (한 것 / 안 한 것 / 줄인 것과 이유) when the whole request is finished · record_architecture for each architecture change instead of hand-writing a change log (the hub writes it to the doc and the card). Without the tools: [[ITEM: n done: 근거]] · [[ITEM: n dropped: 이유]] · [[CLOSE: ...]] · [[ARCH: 영역 | 제목 | 무엇을·왜 | 관련 파일]], each on its own line.';
   const reqBody=compactUnitBody(msg?.body,root,sameUnit);
   return '\n\n## Work unit #'+root+' ('+(kind==='meeting'?'회의':kind==='group'?'작업 묶음':'작업')+')\nOriginal user request (verbatim; do not shrink or drop parts silently):\n'+reqBody+list
     +(items.some(i=>i.source==='judge')?'\nCompare the proposed checklist against the verbatim request. Append missing requirements. Treat owners as suggested responsibilities, not authority. Compare your completion report to each item and its actual evidence.':'')
