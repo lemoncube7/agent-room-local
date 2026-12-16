@@ -120,6 +120,20 @@ async function main(){
     assert.equal(resumes(E.room).length,0);assert.equal(wakes(E.room).length,0);
     assert.equal((await member(E.room,E.sup)).waitJob.alive,true);
 
+    // 5b) 에이전트 대기: 기다리던 상대의 답이 이미 턴으로 전달됐으면 대기 알림으로 또 깨우지 않는다(P0-2 중복 턴).
+    const AW=await seed('bg-agent-dup');const peer=randomUUID();
+    db.prepare("INSERT INTO members(id,room,name,state,paused) VALUES(?,?,'동료','approved',1)").run(peer,AW.room);
+    const peerReply=Number(db.prepare('INSERT INTO messages(room,author,request,body,created,relay_root) VALUES(?,?,?,?,?,?)').run(AW.room,peer,randomUUID(),'끝났어요',new Date().toISOString(),AW.seq).lastInsertRowid);
+    db.prepare("INSERT INTO deliveries(seq,member,state,priority) VALUES(?,?,'answered',1)").run(peerReply,AW.sup);
+    wait(AW,'agent',peer,'동료');
+    await until(()=>db.prepare('SELECT COUNT(*) n FROM agent_waits WHERE member=?').get(AW.sup).n===0,'agent wait dropped after the reply was delivered');
+    await sleep(1200);assert.equal(wakes(AW.room).length,0,'the awaited reply was already a turn: no extra wake');
+    // 대조군: 상대 답이 전달되지 않았으면(오프라인) 한 번 깨운다
+    const AO=await seed('bg-agent-offline');const peer2=randomUUID();
+    db.prepare("INSERT INTO members(id,room,name,state,paused) VALUES(?,?,'동료','approved',1)").run(peer2,AO.room);
+    wait(AO,'agent',peer2,'동료');
+    await until(()=>wakes(AO.room).length===1,'offline peer wait wakes once');
+
     // 6) 실제 답에서 [[WAIT:JOB ...]]이 등록된다. 일반 [[WAIT: 이유]]는 "대기: 이유"로만 보이고 깨우지 않는다
     fs.writeFileSync(parseLog,'deploy running\n');
     const F=await seed('bg-parse',{unit:false});

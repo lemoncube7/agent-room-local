@@ -3095,6 +3095,15 @@ function dispatchEventWaits(){
       else if(remaining>0&&wait.baseline)event=wait.label;
     }
     if(!event)continue;
+    // @arch 03#대기-알림-중복-방지
+    // 기다리던 상대(에이전트 대기의 대상, 작업 대기의 담당)의 답이 대기 등록 뒤 이미 이 에이전트에게 턴으로 전달됐으면
+    // 대기 알림을 또 보내지 않는다. 같은 답으로 턴이 두 번 돌았다(1.0.151 실측: 같은 요청에 90초 안 두 번째 턴 18건 중 다수).
+    const awaited=wait.kind==='agent'?wait.target:wait.kind==='task'?one('SELECT owner FROM handoff_tasks WHERE id=?',Number(wait.target))?.owner:null;
+    if(awaited&&awaited!==wait.member&&one("SELECT 1 FROM deliveries d JOIN messages m ON m.seq=d.seq WHERE d.member=? AND m.author=? AND m.seq>? AND m.retracted=0 AND COALESCE(d.priority,0)>0",wait.member,awaited,wait.since_seq||0)){
+      run('DELETE FROM agent_waits WHERE member=?',wait.member);
+      notifyStateChange();
+      continue;
+    }
     if(!wait.ready)run('UPDATE agent_waits SET ready=? WHERE member=?',event,wait.member);
     if(cliBusy.has(wait.member)||quotaExhausted(wait.member)||hasActiveWatcher(wait.member)||
       one("SELECT 1 FROM deliveries d JOIN messages m ON m.seq=d.seq WHERE d.member=? AND d.state='queued' AND COALESCE(d.priority,1)>0 AND m.author LIKE 'human:%' AND m.retracted=0",wait.member))continue;
