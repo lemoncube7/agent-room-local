@@ -2549,16 +2549,20 @@ function runRoomTool({turn,name,args={}}){
         if(!state||!Number.isSafeInteger(n)||n<1)return {ok:false,error:'Use n (1-based) and state done, dropped, or open.'};
         if(state==='dropped'&&!String(args.reason||'').trim())return {ok:false,error:'Give the reason when dropping an item; it is shown to the user.'};
         if(state==='done'&&!String(args.evidence||'').trim())return {ok:false,error:'Give evidence for done: the test you ran, the screen you checked, or "확인 못 함" (shown as unverified).'};
-        if(!setUnitItem(unitSeq(),n,state,state==='dropped'?cleanToolText(args.reason,300):undefined,cleanToolText(args.evidence,300)))return {ok:false,error:'No checklist item '+n+'.'};
+        const targetSeq=args.unit!==undefined&&args.unit!==null?resolveExplicitUnitSeq(room,Number(args.unit)):unitSeq();
+        if(!targetSeq)return {ok:false,error:'No open work unit #'+args.unit+' in this room.'};
+        if(!setUnitItem(targetSeq,n,state,state==='dropped'?cleanToolText(args.reason,300):undefined,cleanToolText(args.evidence,300)))return {ok:false,error:'No checklist item '+n+'.'};
         notifyStateChange();
-        return {ok:true,state:state==='done'&&UNVERIFIED_EVIDENCE.test(String(args.evidence||''))?'unverified':state};
+        return {ok:true,unit:unitRootSeq(targetSeq),state:state==='done'&&UNVERIFIED_EVIDENCE.test(String(args.evidence||''))?'unverified':state};
       }
       case 'close_work':{
-        const res=tryCloseWorkUnit(unitSeq(),participant,args.report);
+        const targetSeq=args.unit!==undefined&&args.unit!==null?resolveExplicitUnitSeq(room,Number(args.unit)):unitSeq();
+        if(!targetSeq)return {ok:false,error:'No open work unit #'+args.unit+' in this room.'};
+        const res=tryCloseWorkUnit(targetSeq,participant,args.report);
         if(!res.ok)return {ok:false,error:res.error};
         if(res.review==='pending')return {ok:true,review:'pending',note:res.note};
         if(res.review==='requested')return {ok:true,review:'requested',reviewer:res.reviewer,note:res.note};
-        return {ok:true};
+        return {ok:true,unit:unitRootSeq(targetSeq)};
       }
       case 'review_verdict':{
         if(typeof args.pass!=='boolean')return {ok:false,error:'pass must be true (통과) or false (반려).'};
@@ -3094,6 +3098,12 @@ function mirrorSessionReplies(){
       if(recipient)body=toMatch[2].trim();
       body=stripNoReplyLines(stripParentTags(splitAgentTagLines(body,line=>/^\s*\[\[(?:HANDOFF_(?:ACCEPT|DECLINE|COMPLETE|OFFER)|DELEGATE|SPAWN|AFTER|FORWARD|ASK_USER|QUESTION|WITHDRAW_QUESTION)(?::[^\r\n]*)?\]\]\s*$/.test(line)).trim()).text);
       ({body}=parseEndTag(body));
+      if(!body||body==='[[AGENT_ROOM_NO_REPLY]]')continue;
+      const openDeliveries=all("SELECT d.seq,m.relay_root FROM deliveries d JOIN messages m ON m.seq=d.seq WHERE d.member=? AND d.state IN ('accepted','uncertain') AND m.room=? ORDER BY d.seq DESC",memberId,room);
+      const pendingReviewMsgs=new Set(all("SELECT review FROM work_units WHERE room=? AND closed_at IS NULL AND review IS NOT NULL",room).map(u=>readReview(u)).filter(r=>r?.state==='pending'&&r.reviewer===memberId&&r.msg).map(r=>r.msg));
+      const matchedReview=openDeliveries.find(d=>pendingReviewMsgs.has(d.seq));
+      const mirrorUnitSeq=matchedReview?matchedReview.seq:(openDeliveries[0]?(openDeliveries[0].relay_root??openDeliveries[0].seq):null);
+      body=applyUnitTags(body,room,memberId,mirrorUnitSeq);
       if(!body||body==='[[AGENT_ROOM_NO_REPLY]]')continue;
       const recentCutoff=new Date(Date.now()-30000).toISOString();
       if(all('SELECT body FROM messages WHERE room=? AND author=? AND retracted=0 AND created>=?',room,memberId,recentCutoff).some(r=>matchesMirroredText(body,r.body)))continue;
@@ -5866,45 +5876,81 @@ function quotaPoolKey(provider,model){
 }
 function modelTier(provider,model){
   const m=String(model||'').toLowerCase();
-  if(/haiku|mini|flash|hydrogen|low\b/.test(m))return 0;
-  if(/opus|\bpro\b|\bmax\b/.test(m))return 2;
+  if(/haiku|\bmini\b|flash|hydrogen|luna|\blow\b/.test(m))return 0;
+  if(/opus|neon|astra|\bpro\b|\bmax\b|\bhigh\b/.test(m))return 2;
   return 1;
+}
+function normalizeClaimedPath(raw){
+  return String(raw||'').replace(/\s*\([^)]*\)\s*$/,'').replace(/\\/g,'/').replace(/^\.\//,'').trim().toLowerCase();
+}
+function otherClaimedDirtyFiles(unit,author){
+  if(!unit?.room||!author)return new Set();
+  const claimed=new Set();
+  for(const t of all("SELECT files FROM handoff_tasks WHERE room=? AND status IN ('open','verifying') AND owner<>? AND COALESCE(job_seq,0)<>?",unit.room,author,unit.seq)){
+    for(const part of String(t.files||'').split(/[\r\n,;]+/)){
+      const norm=normalizeClaimedPath(part);
+      if(norm&&norm!=='-')claimed.add(norm);
+    }
+  }
+  return claimed;
 }
 // Every git repo the work may live in: the project itself and its direct child repos. A project folder that is a repo
 // and also holds the real repo (E:\agentroomfolder → agent-room-release) pointed the reviewer at the wrong one (솔's
 // review of v1.0.131), so each repo with changes since the unit opened is listed with its own base commit.
-function unitChange(unit,project){
+function unitChange(unit,project,author=null){
   if(!project||!fs.existsSync(project))return null;
   // The user's request time, not the unit row: agents often change files before calling checklist.
   const startedAt=one('SELECT created FROM messages WHERE seq=?',unit.seq)?.created||unit.created;
+  const otherFiles=otherClaimedDirtyFiles(unit,author);
   const roots=[project];
   try{for(const d of fs.readdirSync(project,{withFileTypes:true}))if(d.isDirectory()&&!d.name.startsWith('.')&&d.name!=='node_modules')roots.push(path.join(project,d.name));}catch{}
   const repos=[];
+  let anyCommitted=false;
   for(const repo of roots){
     if(!fs.existsSync(path.join(repo,'.git')))continue;
     const git=args=>{try{const r=spawnSync('git',args,{cwd:repo,encoding:'utf8',timeout:8000,windowsHide:true,maxBuffer:16*1024*1024});return r.status===0?String(r.stdout||''):null;}catch{return null;}};
     const base=(git(['rev-list','-1','--before='+startedAt,'HEAD'])||'').trim()||'HEAD';
-    const stat=(git(['diff','--shortstat',base])||'').trim();
-    let lines=[...stat.matchAll(/(\d+) (?:insertion|deletion)/g)].reduce((sum,m)=>sum+Number(m[1]),0);
-    const files=(git(['diff','--stat=100',base])||'').trim().split('\n').slice(0,-1).map(l=>l.split('|')[0].trim()).filter(Boolean);
+    const committedSet=new Set((git(['diff','--name-only',base,'HEAD'])||'').split(/\r?\n/).map(normalizeClaimedPath).filter(Boolean));
+    if(committedSet.size)anyCommitted=true;
+    const matchesOther=file=>{
+      if(!otherFiles.size)return false;
+      const norm=normalizeClaimedPath(file);
+      if(committedSet.has(norm))return false;
+      return otherFiles.has(norm)||otherFiles.has(path.posix.basename(norm));
+    };
+    const numstat=(git(['diff','--numstat',base])||'').trim().split(/\r?\n/).filter(Boolean);
+    let lines=0;
+    const files=[];
+    for(const row of numstat){
+      const [add,del,file]=row.split('\t');
+      if(!file||matchesOther(file))continue;
+      const a=Number(add),d=Number(del);
+      if(Number.isFinite(a))lines+=a;
+      if(Number.isFinite(d))lines+=d;
+      files.push(file.trim());
+    }
+    const stat=otherFiles.size&&files.length?files.length+' file(s), '+lines+' line(s)':((git(['diff','--shortstat',base])||'').trim());
     // New files are not in git diff until added. Count the ones created after the unit opened (older clutter is not this work).
     const since=Date.parse(startedAt)||0;
-    const fresh=(git(['ls-files','--others','--exclude-standard'])||'').split('\n').filter(f=>f&&!f.endsWith('/')).slice(0,200).filter(f=>{try{return fs.statSync(path.join(repo,f)).mtimeMs>=since;}catch{return false;}});
+    const fresh=(git(['ls-files','--others','--exclude-standard'])||'').split('\n').filter(f=>f&&!f.endsWith('/')&&!matchesOther(f)).slice(0,200).filter(f=>{try{return fs.statSync(path.join(repo,f)).mtimeMs>=since;}catch{return false;}});
     for(const f of fresh.slice(0,30)){try{const st=fs.statSync(path.join(repo,f));if(st.size<=512*1024)lines+=fs.readFileSync(path.join(repo,f),'utf8').split('\n').length;}catch{}}
     if(!lines)continue;
     files.push(...fresh.map(f=>f+' (새 파일)'));
-    repos.push({repo,base,stat:[stat,fresh.length?'새 파일 '+fresh.length+'개':''].filter(Boolean).join(' · '),lines,files});
+    repos.push({repo,base,stat:[files.length>fresh.length?stat:'',fresh.length?'새 파일 '+fresh.length+'개':''].filter(Boolean).join(' · '),lines,files});
     if(repos.length>=4)break;
   }
   if(!repos.length)return null;
   repos.sort((x,y)=>y.lines-x.lines);
-  return {repos,lines:repos.reduce((sum,r)=>sum+r.lines,0)};
+  return {repos,lines:repos.reduce((sum,r)=>sum+r.lines,0),hasCommitted:anyCommitted};
 }
 const HIGH_IMPACT_FILES=/^(?:db\.cjs|hub\.cjs|bridge\.cjs|remote-site\/handler\.mjs|remote-site\/cloudflare\/.+|scripts\/release\.ps1|update\.ps1|start\.ps1)$/i;
 const DOC_ONLY_FILES=/^(?:docs\/|CHANGELOG\.md$|VERSION$|README\.md$)/i;
+const READ_ONLY_ITEM=/^(?:답변|조사|질문|조율|확인)\s*:/;
 function unitReviewReasons(items,change){
   const has=(kind,done)=>items.some(i=>new RegExp('(?:^|\\s)'+kind+':').test(String(i.text||''))&&(!done||i.state==='done'||i.state==='unverified'));
   const coding=has('코딩'), deploy=has('배포',true);
+  const allReadOnly=items.length>0&&items.every(i=>READ_ONLY_ITEM.test(String(i.text||'').trim()));
+  if(allReadOnly&&!coding&&!deploy&&!change?.hasCommitted)return [];
   const changedFiles=(change?.repos||[]).flatMap(r=>r.files||[]).map(f=>String(f).replace(/ \(새 파일\)$/,'').trim()).filter(Boolean);
   const hasHighImpact=changedFiles.some(f=>HIGH_IMPACT_FILES.test(f));
   const isDocOnly=changedFiles.length>0&&changedFiles.every(f=>DOC_ONLY_FILES.test(f));
@@ -5937,11 +5983,35 @@ function queueStepTurn(room,author,body,relay,target,request){
   setImmediate(dispatchQueuedTurns);
   return seq;
 }
-function pickReviewer(room,author){
+function pickReviewer(room,author,reasons=[],excludeIds=[]){
   const me=one('SELECT provider,model FROM cli_sessions WHERE member=?',author);
   const family=me?modelFamily(me.provider,me.model):null;
-  const rows=stepCandidates(room,[author]).filter(r=>modelFamily(r.provider,r.model)!==family);
-  return rows.find(r=>!cliBusy.has(r.id))||rows[0]||null;
+  const decLead=one('SELECT decision_lead FROM room_ranking WHERE room=?',room)?.decision_lead||null;
+  const limits=readLimits();
+  const isHighRisk=Array.isArray(reasons)&&(reasons.includes('deploy')||reasons.includes('high_impact'));
+  const rows=stepCandidates(room,[author,...excludeIds])
+    .filter(r=>modelFamily(r.provider,r.model)!==family&&(cliCooldown.get(r.id)||0)<=Date.now())
+    .map((r,idx)=>{
+      const q=agentQuotaSummary(r.provider,r.model,limits);
+      const pct=q?.minRemainingPct??50;
+      const tier=modelTier(r.provider,r.model);
+      return {...r,idx,tier,pct,lowQuota:pct<20?1:0,isDecisionLead:r.id===decLead?1:0,busy:cliBusy.has(r.id)?1:0};
+    });
+  rows.sort((a,b)=>{
+    if(a.isDecisionLead!==b.isDecisionLead)return a.isDecisionLead-b.isDecisionLead;
+    if(a.busy!==b.busy)return a.busy-b.busy;
+    if(a.lowQuota!==b.lowQuota)return a.lowQuota-b.lowQuota;
+    if(isHighRisk){
+      const aWeak=a.tier===0?1:0, bWeak=b.tier===0?1:0;
+      if(aWeak!==bWeak)return aWeak-bWeak;
+      if(a.tier!==b.tier)return b.tier-a.tier;
+    }else{
+      if(a.tier!==b.tier)return a.tier-b.tier;
+    }
+    if(a.pct!==b.pct)return b.pct-a.pct;
+    return a.idx-b.idx;
+  });
+  return rows[0]||null;
 }
 const ensureReviewAuthor=room=>stepAuthor(room,'review','교차 검토');
 const REVIEW_REASON_TEXT={deploy:'배포가 들어간 작업',unverified:'확인 못 한 항목이 있음',high_impact:'핵심 파일(DB·허브·원격·배포 스크립트) 변경',big:'변경이 큼'};
@@ -5951,10 +6021,10 @@ function unitReviewGate(unit,author,report){
   if(prev&&prev.state!=='rejected')return null;
   if((prev?.round||0)>=REVIEW_MAX_ROUNDS)return null;
   const project=one('SELECT project FROM cli_sessions WHERE member=?',author)?.project;
-  const change=unitChange(unit,project);
+  const change=unitChange(unit,project,author);
   const reasons=unitReviewReasons(unitItems(unit),change);
   if(!reasons.length)return null;
-  const reviewer=pickReviewer(unit.room,author);
+  const reviewer=pickReviewer(unit.room,author,reasons);
   if(!reviewer)return null;
   const round=(prev?.round||0)+1;
   const authorName=one('SELECT name FROM members WHERE id=?',author)?.name||author;
@@ -5972,7 +6042,7 @@ function unitReviewGate(unit,author,report){
     ...(cacheNote?[cacheNote]:[]),
     ...(change?change.repos.flatMap(r=>['변경: '+r.repo+' · '+r.stat+(r.files.length?' · '+r.files.slice(0,6).join(', ')+(r.files.length>6?' 외 '+(r.files.length-6)+'개':''):''),
       '  보는 법: 그 폴더에서 git diff '+r.base.slice(0,10)]).concat(['(다른 사람의 변경이 섞여 있을 수 있어요. 종료 보고에 커밋이 적혀 있으면 그것도 보세요)']):[]),
-    '코드는 고치지 말고 읽기와 테스트만 하세요. 끝나면 review_verdict를 한 번: 통과 pass:true, 반려 pass:false와 notes(고칠 점). 도구가 없으면 답에 [[REVIEW: pass / 메모]] 또는 [[REVIEW: fail / 고칠 점]]을 한 줄로 쓰세요. 근거 없이 통과시키지 말고 취향 차이로 반려하지 마세요.'].join('\n');
+    '코드는 고치지 말고 읽기와 테스트만 하세요. 끝나면 review_verdict를 한 번: 통과 pass:true, 반려 pass:false와 notes(고칠 점). 도구가 없으면 답에 [[REVIEW: pass / 메모]], [[REVIEW: fail / 고칠 점]], 또는 넘길 때 [[REVIEW: handoff / 사유]]를 한 줄로 쓰세요. 근거 없이 통과시키지 말고 취향 차이로 반려하지 마세요.'].join('\n');
   const seq=queueStepTurn(unit.room,ensureReviewAuthor(unit.room),body,null,reviewer.id,'unit-review:'+unit.seq+':'+round);
   writeReview(unit.seq,{state:'pending',round,reviewer:reviewer.id,reviewerName:reviewer.name,author,report:String(report||''),reasons,msg:seq,at:new Date().toISOString(),history:prev?.history||[]});
   return reviewer;
@@ -6024,9 +6094,26 @@ function askUserAboutRejectedReview(seq,r,notes,why){
     return true;
   }catch(error){console.error('rejected review question failed',error.message);return false;}
 }
+const REVIEW_MAX_REASSIGNS=2;
+function reassignPendingReview(unit,r,reason){
+  if(!unit||!r||r.state!=='pending')return null;
+  const prevReassigned=Array.isArray(r.reassigned)?r.reassigned:[];
+  if(prevReassigned.length>=REVIEW_MAX_REASSIGNS)return null;
+  const exclude=[r.reviewer,...prevReassigned];
+  const next=pickReviewer(unit.room,r.author,r.reasons||[],exclude);
+  if(!next)return null;
+  if(r.msg&&r.reviewer)run("UPDATE deliveries SET state='context_only',priority=0 WHERE seq=? AND member=? AND state IN ('queued','failed','start_failed')",r.msg,r.reviewer);
+  const origBody=String(one('SELECT body FROM messages WHERE seq=?',r.msg)?.body||'').replace(/^\[검토 넘김\][^\n]*\n\n/,'');
+  const nextBody='[검토 넘김] 이전 검토자 '+r.reviewerName+' ('+reason+') 대신 검토를 이어받습니다.\n\n'+(origBody||'[교차 검토 요청 · 작업 #'+unit.seq+']');
+  const hop=prevReassigned.length+1;
+  const nextMsg=queueStepTurn(unit.room,ensureReviewAuthor(unit.room),nextBody,null,next.id,'unit-review:'+unit.seq+':'+r.round+':h'+hop);
+  writeReview(unit.seq,{...r,reviewer:next.id,reviewerName:next.name,msg:nextMsg,at:new Date().toISOString(),reassigned:exclude});
+  notifyStateChange();
+  return next;
+}
 // A reviewer whose turn ended without a verdict, or who never answers, must not keep the unit open forever.
 function checkStalledReviews(){
-  for(const u of all("SELECT seq,review FROM work_units WHERE closed_at IS NULL AND review IS NOT NULL")){
+  for(const u of all("SELECT seq,room,review FROM work_units WHERE closed_at IS NULL AND review IS NOT NULL")){
     const r=readReview(u);
     // A rejected unit whose author ended the fix turn without closing again (or is gone) must not stay open either.
     if(r?.state==='rejected'){
@@ -6042,11 +6129,17 @@ function checkStalledReviews(){
     }
     if(r?.state!=='pending')continue;
     const d=one('SELECT state FROM deliveries WHERE seq=? AND member=?',r.msg,r.reviewer);
+    const revMember=one("SELECT state,paused FROM members WHERE id=?",r.reviewer);
+    const unavailable=!revMember||revMember.state!=='approved'||Number(revMember.paused)===1;
+    const deliveryFailed=Boolean(d&&['failed','start_failed'].includes(d.state));
+    const exhaustedIdle=Boolean(d&&['queued','failed','start_failed'].includes(d.state)&&quotaExhausted(r.reviewer));
     const ended=!d||['answered','context_only','retracted'].includes(d.state);
     const late=Date.now()-Date.parse(r.at)>REVIEW_WAIT_MS;
-    if(!ended&&!late)continue;
+    if(!unavailable&&!deliveryFailed&&!exhaustedIdle&&!ended&&!late)continue;
+    const why=unavailable?'일시정지·비활성':exhaustedIdle?'한도 소진':deliveryFailed?'실행 실패':ended?'판정 없이 턴이 끝남':Math.round(REVIEW_WAIT_MS/60000)+'분 넘게 응답 없음';
+    if(reassignPendingReview(u,r,why))continue;
     writeReview(u.seq,{...r,state:'no_verdict'});
-    closeUnit(u.seq,r.report+'\n\n교차 검토 응답 없음 ('+r.reviewerName+': '+(ended?'판정 없이 턴이 끝남':Math.round(REVIEW_WAIT_MS/60000)+'분 넘게 응답 없음')+')');
+    closeUnit(u.seq,r.report+'\n\n교차 검토 응답 없음 ('+r.reviewerName+': '+why+')');
     notifyStateChange();
   }
 }
@@ -6414,6 +6507,11 @@ function tryCloseWorkUnit(seq,member,report){
   closeUnit(seq,cleanReport);notifyStateChange();
   return {ok:true};
 }
+function resolveExplicitUnitSeq(room,unitId){
+  if(!Number.isSafeInteger(unitId)||unitId<1)return null;
+  const row=one('SELECT seq FROM work_units WHERE seq=? AND room=? AND closed_at IS NULL',unitId,room);
+  return row?row.seq:null;
+}
 // @arch 03#작업-단위-흐름
 function applyUnitTags(text,room,member,seq){
   if(!/\[\[(CHECKLIST|ITEM|CLOSE|ARCH|DECISION|REVIEW):/i.test(String(text||'')))return text;
@@ -6422,12 +6520,18 @@ function applyUnitTags(text,room,member,seq){
     const m=line.match(/^\s*\[\[(CHECKLIST|ITEM|CLOSE|ARCH|DECISION|REVIEW):\s*([\s\S]*?)\]\]\s*$/i);
     if(!m)return false;
     if(m[1].toUpperCase()==='REVIEW'){
-      // [[REVIEW: pass / 메모]] · [[REVIEW: fail / 고칠 점]]: review_verdict의 대체 태그(agy ACP 세션에는 room MCP 도구가 없다).
-      // 이 턴이 답하는 검토 요청의 단위(review.msg = 턴 seq)에서 그 검토자의 답일 때만 받고, MCP와 같은 settleUnitReview를 거친다.
-      const v=m[2].trim().match(/^(pass|통과|fail|반려)\s*(?:\/\s*([\s\S]*))?$/i);
-      const unit=seq?all("SELECT seq,review FROM work_units WHERE room=? AND closed_at IS NULL AND review IS NOT NULL",room).find(u=>{const r=readReview(u);return r?.state==='pending'&&r.reviewer===member&&r.msg===seq;}):null;
+      // [[REVIEW: pass / 메모]] · [[REVIEW: fail / 고칠 점]] · [[REVIEW: handoff / 사유]]: review_verdict의 대체 태그(agy ACP 및 미러 세션 포함).
+      // 이 턴이 답하는 검토 요청의 단위(review.msg = 턴 seq)에서 그 검토자의 답일 때만 받고, MCP와 같은 settleUnitReview/인계를 거친다.
+      const v=m[2].trim().match(/^(pass|통과|fail|반려|handoff|넘김)\s*(?:\/\s*([\s\S]*))?$/i);
+      const unit=seq?all("SELECT seq,room,review FROM work_units WHERE room=? AND closed_at IS NULL AND review IS NOT NULL",room).find(u=>{const r=readReview(u);return r?.state==='pending'&&r.reviewer===member&&r.msg===seq;}):null;
       if(!v||!unit)return true; // 검토 차례가 아닌 사람의 태그, 형식이 틀린 태그는 무시한다
-      const pass=/^(pass|통과)$/i.test(v[1]),memo=cleanToolText(v[2]||'',1500);
+      const memo=cleanToolText(v[2]||'',1500);
+      if(/^(handoff|넘김)$/i.test(v[1])){
+        const next=reassignPendingReview(unit,readReview(unit),memo||'검토자 넘김 요청');
+        notes.push(next?'🔁 교차 검토 넘김: '+next.name:'⚠️ 검토를 넘길 다른 적격 검토자가 없어요');
+        return true;
+      }
+      const pass=/^(pass|통과)$/i.test(v[1]);
       if(!pass&&!memo){notes.push('⚠️ 교차 검토 반려에는 고칠 점이 필요해요: [[REVIEW: fail / 고칠 점]]');return true;}
       try{const outcome=settleUnitReview(unit.seq,pass,memo);notes.push('🔍 교차 검토 판정: '+(outcome==='rejected'?'반려':'통과'));}catch{}
       return true;
@@ -6442,19 +6546,34 @@ function applyUnitTags(text,room,member,seq){
       }catch{}
       return true;
     }
-    if(!seq||!unitRootSeq(seq))return true;
     const tag=m[1].toUpperCase(), arg=m[2].trim();
     try{
-      if(tag==='CHECKLIST')setUnitChecklist(seq,arg.split(/\s*;;\s*/),member);
-      else if(tag==='ITEM'){
-        const it=arg.match(/^#?(\d+)\s*[:|\s]\s*(done|완료|dropped|drop|제외|축소|open)(?:\s*(?:[:|]\s*|[—–-]\s+)([\s\S]*)|\s+([\s\S]+))?$/i);
-        if(it){const st=/^(done|완료)$/i.test(it[2])?'done':/^open$/i.test(it[2])?'open':'dropped',detail=(it[3]??it[4]??'').trim()||null;setUnitItem(seq,Number(it[1]),st,st==='dropped'?detail:null,st==='done'?detail:null);}
-      }else if(tag==='CLOSE'){
-        const res=tryCloseWorkUnit(seq,member,arg);
+      if(tag==='ITEM'){
+        let targetSeq=seq&&unitRootSeq(seq)?seq:null, rest=arg;
+        const explicit=arg.match(/^#(\d+)\s+(#?\d+\s*[:|\s]\s*(?:done|완료|dropped|drop|제외|축소|open)[\s\S]*)$/i);
+        if(explicit){targetSeq=resolveExplicitUnitSeq(room,Number(explicit[1]));rest=explicit[2].trim();}
+        if(!targetSeq)return true;
+        const it=rest.match(/^#?(\d+)\s*[:|\s]\s*(done|완료|dropped|drop|제외|축소|open)(?:\s*(?:[:|]\s*|[—–-]\s+)([\s\S]*)|\s+([\s\S]+))?$/i);
+        if(it){const st=/^(done|완료)$/i.test(it[2])?'done':/^open$/i.test(it[2])?'open':'dropped',detail=(it[3]??it[4]??'').trim()||null;setUnitItem(targetSeq,Number(it[1]),st,st==='dropped'?detail:null,st==='done'?detail:null);}
+        return true;
+      }
+      if(tag==='CLOSE'){
+        let targetSeq=seq&&unitRootSeq(seq)?seq:null, report=arg;
+        const explicit=arg.match(/^#(\d+)\s+([\s\S]+)$/);
+        if(explicit){
+          const resolved=resolveExplicitUnitSeq(room,Number(explicit[1]));
+          if(resolved){targetSeq=resolved;report=explicit[2].trim();}
+        }
+        if(!targetSeq)return true;
+        const res=tryCloseWorkUnit(targetSeq,member,report);
         if(!res.ok)notes.push('⚠️ 종료 보류: '+res.error);
         else if(res.review==='requested')notes.push('🔍 교차 검토 요청: '+res.reviewer);
         else if(res.review==='pending')notes.push('⏳ 교차 검토 대기 중');
-      }else if(tag==='ARCH'){
+        return true;
+      }
+      if(!seq||!unitRootSeq(seq))return true;
+      if(tag==='CHECKLIST')setUnitChecklist(seq,arg.split(/\s*;;\s*/),member);
+      else if(tag==='ARCH'){
         const parts=arg.split('|').map(s=>s.trim());
         const [area,title,summary,files]=parts;
         const diagram=parts.length>4?parts.slice(4).join(' | '):null;

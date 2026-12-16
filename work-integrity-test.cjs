@@ -97,6 +97,20 @@ exports.runCodex = async (project, prompt, session, provider, model, effort, opt
     fs.writeFileSync(path.join(project, 'mcp-doc.json'), JSON.stringify(out));
     return { id: session || 't1', reply: '문서 전용 종료 완료' };
   }
+  if (provider === 'claude' && reqPart.includes('ANSWER-ONLY-DIRTY')) {
+    const out = await mcp(options, [
+      ['checklist', { items: ['답변: 현재 진행 현황 정리'] }],
+      ['check_item', { n: 1, state: 'done', evidence: 'DB 상태 확인' }],
+      ['close_work', { report: '현황 정리 답변 완료' }]
+    ]);
+    fs.writeFileSync(path.join(project, 'mcp-answer.json'), JSON.stringify(out));
+    return { id: session || 't1', reply: '읽기 전용 답변 완료' };
+  }
+  if (provider === 'claude' && reqPart.includes('EXPLICIT-OLD-CLOSE')) {
+    const m = reqPart.match(/TARGET=(\\d+)/);
+    const tid = m ? m[1] : '0';
+    return { id: session || 't1', reply: '[[ITEM: #' + tid + ' 1 done: v1.0.149 배포 근거 확인]]\\n[[CLOSE: #' + tid + ' 이전 작업 근거 확인 후 마감]]\\n이전 단위 마감 응답' };
+  }
   if (p.includes('중단 진단 요청')) {
     fs.writeFileSync(path.join(project, 'diagnosed-prompt.txt'), p);
     return { id: session || 't-diag', reply: '대체 감독이 상태를 진단했습니다.' };
@@ -183,6 +197,28 @@ async function main() {
     assert.match(mcpDoc.at(-1), /close_work:OK/, 'doc-only change must close without cross review');
     assert.doesNotMatch(mcpDoc.at(-1), /"requested"/);
 
+    // 2b. Answer-only unit must NOT trigger false cross review when another agent has dirty claimed hub.cjs
+    fs.appendFileSync(path.join(root, 'hub.cjs'), '\n// concurrent peer edit\n');
+    db.prepare("INSERT INTO handoff_tasks(room,title,summary,next,status,owner,verifier,files,job_seq,revision,updated) VALUES(?,?,?,'진행','open',?,?,?,NULL,1,?)")
+      .run(room, '동료 작업', '', codexId, claudeId, 'hub.cjs', new Date().toISOString());
+    await control({ action: 'user_message', room, text: '@클로드 ANSWER-ONLY-DIRTY' });
+    await until(async () => fs.existsSync(path.join(root, 'mcp-answer.json')) && (await state()).members.every(m => !m.busy), 'answer only dirty skip');
+    const mcpAns = JSON.parse(fs.readFileSync(path.join(root, 'mcp-answer.json'), 'utf8'));
+    assert.match(mcpAns.at(-1), /close_work:OK/, 'answer-only unit must close cleanly');
+    assert.doesNotMatch(mcpAns.at(-1), /"requested"/, 'peer dirty hub.cjs must not trigger false review on answer-only unit');
+    git('checkout', '--', 'hub.cjs');
+
+    // 2c. Explicit #unitSeq closing closes an earlier open unit in the same room via [[ITEM: #seq n done: ...]] / [[CLOSE: #seq ...]]
+    const nowIso = new Date().toISOString();
+    const oldUnitSeq = Number(db.prepare("INSERT INTO messages(room,author,request,body,created) VALUES(?,?,?,?,?)").run(room, 'human:' + room, 'old-req', '이전 열린 요청', nowIso).lastInsertRowid);
+    db.prepare("INSERT INTO work_units(seq,room,checklist,created) VALUES(?,?,?,?)").run(oldUnitSeq, room, JSON.stringify([{ text: '검증: 배포 확인', state: 'open' }]), nowIso);
+    await control({ action: 'user_message', room, text: '@클로드 EXPLICIT-OLD-CLOSE TARGET=' + oldUnitSeq });
+    await until(async () => db.prepare("SELECT closed_at FROM work_units WHERE seq=?").get(oldUnitSeq)?.closed_at && (await state()).members.every(m => !m.busy), 'explicit old unit close');
+    const closedOld = db.prepare("SELECT checklist,closing,closed_at FROM work_units WHERE seq=?").get(oldUnitSeq);
+    assert.ok(closedOld.closed_at, 'explicit #unitSeq close must close the target unit');
+    assert.equal(JSON.parse(closedOld.checklist)[0].state, 'done');
+    assert.match(closedOld.closing, /이전 작업 근거 확인 후 마감/);
+
     // 3. Alternate-agent stall diagnosis when supervisor is paused (and retracted protection)
     const before2 = new Set((await state()).rooms.map(r => r.id));
     await control({ action: 'create', name: 'diag-room' });
@@ -204,7 +240,100 @@ async function main() {
     const diagMsg = db.prepare("SELECT recipient,request FROM messages WHERE room=? AND request LIKE 'unit-diagnose:%'").get(room2);
     assert.ok(diagMsg && diagMsg.recipient === altDiag, 'diagnosis turn must go to alternate healthy agent');
 
-    console.log('Passed: tryCloseWorkUnit parity, unitCardFields status labels, alternate stall diagnosis, and impact-based cross review.');
+    // 4. Reviewer selection (tier/quota/decision_lead), mirrored [[REVIEW: fail/handoff]], and auto-reassignment on pause/stall
+    const vm = require('node:vm');
+    const hubSrc = fs.readFileSync(path.join(__dirname, 'hub.cjs'), 'utf8');
+    const mdb = new DatabaseSync(':memory:');
+    mdb.exec(`
+      CREATE TABLE members(id TEXT PRIMARY KEY, room TEXT, name TEXT, state TEXT, paused INTEGER DEFAULT 0, position INTEGER, sub_kind TEXT DEFAULT 'resident');
+      CREATE TABLE cli_sessions(member TEXT PRIMARY KEY, project TEXT, provider TEXT, model TEXT);
+      CREATE TABLE room_ranking(room TEXT PRIMARY KEY, decision_lead TEXT);
+      CREATE TABLE messages(seq INTEGER PRIMARY KEY AUTOINCREMENT, room TEXT, author TEXT, body TEXT, relay_root INTEGER, recipient TEXT, request TEXT, retracted INTEGER DEFAULT 0, created TEXT);
+      CREATE TABLE deliveries(seq INTEGER, member TEXT, state TEXT, priority INTEGER, PRIMARY KEY(seq,member));
+      CREATE TABLE work_units(seq INTEGER PRIMARY KEY, room TEXT, kind TEXT DEFAULT 'task', checklist TEXT DEFAULT '[]', closing TEXT, closed_at TEXT, created TEXT, review TEXT);
+      INSERT INTO members VALUES
+        ('u-gem','r1','수소','approved',0,1,'resident'),
+        ('u-astra','r1','아스트라','approved',0,0,'resident'),
+        ('u-luna','r1','루나','approved',0,2,'resident'),
+        ('u-terra','r1','테라','approved',0,3,'resident'),
+        ('u-opus','r1','오퍼스','approved',0,4,'resident'),
+        ('u-haiku','r1','하이쿠','approved',0,5,'resident'),
+        ('u-neon','r1','네온','approved',0,6,'resident');
+      INSERT INTO cli_sessions VALUES
+        ('u-gem','/p','agy','gemini-4-hydrogen-medium'),
+        ('u-astra','/p','codex','gpt-6.3-astra'),
+        ('u-luna','/p','codex','gpt-6-luna'),
+        ('u-terra','/p','codex','gpt-6.1-terra'),
+        ('u-opus','/p','claude','opus'),
+        ('u-haiku','/p','claude','haiku'),
+        ('u-neon','/p','agy','gemini-4-neon-high');
+      INSERT INTO room_ranking VALUES ('r1','u-astra');
+    `);
+    const qAll = (q, ...a) => mdb.prepare(q).all(...a);
+    const qOne = (q, ...a) => mdb.prepare(q).get(...a);
+    const qRun = (q, ...a) => mdb.prepare(q).run(...a);
+    let mockLimits = { claude: { min: 10 }, codex: { min: 60 }, 'agy:gemini': { min: 9 } };
+    const ctx = vm.createContext({
+      all: qAll, one: qOne, run: qRun, cliBusy: new Set(), cliCooldown: new Map(),
+      quotaExhausted: () => false,
+      readLimits: () => mockLimits,
+      agentQuotaSummary: (p, m, l) => ({ minRemainingPct: p === 'agy' ? l['agy:gemini'].min : (l[p]?.min ?? 50) }),
+      notifyStateChange: () => {}, setImmediate: () => {}, dispatchQueuedTurns: () => {},
+      storeMessage: (room, author, body, relay, recipient, request) => Number(qRun('INSERT INTO messages(room,author,body,relay_root,recipient,request,created) VALUES(?,?,?,?,?,?,?)', room, author, body, relay, recipient, request || 'm', new Date().toISOString()).lastInsertRowid),
+      readReview: u => { try { return u?.review ? JSON.parse(u.review) : null; } catch { return null; } },
+      writeReview: (seq, r) => qRun('UPDATE work_units SET review=? WHERE seq=?', JSON.stringify(r), seq),
+      closeUnit: (seq, rep) => qRun('UPDATE work_units SET closing=?,closed_at=? WHERE seq=?', rep, new Date().toISOString(), seq),
+      askUserAboutRejectedReview: () => {}, escalateCascade: () => null,
+      REVIEW_MAX_ROUNDS: 2, REVIEW_WAIT_MS: 600000,
+      cleanToolText: s => String(s || '').trim(),
+      splitAgentTagLines: (text, fn) => String(text || '').split(/\r?\n/).filter(l => !fn(l)).join('\n'),
+      unitRootSeq: s => qOne('SELECT seq FROM work_units WHERE seq=?', s)?.seq || null,
+      setUnitChecklist: () => {}, setUnitItem: () => true, tryCloseWorkUnit: () => ({ ok: true }), recordArchNote: () => null, recordDecision: () => null,
+      Date, Math, Array, Set, Number, String, Boolean, RegExp, JSON, Object, fs, path
+    });
+    const slice = (from, to) => { const s = hubSrc.indexOf(from); return hubSrc.slice(s, hubSrc.indexOf(to, s)); };
+    vm.runInContext(slice('function modelFamily(', 'function normalizeClaimedPath('), ctx);
+    vm.runInContext(slice('function stepCandidates(', 'const ensureReviewAuthor='), ctx);
+    vm.runInContext('const ensureReviewAuthor=room=>stepAuthor(room,"review","교차 검토");\n' + slice('function settleUnitReview(', 'function askUserAboutRejectedReview('), ctx);
+    vm.runInContext(slice('const REVIEW_MAX_REASSIGNS=', '// Quota-aware cascade'), ctx);
+    vm.runInContext(slice('function resolveExplicitUnitSeq(', 'function unitCardFields('), ctx);
+    assert.equal(ctx.modelTier('agy', 'gemini-4-neon-high'), 2);
+    assert.equal(ctx.modelTier('codex', 'gpt-6.3-astra'), 2);
+    assert.equal(ctx.modelTier('codex', 'gpt-6-luna'), 0);
+    // Routine review (big) for gemini author -> low-cost healthy codex (루나, tier 0) over 테라(tier 1), low-quota 하이쿠(10%), and decision_lead 아스트라!
+    assert.equal(ctx.pickReviewer('r1', 'u-gem', ['big']).id, 'u-luna', 'routine review must prefer low-cost healthy non-decision_lead');
+    // High-impact review for gemini author -> healthy mid codex (테라, tier 1, 60%) over light 루나(tier 0), low-quota 오퍼스(10%), and decision_lead 아스트라!
+    assert.equal(ctx.pickReviewer('r1', 'u-gem', ['high_impact']).id, 'u-terra', 'high_impact review must prefer healthy non-decision_lead mid/top over light and low-quota');
+    // Fallback to decision_lead ONLY when all other non-gemini candidates are paused
+    qRun("UPDATE members SET paused=1 WHERE id IN ('u-luna','u-terra','u-opus','u-haiku')");
+    assert.equal(ctx.pickReviewer('r1', 'u-gem', ['big']).id, 'u-astra', 'decision_lead is fallback when no other candidate exists');
+    qRun("UPDATE members SET paused=0 WHERE id IN ('u-luna','u-terra')");
+    // Mirrored [[REVIEW: fail / ...]] settles rejection instead of no_verdict
+    const revMsg = ctx.storeMessage('r1', 'system:review:r1', '[교차 검토 요청 · 작업 #100]', null, 'u-terra', 'unit-review:100:1');
+    qRun("INSERT INTO work_units(seq,room,checklist,created,review) VALUES(100,'r1','[]',?,?)", new Date().toISOString(),
+      JSON.stringify({ state: 'pending', round: 1, reviewer: 'u-terra', reviewerName: '테라', author: 'u-gem', report: '보고', reasons: ['big'], msg: revMsg, at: new Date().toISOString(), history: [] }));
+    qRun("INSERT INTO deliveries VALUES(?,'u-terra','accepted',1)", revMsg);
+    const outFail = ctx.applyUnitTags('검토 결과 문제 있음\n[[REVIEW: fail / 실제 결함 재현됨]]', 'r1', 'u-terra', revMsg);
+    assert.doesNotMatch(outFail, /\[\[REVIEW:/, 'REVIEW tag must be stripped');
+    assert.match(outFail, /교차 검토 판정: 반려/);
+    assert.equal(JSON.parse(qOne('SELECT review FROM work_units WHERE seq=100').review).state, 'rejected');
+    // [[REVIEW: handoff / 사유]] passes pending review to another eligible reviewer (루나)
+    const revMsg2 = ctx.storeMessage('r1', 'system:review:r1', '[교차 검토 요청 · 작업 #101]', null, 'u-terra', 'unit-review:101:1');
+    qRun("INSERT INTO work_units(seq,room,checklist,created,review) VALUES(101,'r1','[]',?,?)", new Date().toISOString(),
+      JSON.stringify({ state: 'pending', round: 1, reviewer: 'u-terra', reviewerName: '테라', author: 'u-gem', report: '보고', reasons: ['big'], msg: revMsg2, at: new Date().toISOString(), history: [] }));
+    qRun("INSERT INTO deliveries VALUES(?,'u-terra','queued',1)", revMsg2);
+    const outHandoff = ctx.applyUnitTags('인계합니다\n[[REVIEW: handoff / 다른 작업 집중]]', 'r1', 'u-terra', revMsg2);
+    assert.match(outHandoff, /교차 검토 넘김: 루나/);
+    const r101 = JSON.parse(qOne('SELECT review FROM work_units WHERE seq=101').review);
+    assert.equal(r101.reviewer, 'u-luna');
+    // Auto-reassign when assigned reviewer (루나) is paused -> checkStalledReviews hands off to fallback (아스트라) instead of no_verdict
+    qRun("UPDATE members SET paused=1 WHERE id='u-luna'");
+    ctx.checkStalledReviews();
+    const r101b = JSON.parse(qOne('SELECT review FROM work_units WHERE seq=101').review);
+    assert.equal(r101b.state, 'pending', 'paused reviewer must be reassigned instead of immediate no_verdict');
+    assert.equal(r101b.reviewer, 'u-astra');
+
+    console.log('Passed: tryCloseWorkUnit parity, unitCardFields status labels, alternate stall diagnosis, impact/cost/role cross review, mirrored REVIEW tag, handoff/reassignment, and explicit unit close.');
   } finally {
     db.close();
     hub.kill();
