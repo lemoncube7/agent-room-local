@@ -235,6 +235,45 @@ function readPrompts() {
     assert.equal(JSON.parse(fs.readFileSync(controlStateFile, 'utf8')).workerTurns, 1, 'P0-6: optional suggestion must not auto-continue');
 
     console.log('Passed: P0-6 2-retry cap and optional suggestion boundary.');
+
+    // -------------------------------------------------------------------------
+    // Case 3 (P0-7, WAIT:AGENT verifier must not be woken while a continuation is pending):
+    // - Verifier waits on the worker with [[WAIT:AGENT]] (agent_waits kind='agent', ready NULL).
+    // - Worker promises work twice ("구현하겠습니다", "계속 진행하겠습니다") -> continuations are scheduled.
+    // - While continuations are pending, the verifier's wait must stay unready and no verifier turn runs.
+    // - Only after the final reply (no nudge) is the wait released and the verifier woken exactly once.
+    // -------------------------------------------------------------------------
+    run("INSERT INTO members(id,room,name,state,paused) VALUES(?,?,?,'approved',0)", 'verifier', room, '검증 담당');
+    run("INSERT INTO cli_sessions(member,project,provider,thread,permission_profile) VALUES(?,?,?,?, 'dev')", 'verifier', root, 'codex', 'thread-manager-verifier');
+    const verifierSessionPrompts = () => readPrompts().filter(p => p.session === 'thread-manager-verifier');
+    fs.writeFileSync(promptLog, '');
+    fs.writeFileSync(controlStateFile, JSON.stringify({ primaryFail: false, altFail: false, workerTurns: 0, workerMode: 'promise-twice-then-done' }));
+    run(
+      "INSERT INTO agent_waits(member,room,kind,target,label,baseline,model,root,since_seq,ready) VALUES(?,?,'agent','worker','검증 결과 대기',0,NULL,NULL,0,NULL)",
+      'verifier', room
+    );
+    await control({ action: 'user_message', room, text: '@Worker 검증 대상 구현 시작' });
+
+    // While the worker is still on its continuation chain (turns 1 and 2 are promises), the verifier must not be released.
+    await until(() => JSON.parse(fs.readFileSync(controlStateFile, 'utf8')).workerTurns >= 2, 'P0-7 worker reaches continuation turn');
+    await sleep(300);
+    const pendingWait = one("SELECT ready FROM agent_waits WHERE member='verifier'");
+    assert.ok(pendingWait, 'P0-7: verifier WAIT:AGENT row was consumed while a continuation was still pending (released too early)');
+    assert.equal(pendingWait.ready, null, 'P0-7: verifier WAIT:AGENT must not be released while a continuation is pending');
+    assert.equal(verifierSessionPrompts().length, 0, 'P0-7: verifier must not be woken while a continuation is pending');
+
+    // After the final reply the chain is over: the wait is released and the verifier is woken.
+    await until(() => JSON.parse(fs.readFileSync(controlStateFile, 'utf8')).workerTurns === 3, 'P0-7 worker finishes chain');
+    // 해제되면 hub가 같은 순간 대기 알림을 보내고 대기 행을 지운다(dispatchEventWaits). 그래서 행이 사라지는 것 자체가 해제 증거다.
+    await until(() => verifierSessionPrompts().length >= 1, 'P0-7 verifier woken after release');
+    await sleep(400);
+    assert.equal(one("SELECT ready FROM agent_waits WHERE member='verifier'"), undefined, 'P0-7: released wait must be consumed after the wake');
+    const wakes = all("SELECT body FROM messages WHERE request LIKE 'wait-wake:%' AND recipient='verifier'");
+    assert.equal(wakes.length, 1, 'P0-7: exactly one wait wake must be delivered to the verifier');
+    assert.ok(wakes[0].body.includes('검증 결과 대기'), 'P0-7: the wake must carry the waited label');
+    assert.equal(verifierSessionPrompts().length, 1, 'P0-7: verifier must be woken exactly once after the chain ends');
+
+    console.log('Passed: P0-7 WAIT:AGENT verifier stays asleep during pending continuation and wakes once after the final reply.');
   } catch (error) {
     console.error(error.stack || error);
     process.exitCode = 1;
