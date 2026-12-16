@@ -44,6 +44,9 @@ function createWakeManager({
 }) {
   function wakeAgent({ room, targetRef, callerId = null, reason = '', mode = 'once', unitSeq = null, system = false } = {}) {
     const normMode = WAKE_MODES.has(String(mode || 'once').toLowerCase()) ? String(mode || 'once').toLowerCase() : 'once';
+    if (normMode === 'task' && (!Number.isSafeInteger(unitSeq) || !one('SELECT seq FROM work_units WHERE seq=? AND room=? AND closed_at IS NULL', unitSeq, room))) {
+      return { ok: false, error: '같은 방의 열린 작업이 있어야 task 모드로 깨울 수 있어요.' };
+    }
     if (normMode === 'persistent' && !readAppSettings()?.allowPersistentAgentWake) {
       return { ok: false, error: '계속 활성화(persistent)는 앱 설정에서 허용해야 사용할 수 있어요.' };
     }
@@ -119,11 +122,11 @@ function createWakeManager({
 
   function completeWakeForUnit(unitSeq) {
     if (!unitSeq) return 0;
-    const rows = all('SELECT id, temp_wake_json FROM members WHERE temp_wake_json IS NOT NULL');
+    const rows = all('SELECT id, room, temp_wake_json FROM members WHERE temp_wake_json IS NOT NULL');
     let count = 0;
     for (const r of rows) {
       const wake = parseTempWake(r.temp_wake_json);
-      if (wake?.mode === 'task' && (!wake.unitSeq || Number(wake.unitSeq) === Number(unitSeq))) {
+      if (wake?.mode === 'task' && Number(wake.unitSeq) === Number(unitSeq) && one('SELECT seq FROM work_units WHERE seq=? AND room=?', unitSeq, r.room)) {
         run('UPDATE members SET paused=1, temp_wake_json=NULL WHERE id=?', r.id);
         count++;
       }
@@ -152,7 +155,7 @@ function createWakeManager({
   }
 
   function reconcileWakesOnStartup() {
-    const rows = all('SELECT id, paused, user_locked, temp_wake_json FROM members WHERE temp_wake_json IS NOT NULL');
+    const rows = all('SELECT id, room, paused, user_locked, temp_wake_json FROM members WHERE temp_wake_json IS NOT NULL');
     let changed = 0;
     for (const r of rows) {
       const wake = parseTempWake(r.temp_wake_json);
@@ -167,9 +170,9 @@ function createWakeManager({
           run('UPDATE members SET paused=1, temp_wake_json=NULL WHERE id=?', r.id);
           changed++;
         }
-      } else if (wake.mode === 'task' && wake.unitSeq) {
-        const unit = one('SELECT closed_at FROM work_units WHERE seq=?', wake.unitSeq);
-        if (unit?.closed_at) {
+      } else if (wake.mode === 'task') {
+        const unit = wake.unitSeq && one('SELECT closed_at FROM work_units WHERE seq=? AND room=?', wake.unitSeq, r.room);
+        if (!unit || unit.closed_at) {
           run('UPDATE members SET paused=1, temp_wake_json=NULL WHERE id=?', r.id);
           changed++;
         }

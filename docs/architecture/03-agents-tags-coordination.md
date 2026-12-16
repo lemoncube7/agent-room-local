@@ -637,6 +637,8 @@ stateDiagram-v2
 
 ## 임시 활성화 사용자 잠금
 
+`task` 활성화는 같은 방의 열린 작업 번호가 있어야 하며 해당 방의 해당 작업이 닫힐 때만 복귀한다. 재시작 때 연결 작업이 없거나 다른 방이거나 이미 닫혔으면 다시 일시정지한다.
+
 - **목적:** 일시정지된 에이전트를 필요 시 다른 에이전트나 교차 검증·판정 단계에서 한시적으로 깨워(`once`·`task`·`persistent`) 쓰고 자동으로 다시 일시정지하되, 사용자가 직접 잠근(`user_locked=1`) 에이전트는 절대 깨우지 않는다(`wake-agent.cjs`).
 - **DB 컬럼 (`members`):** `user_locked INTEGER NOT NULL DEFAULT 0`, `temp_wake_json TEXT` (`{callerId, reason, mode, unitSeq, chainCount, wokenAt}`).
 - **도구와 태그:** MCP 도구 `wake_agent({target, reason, mode?, unitSeq?})` (`bridge.cjs`) 및 대체 태그 `[[WAKE: 이름 / 이유 / once·task·persistent]]` (`|` 구분자도 지원, 기본 `once`). 미러 세션(`pollMirroredSessions`)에서도 `WAKE` 태그를 처리한다. `persistent` 모드는 앱 설정 `allowPersistentAgentWake`가 켜진 경우에만 허용된다.

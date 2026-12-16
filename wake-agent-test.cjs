@@ -100,13 +100,22 @@ function runUnitTests() {
     db.exec('CREATE TABLE IF NOT EXISTS work_units(seq INTEGER PRIMARY KEY, room TEXT, title TEXT, closed_at TEXT)');
     run("INSERT INTO messages (seq, room, author, request, body, created) VALUES (10, 'r1', 'human:나', 'req-10', '작업 요청', datetime('now'))");
     run("INSERT INTO work_units (seq, room, title) VALUES (10, 'r1', '작업 10')");
+    run("INSERT INTO work_units (seq, room, title) VALUES (20, 'r2', '다른 방 작업')");
+    assert.equal(mgr.wakeAgent({room:'r1',targetRef:'PausedAgent',mode:'task'}).ok, false);
+    assert.equal(mgr.wakeAgent({room:'r1',targetRef:'PausedAgent',mode:'task',unitSeq:20}).ok, false);
     const taskRes = mgr.wakeAgent({ room: 'r1', targetRef: 'PausedAgent', callerId: 'm_caller', reason: '단위 작업', mode: 'task', unitSeq: 10 });
     assert.equal(taskRes.ok, true);
+    assert.equal(mgr.completeWakeForUnit(20), 0);
+    mgr.reconcileWakesOnStartup();
+    assert.equal(one('SELECT paused FROM members WHERE id=?','m_paused').paused, 0);
     assert.equal(mgr.completeWakeAfterTurn('m_paused').repaused, false);
     assert.equal(one('SELECT paused FROM members WHERE id=?', 'm_paused').paused, 0);
     assert.equal(mgr.completeWakeForUnit(10), 1);
     assert.equal(one('SELECT paused, temp_wake_json FROM members WHERE id=?', 'm_paused').paused, 1);
     assert.equal(one('SELECT temp_wake_json FROM members WHERE id=?', 'm_paused').temp_wake_json, null);
+    run("UPDATE members SET paused=0, temp_wake_json=? WHERE id='m_paused'", JSON.stringify({mode:'task',unitSeq:null}));
+    mgr.reconcileWakesOnStartup();
+    assert.equal(one('SELECT paused FROM members WHERE id=?','m_paused').paused, 1);
 
     // clearWakeOnUserAction cancels temp_wake_json
     mgr.wakeAgent({ room: 'r1', targetRef: 'PausedAgent', callerId: 'm_caller', reason: '취소 테스트', mode: 'once' });
