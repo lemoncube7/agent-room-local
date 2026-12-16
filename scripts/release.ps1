@@ -157,6 +157,7 @@ $files += 'wake-agent-test.cjs'
 $files += 'test-runner.cjs'
 $files += 'user-label-test.cjs'
 $files += 'continuation-test.cjs'
+$files += 'codex-interim-stream-test.cjs'
 $sourceArchive = Join-Path $stage 'source.tar'
 $files += @(git -C $repo ls-tree -r --name-only $sha -- docs/architecture)
 $files += 'docs/improvement-map.md'
@@ -244,7 +245,8 @@ try {
         'status-board-test.cjs',
         'wake-agent-test.cjs',
         'user-label-test.cjs',
-        'continuation-test.cjs'
+        'continuation-test.cjs',
+        'codex-interim-stream-test.cjs'
     )
     $markerTests = 'role-separation-test.cjs,work-integrity-test.cjs,git-guard-test.cjs,project-horizon-arch-test.cjs,usage-instrumentation-test.cjs,verify-cache-test.cjs,prompt-optimization-test.cjs,usage-budget-test.cjs,context-efficiency-test.cjs,assignment-recheck-test.cjs,followup-limit-test.cjs,background-job-wait-test.cjs,project-ledger-test.cjs,status-board-test.cjs,wake-agent-test.cjs'
     RunTest 'release tests (parallel)' "node test-runner.cjs --jobs 4 --serial session-rotate-test.cjs,role-separation-test.cjs --marker $markerTests $($releaseTests -join ' ')"

@@ -92,6 +92,9 @@ async function runAppServer(options){
     if(turnId&&eventTurn&&eventTurn!==turnId)return;
     lastActivity=Date.now();
     nudgeSentAt=null;
+    if(event.method==='item/agentMessage/delta'&&typeof data.delta==='string'&&data.delta){
+      try{onItem(event.method,{type:'agentMessage',delta:data.delta});}catch(error){stop(error);}
+    }
     if(event.method==='item/started'||event.method==='item/completed'){
       if(event.method==='item/completed'&&data.item.type==='agentMessage')reply=data.item.text;
       try{onItem(event.method,data.item);}catch(error){stop(error);}

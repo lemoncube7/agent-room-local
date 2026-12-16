@@ -1421,44 +1421,47 @@ async function runCodexOnce(project, prompt, session, provider='codex',model=nul
     return runStreamLive('agy',file,prefix,liveArgs,project,prompt,session,options.inboxFile,options.progressFile,options.interimFile);
   }
   const writeProgress=createProgressWriter(options.progressFile);
-  const createCodexInterim=(interimFile)=>{
-    let pending='',last='',timer=null;
-    const clear=()=>{clearTimeout(timer);timer=null;};
+  const createCodexInterim=(interimFile,progress)=>{
+    let pending='',last='';
     const flush=()=>{
-      clear();
       if(!interimFile||!pending)return;
       const clean=cleanInterim(pending);
       const raw=pending.trim();
       pending='';
       if(!clean)return;
       last=raw;
-      try{fs.appendFileSync(interimFile,JSON.stringify(clean)+'\n');}catch{}
+      try{fs.appendFileSync(interimFile,JSON.stringify(clean)+'\n');progress?.reset?.();}catch{}
+    };
+    const onDelta=delta=>{
+      if(typeof delta==='string'&&delta)progress?.('답변 작성 중…',delta,true);
     };
     const onItem=(phase,type,text)=>{
       if(!interimFile)return;
       if(phase==='completed'&&type==='agent_message'&&text){
         if(pending)flush();
         pending=text;
-        clear();
-        timer=setTimeout(flush,1200);
-        timer.unref?.();
       }else if((phase==='started'||phase==='completed')&&type&&type!=='agent_message'){
         flush();
       }
     };
     const isDuplicate=reply=>Boolean(last&&typeof reply==='string'&&reply.trim()===last);
-    return {onItem,isDuplicate,dispose:clear};
+    const dispose=()=>{pending='';};
+    return {onDelta,onItem,isDuplicate,dispose};
   };
   if(provider==='codex'&&!options.rank&&options.inboxFile){
     const args=[...prefix];
     if(codexArgs[0]==='-c')args.push(...codexArgs.slice(0,2));
     const appSandbox=permission==='chat'?'read-only':permission==='full'||permission==='dev_net'?'danger-full-access':'workspace-write';
     args.push('-c','sandbox_mode='+JSON.stringify(appSandbox),'-c','approval_policy="never"',...codexRoomMcpArgs(options));
-    const interim=createCodexInterim(options.interimFile);
+    const interim=createCodexInterim(options.interimFile,writeProgress);
     try{
       const result=await require('./codex-app-server.cjs').runAppServer({
         file,args,project,env:cliEnv(),session,prompt,model,effort,inbox:options.inboxFile,sandbox:appSandbox,approvalPolicy:'never',
         onItem(method,item){
+          if(method==='item/agentMessage/delta'&&item?.delta){
+            interim.onDelta(item.delta);
+            return;
+          }
           const type=item.type.replace(/[A-Z]/g,letter=>'_'+letter.toLowerCase());
           const progress=describeStreamProgress({type:method.replace('/','.'),item:{...item,type}});
           if(progress)writeProgress(progress.step,progress.text);
@@ -1476,7 +1479,7 @@ async function runCodexOnce(project, prompt, session, provider='codex',model=nul
   }
   writeProgress('CLI 실행 중…');
   return new Promise((resolve,reject)=>{
-    const interim=provider==='codex'?createCodexInterim(options.interimFile):null;
+    const interim=provider==='codex'?createCodexInterim(options.interimFile,writeProgress):null;
     const child=execFile(file,[...prefix,...(agy?agyArgs:claude?claudeArgs:codexArgs)],{
       cwd:project,windowsHide:HIDE_CONSOLE,env:cliEnv(),timeout:options.rank?25000:agy?900000:1800000,maxBuffer:8*1024*1024
     },(error,stdout,stderr)=>{
@@ -1494,6 +1497,7 @@ async function runCodexOnce(project, prompt, session, provider='codex',model=nul
           if(response.total_cost_usd&&!response.usage?.total_cost_usd)usage.costUsd+=Number(response.total_cost_usd)||0;
           if(!response.is_error)result={id:response.session_id,reply:response.result,usage};
         }else{
+          interim?.dispose();
           result=parseCodex(stdout,session);
           if(interim?.isDuplicate(result?.reply)){
             result.reply='[[AGENT_ROOM_NO_REPLY]]';
