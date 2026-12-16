@@ -1346,7 +1346,8 @@ async function planReplies(plan){
     // Only temporary task workers stay out of automatic ranking unless named; resident subagents remain eligible.
     const usable=allPeople.filter(p=>(p.sub_kind!=='task'||named(p))&&(!quotaExhausted(p.id)||named(p)));
     const pausedWakeables=all("SELECT members.id,name,members.role,members.parent,COALESCE(members.sub_kind,'resident') AS sub_kind,provider,model,effort,project FROM members JOIN cli_sessions ON cli_sessions.member=members.id WHERE members.room=? AND members.state='approved' AND COALESCE(members.paused,0)=1 AND COALESCE(members.user_locked,0)=0 AND COALESCE(members.sub_kind,'resident')<>'task' ORDER BY COALESCE(members.position,9999),members.rowid",plan.room)
-      .filter(p=>!quotaExhausted(p.id)&&(usable.length===0||named(p)))
+      // 일시정지한 에이전트는 사용자가 이름으로 부를 때만 자동 배정에서 임시로 깨운다. 에이전트의 글에 이름이 나왔다고 깨우면 일시정지가 무시된다(smoke-test의 오프라인 대기 시험이 깨졌다).
+      .filter(p=>!quotaExhausted(p.id)&&named(p)&&String(input?.author||'').startsWith('human:'))
       .map(p=>({...p,pausedWakeable:true}));
     const people=usable.length?[...usable,...pausedWakeables]:(pausedWakeables.length?pausedWakeables:allPeople);
     const isAgent=Boolean(input?.author&&!input.author.startsWith('human:')&&!input.author.startsWith('system:')&&!input.author.startsWith('external:'));
