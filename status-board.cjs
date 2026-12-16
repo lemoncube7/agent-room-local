@@ -26,7 +26,7 @@ function classify(unit, review, active, now) {
   return 'stalled';
 }
 
-function buildStatusBoard({ db, room, installedVersion = null, repoRoot = null, approvals = [], now = Date.now(), idleMs = DAY_MS, limit = 60, filter = 'all' } = {}) {
+function buildStatusBoard({ db, room, installedVersion = null, repoRoot = null, approvals = [], backgroundJobs = [], now = Date.now(), idleMs = DAY_MS, limit = 60, filter = 'all' } = {}) {
   if (!db || !room) throw new Error('db and room are required.');
   const effectiveFilter = FILTERS.has(filter) ? filter : 'all';
   const cap = Math.max(1, Math.min(200, limit | 0 || 60));
@@ -55,7 +55,10 @@ function buildStatusBoard({ db, room, installedVersion = null, repoRoot = null, 
     const done = list.filter(i => i.state === 'done').length;
     const unverified = list.filter(i => i.state === 'unverified').length;
     const dropped = list.filter(i => i.state === 'dropped').length;
-    const status = classify(unit, review, active, now);
+    // 백그라운드 작업(배포·긴 시험)을 기다리는 중이면 멈춤이 아니라 진행 중이다.
+    const bg = backgroundJobs.find(j => j.alive && j.room === room && (j.root == null || j.root === unit.seq)) || null;
+    let status = classify(unit, review, active, now);
+    if (bg && status === 'stalled') status = 'running';
     const owners = new Set();
     for (const t of taskRows) if (t.owner) owners.add(t.owner);
     if (!owners.size) {
@@ -74,6 +77,7 @@ function buildStatusBoard({ db, room, installedVersion = null, repoRoot = null, 
       kind: unit.kind,
       status,
       statusLabel: STATUS_LABEL[status],
+      background: bg ? { label: bg.label, idleMinutes: Math.max(0, Math.round((now - bg.lastActivity) / 60000)) } : null,
       owner: ownerNames.join(', ') || null,
       checklist: { done, total: list.length, unverified, dropped },
       needsUser: unverified > 0 || reviewNeedsUser,
@@ -149,7 +153,8 @@ function compactBoard(board, { maxRows = 30 } = {}) {
       seq: r.seq, title: r.title.slice(0, 60), status: r.status, statusLabel: r.statusLabel, owner: r.owner,
       done: r.checklist.done, total: r.checklist.total, unverified: r.checklist.unverified,
       needsUser: r.needsUser, versions: r.versions, stale: r.stale, idleHours: r.idleHours,
-      noVerdict: r.status === 'no_verdict'
+      noVerdict: r.status === 'no_verdict',
+      background: r.background
     }))
   };
 }

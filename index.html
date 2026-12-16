@@ -1185,7 +1185,7 @@ function showStatusBoard(room){
      const tr=document.createElement('tr');tr.style.cursor='pointer';tr.title='이 요청 메시지로 이동';
      const cl=r.checklist.done+'/'+r.checklist.total+(r.checklist.unverified?' · 미확인 '+r.checklist.unverified:'');
      const ver=r.versions.length?r.versions.map(v=>'v'+v).join(', '):(r.commits.length?'배포 대기 ('+r.commits.map(c=>c.sha).join(', ')+')':'-');
-     for(const v of ['#'+r.seq+' '+r.title,r.statusLabel+(r.needsUser?' · 확인 필요':'')+(r.stale?' · '+r.idleHours+'시간 넘게 움직임 없음':''),r.owner||'-',cl,ver]){
+     for(const v of ['#'+r.seq+' '+r.title,r.statusLabel+(r.background?' · '+jobStatusText({label:r.background.label,lastActivity:Date.now()-r.background.idleMinutes*60000}).replace(/^진행 중 · /,''):'')+(r.needsUser?' · 확인 필요':'')+(r.stale?' · '+r.idleHours+'시간 넘게 움직임 없음':''),r.owner||'-',cl,ver]){
       const td=document.createElement('td');td.textContent=v;td.style.cssText='padding:6px;border-bottom:1px solid var(--line)';tr.append(td);
      }
      tr.onclick=()=>{tr.closest('dialog')?.close();focusMessage(r.seq);};
@@ -2246,7 +2246,9 @@ async function runAgentDiagnosis(){
  else if(cur.paused)add('info','연결 상태','일시정지됨 — 재개하기 전에는 응답하지 않아요.');
  else if(cur.busy)add('info','연결 상태','작업 중: '+(cur.progress?.step||'진행 중'));
  else add('ok','연결 상태',cur.hasSession?'연결됨 (세션 유지 중)':'대기 중 (처음 호출될 때 CLI가 시작돼요)');
+ if(cur.waitJob)add('info','진행 중','🔄 '+jobStatusText(cur.waitJob));
  if(cur.waitLabel)add('info','대기','⏳ '+cur.waitLabel+' 대기 중');
+ else if(cur.waitNote)add('info','대기','⏸ 대기: '+cur.waitNote);
  if(cur.provider){
   if(diag&&Array.isArray(diag.availableProviders)){
    const found=diag.availableProviders.includes(cur.provider),ver=diag.cliVersions?.[cur.provider];
@@ -2525,6 +2527,11 @@ function renderServiceStatus(statusMap){
 }
 const stalledAgentDelay=5*60*1000;
 const stalledAgentObservations=new Map();
+// 배포·긴 시험 같은 백그라운드 작업을 기다리는 중이면 멈춤이 아니라 "진행 중 · 설명 (마지막 활동 n분 전)"으로 보인다.
+function jobStatusText(job){
+ const min=Math.max(0,Math.round((Date.now()-Number(job?.lastActivity||Date.now()))/60000));
+ return '진행 중 · '+job.label+' (마지막 활동 '+(min<1?'방금':min+'분 전')+')';
+}
 function stalledAgentNotice(member,blocked,now=Date.now()){
  const id=member.id;
  if(!member.busy||member.paused||blocked){
@@ -2670,7 +2677,9 @@ function renderActivity(members,messages,mainMember){
     :m.paused?'일시정지됨'
     :m.busy?(m.progress?.task||m.progress?.step||'응답 준비 중…')+(elapsed>=2?' ('+elapsed+'초)':'')
     :appWorking?'앱에서 응답 중…'
+    :m.waitJob?'🔄 '+jobStatusText(m.waitJob)
     :m.waitLabel?'⏳ '+m.waitLabel+' 대기'
+    :m.waitNote?'⏸ 대기: '+m.waitNote
     :m.cliError?.code==='usage_limit'?'한도 대기 · '+m.cliError.message
     :m.cliError?m.cliError.message
     :m.state==='pending'?'방 승인 대기 중'
@@ -5355,10 +5364,11 @@ refresh();
   if(m.cliError?.code==='usage_limit'||(quota&&quota.min<=0))return {dot:'limit',text:'한도 소진'};
   if(m.cliError)return {dot:'err',text:'오류'};
   if(m.busy)return {dot:'work',text:'작업 중'};
-  if(m.waitLabel)return {dot:'wait',text:'대기'};
+  if(m.waitJob)return {dot:'work',text:'진행 중'};
+  if(m.waitLabel||m.waitNote)return {dot:'wait',text:'대기'};
   return {dot:'',text:'쉬는 중'};
  }
- const stepOf=m=>m?.busy?[m.progress?.task,m.progress?.step].filter((v,i,a)=>v&&a.indexOf(v)===i).join(' · ')||'응답 준비 중…':(m?.waitLabel?'⏳ '+m.waitLabel:'');
+ const stepOf=m=>m?.busy?[m.progress?.task,m.progress?.step].filter((v,i,a)=>v&&a.indexOf(v)===i).join(' · ')||'응답 준비 중…':(m?.waitJob?'🔄 '+jobStatusText(m.waitJob):m?.waitLabel?'⏳ '+m.waitLabel:m?.waitNote?'⏸ 대기: '+m.waitNote:'');
  function chip(m){const st=memberStatus(m);const c=mk('span','dash-chip');c.append(avatar(m,st),mk('span','',(m?.name||'담당 없음')+' · '+st.text));return c;}
  function goRoom(room,seq){
   if(!room)return;
@@ -5400,7 +5410,7 @@ refresh();
   const members=(data.members||[]).filter(m=>inScope(m.room)&&['approved','starting','start_failed'].includes(m.state)&&(m.sub_kind!=='task'||m.busy));
   const jobs=(data.jobs||[]).filter(j=>inScope(j.room));
   const tasks=(data.tasks||[]).filter(t=>inScope(t.room));
-  const next=JSON.stringify([scope,selected,[...expanded],members.map(m=>[m.id,m.busy,m.paused,m.state,m.waitLabel,m.cliError?.code,m.progress?.step,m.conflict]),jobs,tasks.map(t=>[t.id,t.status,t.owner,t.updated]),data.approvals,data.questions,Math.floor(Date.now()/10000)]);
+  const next=JSON.stringify([scope,selected,[...expanded],members.map(m=>[m.id,m.busy,m.paused,m.state,m.waitLabel,m.waitNote,m.waitJob?.label,m.cliError?.code,m.progress?.step,m.conflict]),jobs,tasks.map(t=>[t.id,t.status,t.owner,t.updated]),data.approvals,data.questions,Math.floor(Date.now()/10000)]);
   if(!force&&next===sig)return;sig=next;
   const showRoom=scope==='all';
   const where=room=>showRoom?roomName(room):'';

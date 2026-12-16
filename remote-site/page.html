@@ -710,6 +710,11 @@ function fmtReset(raw){
  const d=new Date(ms),now=new Date(),t=d.toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit',hour12:false});
  return (d.toDateString()===now.toDateString()?t:d.toLocaleDateString('ko-KR',{month:'numeric',day:'numeric'})+' '+t)+' 초기화';
 }
+// 백그라운드 작업(배포·긴 시험)을 기다리는 중이면 멈춤이 아니라 "진행 중 · 설명 (마지막 활동 n분 전)"으로 보인다.
+function jobStatusText(job){
+ const min=Math.max(0,Math.round((Date.now()-Number(job?.lastActivity||Date.now()))/60000));
+ return '진행 중 · '+job.label+' (마지막 활동 '+(min<1?'방금':min+'분 전')+')';
+}
 function rerenderOptimistic(){renderPanel();renderRemoteQuestions();}
 async function sendControl(payload,hideKey){
  // hideKey가 있으면 응답을 기다리지 않고 바로 숨긴다(실패 시 복원).
@@ -1184,7 +1189,7 @@ function renderPanel(){
   card.className='act-card'+(cls?' '+cls:'')+(parent?' subagent':'');
   const pa=(lastSnap?.approvals||[]).find(a=>a.room===selected&&a.name===m.name);
   const dot=document.createElement('span');
-  dot.className='act-dot'+(pa||m.conflict?' approval':m.busy?' busy':m.cliError?.code==='usage_limit'?' limit':m.cliError||m.state==='start_failed'?' error':'');
+  dot.className='act-dot'+(pa||m.conflict?' approval':m.busy||m.waitJob?' busy':m.cliError?.code==='usage_limit'?' limit':m.cliError||m.state==='start_failed'?' error':'');
   const rRank=lastSnap?.ranking?.find(r=>r.room===selected);
   const roleTag=rRank?.exec_supervisor===m.id&&rRank?.decision_lead===m.id?' [감독·결정]':rRank?.exec_supervisor===m.id?' [실행 감독]':rRank?.decision_lead===m.id?' [의사결정]':'';
   const name=el('span',m.name+(mainMember?.id===m.id?(rRank?.mode==='supervised'?' [관리자]':' [메인]'):'')+roleTag);
@@ -1208,7 +1213,7 @@ function renderPanel(){
   if(actions.childElementCount)head.append(actions);
   const elapsed=m.busy&&m.progress?.updatedAt?Math.max(0,Math.floor((Date.now()-m.progress.updatedAt)/1000)):0;
   const staleHint=elapsed>=300?' · 응답 지연':'';
-  const stepText=pa?'승인 요청 대기: '+pa.tool:m.conflict?'⚠ 동시 수정 주의: '+m.conflict:m.paused?'일시정지됨':m.busy?(m.progress?.task||m.progress?.step||'작업 진행 중…')+(elapsed>=2?' ('+elapsed+'초'+staleHint+')':''):m.cliError?.code==='usage_limit'?'한도 대기 · '+m.cliError.message:m.cliError?m.cliError.message:labels[m.state]||'대기 중';
+  const stepText=pa?'승인 요청 대기: '+pa.tool:m.conflict?'⚠ 동시 수정 주의: '+m.conflict:m.paused?'일시정지됨':m.busy?(m.progress?.task||m.progress?.step||'작업 진행 중…')+(elapsed>=2?' ('+elapsed+'초'+staleHint+')':''):m.waitJob?'🔄 '+jobStatusText(m.waitJob):m.cliError?.code==='usage_limit'?'한도 대기 · '+m.cliError.message:m.cliError?m.cliError.message:m.waitLabel?'⏳ '+m.waitLabel+' 대기':m.waitNote?'⏸ 대기: '+m.waitNote:labels[m.state]||'대기 중';
   const step=el('div',stepText);step.className='act-step';step.title=stepText;
   card.append(head);
   if(parent){const sub=el('div','↳ '+parent.name+'의 서브에이전트');sub.className='act-meta';card.append(sub);}
@@ -2102,7 +2107,7 @@ function openRemoteBoard(){
     for(const r of shown){
      const tr=document.createElement('tr');
      const a=document.createElement('td');a.textContent='#'+r.seq+' '+r.title;
-     const b=document.createElement('td');b.textContent=r.statusLabel+(r.needsUser?' · 확인 필요':'')+'\n'+r.done+'/'+r.total+(r.unverified?' · 미확인 '+r.unverified:'')+(r.versions?.length?' · v'+r.versions.join(', v'):'');b.style.whiteSpace='pre-line';
+     const b=document.createElement('td');b.textContent=r.statusLabel+(r.background?' · '+r.background.label+' (마지막 활동 '+(r.background.idleMinutes<1?'방금':r.background.idleMinutes+'분 전')+')':'')+(r.needsUser?' · 확인 필요':'')+'\n'+r.done+'/'+r.total+(r.unverified?' · 미확인 '+r.unverified:'')+(r.versions?.length?' · v'+r.versions.join(', v'):'');b.style.whiteSpace='pre-line';
      tr.append(a,b);tbl.append(tr);
     }
     nodes.push(tbl);

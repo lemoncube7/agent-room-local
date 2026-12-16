@@ -112,7 +112,7 @@ async function main(){
         .map(({seq,member,name,state:st,priority})=>({seq,member,name,state:st,priority}));
       const snapshot={
         updateProgress:state.updateProgress?.phase==='running'?{phase:'running'}:null,
-        members:(state.members||[]).filter(m=>allowed.has(m.room)&&m.state!=='disconnected').map(({id,room,name,state:st,provider,model,paused,busy,progress,conflict,cliError,effort,role,parent,permission,permission_profile})=>({id,room,name,state:st,provider,model,paused,busy,progress,conflict,cliError,effort,role,parent,permission:permission||permission_profile||'dev'})),
+        members:(state.members||[]).filter(m=>allowed.has(m.room)&&m.state!=='disconnected').map(({id,room,name,state:st,provider,model,paused,busy,progress,conflict,cliError,effort,role,parent,permission,permission_profile,waitJob,waitNote,waitLabel})=>({id,room,name,state:st,provider,model,paused,busy,progress,conflict,cliError,effort,role,parent,waitJob:waitJob||null,waitNote:waitNote||null,waitLabel:waitLabel||null,permission:permission||permission_profile||'dev'})),
         questions:(state.questions||[]).filter(q=>allowed.has(q.room)),
         importantNotices:(state.importantNotices||[]).filter(n=>allowed.has(n.room)&&(!n.seq||n.seq>selection.find(x=>x.room===n.room).since)),
         approvals:(state.approvals||[]).filter(a=>allowed.has(a.room)).map(({id,room,name,tool,input,rule,created})=>({id,room,name,tool,input:String(input||'').slice(0,800),rule:rule||null,created})),

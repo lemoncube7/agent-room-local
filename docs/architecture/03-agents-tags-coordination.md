@@ -613,6 +613,16 @@ stateDiagram-v2
 - **승인 규칙은 그대로:** 교체는 매번 사용자의 명시적 승인(`rot:` 카드)이 있어야 하고, 거절하면 현재 세션을 유지하며, 허브가 재시작돼도 승인 대기가 남는다. 응답에는 `needsUserApproval:true`가 들어간다.
 - **시험:** `session-rotate-test.cjs`(승인 카드·응답의 비용 안내, 승인 없이는 교체 안 됨, 정적 메모가 방 상태 앞, 연속 턴의 공통 앞부분).
 
+## 백그라운드 작업 대기
+
+- **왜:** 배포·긴 시험은 창 없이 돌려 두고 에이전트가 턴을 끝낸다. 예전에는 그 모습이 "대기"나 "멈춤"으로 보였고 작업 이어가기 감시가 "멈춘 것 같아요" 턴을 보냈다(사용자 요청 #8268).
+- **새 대기 형식:** `[[WAIT:JOB 설명 / 확인 경로]]`(확인 경로는 pid 또는 로그 파일 경로). `finish` 도구는 `status: wait`와 `job` 필드(같은 형식)를 쓴다. `registerEventWait`가 `agent_waits`에 `kind=job`으로 저장한다(`target`=확인 경로, `label`=설명, `baseline`=시작 시각).
+- **살아 있는지:** `jobWaitStatus`. pid가 있으면 프로세스가 있는 동안 살아 있고 사라지면 끝. 로그 파일이면 끝 표시(`JOB_DONE`·`JOB_FAILED`·`배포 완료`·`배포 실패`·`exit code N`)가 있으면 끝, 마지막 수정이 `AGENT_ROOM_JOB_FRESH_MS`(기본 10분) 안이면 살아 있음, 그보다 오래 그대로면 죽은 것. 확인 경로가 없으면 30분까지만 살아 있는 것으로 본다. 에이전트가 로그 끝에 `JOB_DONE`을 남기면 가장 확실하다.
+- **감시와 깨움:** `stalledUnitReason`은 살아 있는 백그라운드 작업이 있으면 `background job`으로 건너뛴다(이어가기·중단 진단 없음). `dispatchEventWaits`는 끝나거나 죽은 작업의 에이전트를 **한 번** 깨우고(`wait-wake:` 메시지, 대기 삭제) 죽은 작업은 그 뒤 다시 멈춤으로 취급한다.
+- **일반 `[[WAIT: 이유]]`:** 깨우지 않는 표시용이다. `plainWaitNotes`(메모리)에 두고 에이전트 카드에 "대기: 이유"로 보인다. 이유가 배포·시험이어도 자동으로 진행 중으로 바꾸지 않는다(그건 `WAIT:JOB`을 쓴다).
+- **상태 필드:** `/state` 에이전트에 `waitJob {label, alive, lastActivity, state}`와 `waitNote`. 휴대폰 스냅샷(원격 동기화·직접 연결)도 같은 필드를 싣는다.
+- **시험:** `background-job-wait-test.cjs`(살아 있으면 멈춤이 아님 · 끝나면 한 번 깨움 · 죽으면 멈춤 · 파싱 · 화면 문구). 앵커: `hub.cjs` `jobWaitStatus`·`registerEventWait`·`stalledUnitReason`.
+
 ## 변경 기록
 
 - 2026-12-10 · **판정 AI의 작업 단위 초안** — 자동 순위 판정의 선택적 workItems로 공개 개발 요청의 체크리스트를 첫 턴 전에 연다. 참여 순위가 양수인 담당자만 제안할 수 있으며 배정·권한은 바꾸지 않는다. 첫 담당 턴에서 원문과 체크리스트를 대조하고, 근거가 비어 있는 완료는 카드에 별도 경고한다. (파일: hub.cjs, work-unit-test.cjs) · 요청 #6870
