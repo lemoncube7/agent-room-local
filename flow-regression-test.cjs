@@ -11,6 +11,35 @@ const fs=require('node:fs');
 const os=require('node:os');
 const vm=require('node:vm');
 
+// Desktop IPC uses the room timeline, including messages that have no delivery row for this agent.
+{
+  const {DatabaseSync}=require('node:sqlite');
+  const db=new DatabaseSync(':memory:');
+  try{
+    db.exec(`CREATE TABLE members(id TEXT, name TEXT);
+      CREATE TABLE messages(seq INTEGER, room TEXT, author TEXT, recipient TEXT, retracted INTEGER, request TEXT, body TEXT);
+      INSERT INTO members VALUES('peer','Peer'),('desktop','Desktop');`);
+    const insert=db.prepare('INSERT INTO messages VALUES(?,?,?,?,?,?,?)');
+    for(let seq=1;seq<=14;seq++)insert.run(seq,'room','peer',null,0,'msg:'+seq,'message '+seq);
+    insert.run(15,'room','peer','other',0,'dm:15','private to someone else');
+    insert.run(16,'room','peer','desktop',0,'dm:16','private to this desktop');
+    insert.run(17,'other-room','peer',null,0,'msg:17','different room');
+    insert.run(18,'room','peer',null,0,'interim:18','interim');
+    insert.run(19,'room','peer',null,1,'msg:19','retracted');
+    insert.run(20,'room','peer',null,0,'msg:20','current request');
+    insert.run(21,'room','peer',null,0,'msg:21','later message');
+    const hub=fs.readFileSync(path.join(__dirname,'hub.cjs'),'utf8');
+    const start=hub.indexOf('function desktopRecentContext(');
+    const end=hub.indexOf('async function cliTurn(',start);
+    assert(start>=0&&end>start);
+    const context=new Function('all',hub.slice(start,end)+'\nreturn desktopRecentContext;')((sql,...args)=>db.prepare(sql).all(...args));
+    assert.deepEqual(context('room','desktop',20).map(m=>m.seq),[6,7,8,9,10,11,12,13,14,16]);
+    const direct=hub.slice(hub.indexOf("if(error.cliCode==='active_writer'&&session.provider==='codex'"));
+    assert.match(direct,/desktopRecentContext\(row\.room,participant,inputSeq\)/);
+    assert.match(direct,/for\(const \{seq\} of desktopContext\)run\(/);
+  }finally{db.close();}
+}
+
 // ---- 1. allow-list parity -------------------------------------------------------------------------------
 {
   const hub=fs.readFileSync(path.join(__dirname,'hub.cjs'),'utf8');

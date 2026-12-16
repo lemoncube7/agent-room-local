@@ -3774,6 +3774,15 @@ function applyLiveAcknowledgements(participant,file){
     if(state==='accepted')liveAcceptedTurns.get(participant)?.add(seq);
   }
 }
+function desktopRecentContext(room, participant, inputSeq){
+  if(!inputSeq)return [];
+  return all(`SELECT m.seq, m.body, COALESCE(a.name,m.author) AS name FROM messages m
+    LEFT JOIN members a ON a.id=m.author
+    WHERE m.room=? AND m.seq<? AND m.retracted=0
+      AND (m.recipient IS NULL OR m.recipient=? OR m.author=?)
+      AND m.request NOT LIKE 'interim:%' AND m.request NOT LIKE 'receipt:%' AND m.request NOT LIKE 'progress:%'
+    ORDER BY m.seq DESC LIMIT 10`,room,inputSeq,participant,participant).reverse();
+}
 async function cliTurn(participant, prompt, inputSeq){
   const session=one('SELECT * FROM cli_sessions WHERE member=?',participant);
   const row=one("SELECT room,name,state,role,parent,sub_kind FROM members WHERE id=? AND state IN ('approved','starting')",participant);
@@ -4363,7 +4372,8 @@ async function cliTurn(participant, prompt, inputSeq){
     }
     if(error.cliCode==='active_writer'&&session.provider==='codex'&&session.thread){
       const roomName=one('SELECT name FROM rooms WHERE id=?',row.room)?.name||row.room;
-      const missed=received.length?received.map(({name,body})=>`[${name}] ${clipContext(body,true,'codex')}`).join('\n')+'\n\n':'';
+      const desktopContext=desktopRecentContext(row.room,participant,inputSeq);
+      const missed=desktopContext.length?desktopContext.map(({seq,name,body})=>`[#${seq} · ${name}] ${clipContext(body,true,'codex')}`).join('\n')+'\n\n':'';
       const callHint=peers.length?' · 다음 동료 호출 시 첫 줄에 [[CALL:id]] '+JSON.stringify(peers.map(({id,name})=>({id,name}))):'';
       const desktopPrompt='[Agent Room · '+roomName+' | '+row.name+']\n'+missed+prompt+'\n\n(일반 답변은 방에 자동 전달됩니다'+callHint+'. 답장이 불필요하면 [[AGENT_ROOM_NO_REPLY]] 만 쓰세요.)';
       const ipcState=await new Promise(resolve=>{
@@ -4377,7 +4387,7 @@ async function cliTurn(participant, prompt, inputSeq){
       });
       if(ipcState==='accepted'||ipcState==='uncertain'){
         run('UPDATE cli_sessions SET last_cli_error=NULL WHERE member=?',participant);
-        for(const s of sentContext)run("UPDATE deliveries SET state='context_seen' WHERE seq=? AND member=? AND state IN ('context_only','failed')",s,participant);
+        for(const {seq} of desktopContext)run("UPDATE deliveries SET state='context_seen' WHERE seq=? AND member=? AND state IN ('context_only','failed')",seq,participant);
         if(row.state==='starting')run("UPDATE members SET state='approved' WHERE id=? AND state='starting'",participant);
         if(inputSeq)run('UPDATE deliveries SET state=? WHERE seq=? AND member=?',ipcState,inputSeq,participant);
         return;
