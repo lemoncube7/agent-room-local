@@ -134,7 +134,23 @@ async function main(){
     assert.equal(gm.waitNote,'사용자 답변 필요');assert.equal(gm.waitJob,null);
     assert.equal(db.prepare('SELECT COUNT(*) n FROM agent_waits WHERE member=?').get(G.sup).n,0,'a plain wait is display-only');
 
-    console.log('Passed: background job wait (alive pid/log is 진행 중 and not resumed, end wakes once, dead job is stalled and wakes once, WAIT:JOB parsed, plain WAIT shows 대기: reason, PC·phone text).');
+    // 7) 실제 release.ps1 성공 로그 형식(GitHub 릴리스 URL + ZIP + SHA256SUMS.txt)은 종료 5초/11분 뒤에도 'ended'로 판정되고 1회만 깨운다
+    const realReleaseLog=path.join(root,'release-real.log');
+    fs.writeFileSync(realReleaseLog,[
+      'Package: C:\\Temp\\Agent-Room-v1.0.149-Windows.zip (963ce13)',
+      'https://github.com/lemoncube7/agent-room-local/releases/tag/v1.0.149',
+      'v1.0.149',
+      'Agent-Room-v1.0.149-Windows.zip',
+      'SHA256SUMS.txt'
+    ].join('\n')+'\n');
+    const past11m=new Date(Date.now()-11*60000);fs.utimesSync(realReleaseLog,past11m,past11m);
+    const H=await seed('bg-real-release');wait(H,'job',realReleaseLog,'실제 배포 로그');
+    await until(()=>wakes(H.room).length===1,'real release log end wakes once');
+    assert.match(wakes(H.room)[0].body,/끝났어요: 실제 배포 로그/);
+    await sleep(1200);
+    assert.equal(wakes(H.room).length,1,'real release log wakes only once even when 11m old');
+
+    console.log('Passed: background job wait (alive pid/log is 진행 중 and not resumed, end wakes once, dead job is stalled and wakes once, WAIT:JOB parsed, plain WAIT shows 대기: reason, real release log format, PC·phone text).');
   }finally{
     clearTimeout(killer);
     for(const c of children)try{c.kill();}catch{}

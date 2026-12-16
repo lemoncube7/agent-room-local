@@ -142,6 +142,7 @@ $files += 'git-guard-test.cjs'
 $files += 'context-efficiency-test.cjs'
 $files += 'assignment-recheck-test.cjs'
 $files += 'followup-limit-test.cjs'
+$files += 'background-job-wait-test.cjs'
 $files += 'project-horizon-arch-test.cjs'
 $files += 'usage-instrumentation-test.cjs'
 $files += 'verify-cache.cjs'
@@ -277,6 +278,7 @@ try {
     RunTest 'simple-query context, model interventions, limits and recommendations' 'node context-efficiency-test.cjs'
     RunTest 'unanswered assignment is re-assigned once' 'node assignment-recheck-test.cjs'
     RunTest 'follow-up and pair ping-pong limits suppress contradictory notices' 'node followup-limit-test.cjs'
+    RunTest 'background job wait: alive job is progress not stalled, end wakes once, dead job is stalled, WAIT:JOB parsed' 'node background-job-wait-test.cjs'
     RunTest 'plan ledger links commits, requests and versions per plan' 'node project-ledger-test.cjs'
     RunTest 'status board: per-request lines, filters, user-chosen cleanup, remote limits' 'node status-board-test.cjs'
     RunTest 'background job wait: alive job is progress not stalled, end wakes once, dead job is stalled, WAIT:JOB parsed' 'node background-job-wait-test.cjs'
@@ -339,6 +341,10 @@ try {
     Check 'GitHub release'
     gh release view $tag --json tagName,assets --jq '.tagName, .assets[].name'
     Check 'verify release'
+    Write-Output "JOB_DONE: $tag"
+} catch {
+    Write-Output "JOB_FAILED: $($_.Exception.Message)"
+    throw
 } finally {
     Pop-Location
 }

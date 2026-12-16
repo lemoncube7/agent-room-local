@@ -2879,7 +2879,7 @@ function parseEndTag(text,initialTag=null){
 // 끝나거나(pid가 사라짐 · 로그에 JOB_DONE/JOB_FAILED/종료 표시) 죽으면(로그가 오래 안 바뀜) 그 에이전트를 한 번 깨운다.
 const JOB_FRESH_MS=Number(process.env.AGENT_ROOM_JOB_FRESH_MS)||10*60*1000;
 const JOB_NOREF_MS=Number(process.env.AGENT_ROOM_JOB_NOREF_MS)||30*60*1000;
-const JOB_END_MARK=/JOB_DONE|JOB_FAILED|\[JOB (?:DONE|FAILED)\]|배포 (?:완료|실패)|exit code[: =]+\d+/i;
+const JOB_END_MARK=/JOB_DONE|JOB_FAILED|\[JOB (?:DONE|FAILED)\]|배포 (?:완료|실패)|exit code[: =]+\d+|Stopped at .+?: exit code \d+|https:\/\/github\.com\/[^\s]+\/releases\/tag\/v\d+\.\d+\.\d+[\s\S]*SHA256SUMS\.txt/i;
 const plainWaitNotes=new Map(); // member → 일반 [[WAIT: 이유]] 이유(화면의 "대기: 이유" 표시용, 깨우지 않는다)
 function splitJobWait(text){
   const raw=String(text||'').trim();
