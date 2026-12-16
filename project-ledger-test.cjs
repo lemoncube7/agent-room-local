@@ -38,6 +38,8 @@ assert.equal(compareSemver('1.0.147', '1.0.148') < 0, true);
 assert.equal(compareSemver('v1.0.147', '1.0.147'), 0);
 assert.equal(compareSemver('1.0.148', '1.0.147') > 0, true);
 
+// 배포 묶음(release.ps1 시험 폴더)에는 git 기록과 계획 문서가 없다. 실제 저장소 검사는 개발 저장소에서만 돈다.
+if(!require('node:fs').existsSync(require('node:path').join(__dirname,'.git'))||!require('node:fs').existsSync(require('node:path').join(__dirname,'docs','improvement-priorities.md'))){console.log('Passed: project-ledger (package folder: real-repo plan checks skipped, no git history or plan docs)');process.exit(0);}
 // 2. Real-repo 17 plans + #8048 + #8155 + #8199 + #141 + room isolation + private DM guard
 const db = new DatabaseSync(':memory:');
 createSchema(db);
