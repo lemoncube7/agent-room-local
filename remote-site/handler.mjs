@@ -516,7 +516,7 @@ export async function handleRoom(request,env){
   if(!isId(payload.id))return json({error:'Invalid message'},400);
   let storedText=payload.text, targetRoom=payload.room;
   if(payload.control){
-    if(!['approval_decide','retry_agent','pause_agent','room_ranking','create','rename_room','new_agent','edit_agent','set_work_mode','answer_question','dismiss_question','ack_important','cleanup_units'].includes(payload.control))return json({error:'Unsupported control'},400);
+    if(!['approval_decide','retry_agent','pause_agent','lock_agent','room_ranking','create','rename_room','new_agent','edit_agent','set_work_mode','answer_question','dismiss_question','ack_important','cleanup_units'].includes(payload.control))return json({error:'Unsupported control'},400);
     if(payload.control==='create'){
       if(!isText(payload.name,70))return json({error:'Invalid room name'},400);
       targetRoom=null;
@@ -527,7 +527,7 @@ export async function handleRoom(request,env){
       if(payload.control==='ack_important'&&!isId(payload.id_target))return json({error:'Invalid important notice'},400);
       if(payload.control==='cleanup_units'&&!isText(payload.answer,4000))return json({error:'Invalid cleanup list'},400);
       if(payload.control==='approval_decide'&&(!isId(payload.id_target)||typeof payload.allow!=='boolean'))return json({error:'Invalid approval decision'},400);
-      if(['pause_agent','retry_agent'].includes(payload.control)&&(!isId(payload.participant)||(payload.control==='pause_agent'&&typeof payload.paused!=='boolean')))return json({error:'Invalid agent control'},400);
+      if(['pause_agent','lock_agent','retry_agent'].includes(payload.control)&&(!isId(payload.participant)||(payload.control==='pause_agent'&&typeof payload.paused!=='boolean')||(payload.control==='lock_agent'&&typeof payload.locked!=='boolean')))return json({error:'Invalid agent control'},400);
       if(payload.control==='set_work_mode'&&!['dev','chat'].includes(payload.workMode))return json({error:'Invalid work mode'},400);
       if(payload.control==='rename_room'&&!isText(payload.name,70))return json({error:'Invalid room name'},400);
       const validParent=value=>value===undefined||value===null||value===''||isId(value);
@@ -548,7 +548,7 @@ export async function handleRoom(request,env){
       const permVal=payload.permission?payload.permission:undefined;
       const execSupVal='execSupervisor' in payload?(payload.execSupervisor||null):undefined;
       const decLeadVal='decisionLead' in payload?(payload.decisionLead||null):undefined;
-      storedText=JSON.stringify({__control:true,provider:payload.provider,name:payload.name,model:payload.model,effort:payload.effort,role:payload.role,...(parentVal!==undefined?{parent:parentVal}:{}),...(permVal!==undefined?{permission:permVal}:{}),...(execSupVal!==undefined?{execSupervisor:execSupVal}:{}),...(decLeadVal!==undefined?{decisionLead:decLeadVal}:{}),control:payload.control,id:payload.id_target,answer:payload.answer,allow:payload.allow,...(payload.always===true?{always:true}:{}),participant:payload.participant,paused:payload.paused,enabled:payload.enabled,mode:payload.mode,mainMember:payload.mainMember,workMode:payload.workMode,...(payload.projectHorizon!==undefined?{projectHorizon:payload.projectHorizon}:{})});
+      storedText=JSON.stringify({__control:true,provider:payload.provider,name:payload.name,model:payload.model,effort:payload.effort,role:payload.role,...(parentVal!==undefined?{parent:parentVal}:{}),...(permVal!==undefined?{permission:permVal}:{}),...(execSupVal!==undefined?{execSupervisor:execSupVal}:{}),...(decLeadVal!==undefined?{decisionLead:decLeadVal}:{}),control:payload.control,id:payload.id_target,answer:payload.answer,allow:payload.allow,...(payload.always===true?{always:true}:{}),participant:payload.participant,paused:payload.paused,locked:payload.locked,enabled:payload.enabled,mode:payload.mode,mainMember:payload.mainMember,workMode:payload.workMode,...(payload.projectHorizon!==undefined?{projectHorizon:payload.projectHorizon}:{})});
     }
   }else{
     const rawAttachments=Array.isArray(payload.attachments)?payload.attachments:[];

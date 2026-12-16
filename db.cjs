@@ -65,6 +65,8 @@ function initDb(rootDir) {
   if (!hasCol('members', 'role')) db.exec("ALTER TABLE members ADD COLUMN role TEXT NOT NULL DEFAULT ''");
   // Subagent kind: 'resident' (stays under its parent) or 'task' (one delegated job, removed when done).
   if (!hasCol('members', 'sub_kind')) db.exec("ALTER TABLE members ADD COLUMN sub_kind TEXT NOT NULL DEFAULT 'resident'");
+  if (!hasCol('members', 'user_locked')) db.exec('ALTER TABLE members ADD COLUMN user_locked INTEGER NOT NULL DEFAULT 0');
+  if (!hasCol('members', 'temp_wake_json')) db.exec('ALTER TABLE members ADD COLUMN temp_wake_json TEXT');
   if (!hasCol('messages', 'recipient')) db.exec('ALTER TABLE messages ADD COLUMN recipient TEXT');
   if (!hasCol('messages', 'remote_source')) db.exec('ALTER TABLE messages ADD COLUMN remote_source TEXT');
   if (!hasCol('messages', 'relay_root')) db.exec('ALTER TABLE messages ADD COLUMN relay_root INTEGER');

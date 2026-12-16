@@ -1209,11 +1209,16 @@ function renderPanel(){
    pause.disabled=[...controlRequests.values()].some(item=>item.target===m.id);
    pause.onclick=async()=>{pause.disabled=true;if(!await sendControl({control:'pause_agent',participant:m.id,paused:!m.paused}))pause.disabled=false;};
    actions.append(pause);
+   const lock=el('button',m.userLocked?'🔒':'🔓');lock.type='button';lock.className='act-retry';
+   lock.title=m.userLocked?'잠금 해제':'사용자 잠금';lock.setAttribute('aria-label',lock.title);
+   lock.disabled=[...controlRequests.values()].some(item=>item.target===m.id);
+   lock.onclick=async()=>{lock.disabled=true;if(!await sendControl({control:'lock_agent',participant:m.id,locked:!m.userLocked}))lock.disabled=false;};
+   actions.append(lock);
   }
   if(actions.childElementCount)head.append(actions);
   const elapsed=m.busy&&m.progress?.updatedAt?Math.max(0,Math.floor((Date.now()-m.progress.updatedAt)/1000)):0;
   const staleHint=elapsed>=300?' · 응답 지연':'';
-  const stepText=pa?'승인 요청 대기: '+pa.tool:m.conflict?'⚠ 동시 수정 주의: '+m.conflict:m.paused?'일시정지됨':m.busy?(m.progress?.task||m.progress?.step||'작업 진행 중…')+(elapsed>=2?' ('+elapsed+'초'+staleHint+')':''):m.waitJob?'🔄 '+jobStatusText(m.waitJob):m.cliError?.code==='usage_limit'?'한도 대기 · '+m.cliError.message:m.cliError?m.cliError.message:m.waitLabel?'⏳ '+m.waitLabel+' 대기':m.waitNote?'⏸ 대기: '+m.waitNote:labels[m.state]||'대기 중';
+  const stepText=pa?'승인 요청 대기: '+pa.tool:m.conflict?'⚠ 동시 수정 주의: '+m.conflict:m.userLocked?'🔒 사용자 잠금':m.paused?'일시정지됨':m.busy?(m.progress?.task||m.progress?.step||'작업 진행 중…')+(elapsed>=2?' ('+elapsed+'초'+staleHint+')':''):m.tempWake?'⏰ 임시 활성 ('+(m.tempWake.mode||'once')+(m.tempWake.reason?' · '+m.tempWake.reason:'')+')':m.waitJob?'🔄 '+jobStatusText(m.waitJob):m.cliError?.code==='usage_limit'?'한도 대기 · '+m.cliError.message:m.cliError?m.cliError.message:m.waitLabel?'⏳ '+m.waitLabel+' 대기':m.waitNote?'⏸ 대기: '+m.waitNote:labels[m.state]||'대기 중';
   const step=el('div',stepText);step.className='act-step';step.title=stepText;
   card.append(head);
   if(parent){const sub=el('div','↳ '+parent.name+'의 서브에이전트');sub.className='act-meta';card.append(sub);}

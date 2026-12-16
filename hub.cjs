@@ -9,6 +9,7 @@ const zlib = require('node:zlib');
 const {createHandoff}=require('./handoff.cjs');
 const {gitSnapshot,detectParallelConflicts,checkCommitScope}=require('./git-guard.cjs');
 const {createVerifyCache,computeVerifyFingerprint,formatCompactWorkSummary}=require('./verify-cache.cjs');
+const {createWakeManager,parseWakeTagSpec,parseTempWake}=require('./wake-agent.cjs');
 const {createSuperviseMode}=require('./supervise-mode.cjs');
 const {resolveMeetingScope}=require('./meeting-scope.cjs');
 const {classifyHttpRequest}=require('./remote-request-security.cjs');
@@ -42,6 +43,8 @@ function openRoomDb(){
 }
 const {db,all,one,run,local,outbox,spool,uploads,updateLog,selectedRemoteRooms,remoteConfigured}=openRoomDb();
 const verifyCache=createVerifyCache({db,one,all,run});
+const wakeMgr=createWakeManager({db,one,all,run,quotaExhausted:id=>quotaExhausted(id),cliBusy:{has:id=>cliBusy.has(id)},notify:()=>notifyStateChange(),readAppSettings:()=>readAppSettings()});
+try{wakeMgr.reconcileWakesOnStartup();}catch{}
 const sharedSync=require('./shared-sync.cjs');
 const sharedPermissions=require('./shared-permissions.cjs');
 sharedPermissions.ensureTables(db);
@@ -641,7 +644,7 @@ function writeAssistantConfig(args){
 }
 // App-wide settings (local/app-settings.json). archDocs: keep per-project architecture docs (index + area files).
 const appSettingsFile=()=>path.join(local,'app-settings.json');
-function readAppSettings(){let c={};try{c=JSON.parse(fs.readFileSync(appSettingsFile(),'utf8'))||{};}catch{}return {archDocs:c.archDocs!==false,devLocalTools:c.devLocalTools===true,crossReview:c.crossReview!==false,quotaCascade:c.quotaCascade!==false,plainWords:c.plainWords===true,usageBudget:normalizeBudgetSettings(c.usageBudget)};}
+function readAppSettings(){let c={};try{c=JSON.parse(fs.readFileSync(appSettingsFile(),'utf8'))||{};}catch{}return {archDocs:c.archDocs!==false,devLocalTools:c.devLocalTools===true,crossReview:c.crossReview!==false,quotaCascade:c.quotaCascade!==false,plainWords:c.plainWords===true,allowPersistentAgentWake:c.allowPersistentAgentWake===true,usageBudget:normalizeBudgetSettings(c.usageBudget)};}
 function writeAppSetting(key,value){
   if(key==='usageBudget'){
     const cur=readAppSettings();
@@ -651,7 +654,7 @@ function writeAppSetting(key,value){
     const tmp=appSettingsFile()+'.tmp';fs.writeFileSync(tmp,JSON.stringify(cur));fs.renameSync(tmp,appSettingsFile());
     return cur;
   }
-  if(!['archDocs','devLocalTools','crossReview','quotaCascade','plainWords'].includes(key))throw Error('Unknown setting.');
+  if(!['archDocs','devLocalTools','crossReview','quotaCascade','plainWords','allowPersistentAgentWake'].includes(key))throw Error('Unknown setting.');
   const cur=readAppSettings();cur[key]=Boolean(value);
   const tmp=appSettingsFile()+'.tmp';fs.writeFileSync(tmp,JSON.stringify(cur));fs.renameSync(tmp,appSettingsFile());
   if(key==='devLocalTools'){
@@ -1341,7 +1344,10 @@ async function planReplies(plan){
     const named=p=>String(input?.body||'').includes(p.name);
     // Only temporary task workers stay out of automatic ranking unless named; resident subagents remain eligible.
     const usable=allPeople.filter(p=>(p.sub_kind!=='task'||named(p))&&(!quotaExhausted(p.id)||named(p)));
-    const people=usable.length?usable:allPeople;
+    const pausedWakeables=all("SELECT members.id,name,members.role,members.parent,COALESCE(members.sub_kind,'resident') AS sub_kind,provider,model,effort,project FROM members JOIN cli_sessions ON cli_sessions.member=members.id WHERE members.room=? AND members.state='approved' AND COALESCE(members.paused,0)=1 AND COALESCE(members.user_locked,0)=0 AND COALESCE(members.sub_kind,'resident')<>'task' ORDER BY COALESCE(members.position,9999),members.rowid",plan.room)
+      .filter(p=>!quotaExhausted(p.id)&&(usable.length===0||named(p)))
+      .map(p=>({...p,pausedWakeable:true}));
+    const people=usable.length?[...usable,...pausedWakeables]:(pausedWakeables.length?pausedWakeables:allPeople);
     const isAgent=Boolean(input?.author&&!input.author.startsWith('human:')&&!input.author.startsWith('system:')&&!input.author.startsWith('external:'));
     const forcedFlow=isAgent?input.request.match(/^agent-flow:(work|discuss):/)?.[1]
       :flowBySeq.get(plan.seq)||(plan.state==='pending'&&['work','discuss'].includes(plan.coordinate_mode)?plan.coordinate_mode:null);
@@ -1556,7 +1562,16 @@ async function planReplies(plan){
     try{
       run("UPDATE deliveries SET state='context_only',priority=0 WHERE seq=? AND state='ranking'",plan.seq);
       const collectOpinions=(!isAgent||forcedFlow)&&opinionsFirst&&coordinate&&[...ranks.values()].filter(rank=>rank>0).length>=2;
-      for(const [id,rank] of ranks)run('UPDATE deliveries SET state=?,priority=? WHERE seq=? AND member=?','queued',collectOpinions&&rank>0?1:rank,plan.seq,id);
+      for(const [id,rank] of ranks){
+        const pInfo=people.find(p=>p.id===id);
+        const effRank=collectOpinions&&rank>0?1:rank;
+        if(effRank>0&&pInfo?.pausedWakeable){
+          const w=wakeMgr.wakeAgent({room:plan.room,targetRef:id,reason:'자동 배정 임시 활성화',mode:'once',unitSeq:plan.seq,system:true});
+          if(w.ok)run("INSERT INTO deliveries(seq,member,state,priority) VALUES(?,?,'queued',?) ON CONFLICT(seq,member) DO UPDATE SET state='queued',priority=?",plan.seq,id,effRank,effRank);
+        }else{
+          run('UPDATE deliveries SET state=?,priority=? WHERE seq=? AND member=?','queued',effRank,plan.seq,id);
+        }
+      }
       if((!isAgent||forcedFlow)&&coordinate&&one('SELECT work_mode FROM rooms WHERE id=?',plan.room)?.work_mode==='chat')coordinateMode='discuss';
       if(collectOpinions)status='opinions';
       else if(!isAgent&&coordinate&&beginCoordination(plan.seq,ranks,direct))status='coordinating';
@@ -2533,6 +2548,10 @@ function runRoomTool({turn,name,args={}}){
         if(item)return {ok:true,item:(result.items||[])[0]||null,summary:result.summary};
         return {ok:true,text:projectLedger.formatCompactProjectStatus(result,{maxItems:20}),summary:result.summary};
       }
+      case 'wake_agent':{
+        const unitSeqVal=active?.seq?(unitRootSeq(active.seq)??active.seq):null;
+        return wakeMgr.wakeAgent({room,targetRef:args.name,callerId:participant,reason:args.reason,mode:args.mode||'once',unitSeq:unitSeqVal});
+      }
       case 'room_status':{
         const what=['handoff_list','handoff_history','agent_status','recent_errors'].includes(args.what)?args.what:null;
         if(!what)return {ok:false,error:'what must be handoff_list, handoff_history, agent_status, or recent_errors.'};
@@ -3109,6 +3128,7 @@ function mirrorSessionReplies(){
       if(all('SELECT body FROM messages WHERE room=? AND author=? AND retracted=0 AND created>=?',room,memberId,recentCutoff).some(r=>matchesMirroredText(body,r.body)))continue;
       const postedSeq=storeMessage(room,memberId,body,null,recipient);
       run("UPDATE deliveries SET state='answered' WHERE member=? AND state IN ('accepted','uncertain') AND seq IN (SELECT seq FROM messages WHERE room=?)",memberId,room);
+      try{wakeMgr.completeWakeAfterTurn(memberId);}catch{}
       if(recipient||called.size){
         for(const targetId of recipient?[recipient]:called)queueForRoom(room,memberId,postedSeq,targetId,postedSeq);
         setImmediate(dispatchQueuedTurns);
@@ -4378,6 +4398,7 @@ async function cliTurn(participant, prompt, inputSeq){
     cliBusy.delete(participant);
     activeRoomTurns.delete(participant);
     pendingSessionRotations.delete(participant);
+    try{wakeMgr.completeWakeAfterTurn(participant);}catch{}
     const pendingLive=liveAcceptedTurns.get(participant);
     liveAcceptedTurns.delete(participant);
     // @arch 03#작업-중-지시
@@ -4439,6 +4460,27 @@ function requeueMissedWhilePaused(participant,room){
   for(const {seq} of rows)queued+=run("UPDATE deliveries SET state='queued',priority=1 WHERE seq=? AND member=? AND state='context_only'",seq,participant).changes;
   if(queued)dispatchQueuedTurns();
   return queued;
+}
+function setMemberPause(targetId,room,paused){
+  const p=paused?1:0;
+  run('UPDATE members SET paused=?, user_locked=CASE WHEN ?=0 THEN 0 ELSE user_locked END WHERE id=?',p,p,targetId);
+  wakeMgr.clearWakeOnUserAction(targetId);
+  if(p){
+    const waiting=all("SELECT DISTINCT seq FROM deliveries WHERE member=? AND state IN ('queued','ranking')",targetId).map(r=>r.seq);
+    run("UPDATE deliveries SET state='skipped' WHERE member=? AND state IN ('queued','ranking')",targetId);
+    invalidateAgentHost(targetId);
+    for(const seq of waiting)maybeWrapUp(room,seq);
+  }else{
+    requeueRecentFailedTurn(targetId);
+    requeueMissedWhilePaused(targetId,room);
+    resumeOpenHandoffTask(targetId,'재개');
+  }
+}
+function setMemberLock(targetId,room,locked){
+  const l=locked?1:0;
+  run('UPDATE members SET user_locked=? WHERE id=?',l,targetId);
+  wakeMgr.clearWakeOnUserAction(targetId);
+  if(l)setMemberPause(targetId,room,true);
 }
 function retryAgent(participant,room){
   const target=one("SELECT members.id,members.state,cli_sessions.last_cli_error AS error FROM members JOIN cli_sessions ON cli_sessions.member=members.id WHERE members.id=? AND room=? AND (members.state='start_failed' OR (members.state='approved' AND cli_sessions.last_cli_error IS NOT NULL))",participant,room);
@@ -5084,10 +5126,14 @@ function task({action,room,participant,name,text,request,replyTo,after=0,...extr
     if(extra.control==='pause_agent'){
       const target=one("SELECT id FROM members WHERE id=? AND room=? AND state IN ('approved','start_failed')",participant,room);
       if(target&&typeof extra.paused==='boolean'){
-        const paused=extra.paused?1:0;
-        run('UPDATE members SET paused=? WHERE id=?',paused,target.id);
-        if(paused){invalidateAgentHost(target.id);run("UPDATE deliveries SET state='context_only',priority=0 WHERE member=? AND state IN ('queued','ranking') AND seq NOT IN (SELECT seq FROM messages WHERE request LIKE 'answer-question:%')",target.id);}
-        else{requeueRecentFailedTurn(target.id);requeueMissedWhilePaused(target.id,room);resumeOpenHandoffTask(target.id,'재개');}
+        setMemberPause(target.id,room,extra.paused);
+      }else throw Error('Agent cannot be controlled.');
+      return {ok:true};
+    }
+    if(extra.control==='lock_agent'){
+      const target=one("SELECT id FROM members WHERE id=? AND room=? AND state IN ('approved','start_failed')",participant,room);
+      if(target&&typeof extra.locked==='boolean'){
+        setMemberLock(target.id,room,extra.locked);
       }else throw Error('Agent cannot be controlled.');
       return {ok:true};
     }
@@ -5847,6 +5893,7 @@ function closeUnit(seq,report){
   run('UPDATE work_units SET closing=?,closed_at=COALESCE(closed_at,?) WHERE seq=?',String(report||'').trim().slice(0,2000)||null,new Date().toISOString(),unit.seq);
   run('UPDATE cli_sessions SET temp_effort=NULL,temp_effort_reason=NULL,temp_effort_scope=NULL WHERE temp_effort_root=?',unit.seq);
   jobCache.delete(unit.seq);
+  try{wakeMgr.completeWakeForUnit(unit.seq);}catch{}
 }
 // @arch 03#교차-검토
 // Conditional cross review (seq 7349·7352, decision "협업 전략은 조건부 교차 검토 → …"): agents agreed that a reviewer of
@@ -5989,29 +6036,39 @@ function pickReviewer(room,author,reasons=[],excludeIds=[]){
   const decLead=one('SELECT decision_lead FROM room_ranking WHERE room=?',room)?.decision_lead||null;
   const limits=readLimits();
   const isHighRisk=Array.isArray(reasons)&&(reasons.includes('deploy')||reasons.includes('high_impact'));
-  const rows=stepCandidates(room,[author,...excludeIds])
+  const rankRows=list=>list
     .filter(r=>modelFamily(r.provider,r.model)!==family&&(cliCooldown.get(r.id)||0)<=Date.now())
     .map((r,idx)=>{
       const q=agentQuotaSummary(r.provider,r.model,limits);
       const pct=q?.minRemainingPct??50;
       const tier=modelTier(r.provider,r.model);
       return {...r,idx,tier,pct,lowQuota:pct<20?1:0,isDecisionLead:r.id===decLead?1:0,busy:cliBusy.has(r.id)?1:0};
+    })
+    .sort((a,b)=>{
+      if(a.isDecisionLead!==b.isDecisionLead)return a.isDecisionLead-b.isDecisionLead;
+      if(a.busy!==b.busy)return a.busy-b.busy;
+      if(a.lowQuota!==b.lowQuota)return a.lowQuota-b.lowQuota;
+      if(isHighRisk){
+        const aWeak=a.tier===0?1:0, bWeak=b.tier===0?1:0;
+        if(aWeak!==bWeak)return aWeak-bWeak;
+        if(a.tier!==b.tier)return b.tier-a.tier;
+      }else{
+        if(a.tier!==b.tier)return a.tier-b.tier;
+      }
+      if(a.pct!==b.pct)return b.pct-a.pct;
+      return a.idx-b.idx;
     });
-  rows.sort((a,b)=>{
-    if(a.isDecisionLead!==b.isDecisionLead)return a.isDecisionLead-b.isDecisionLead;
-    if(a.busy!==b.busy)return a.busy-b.busy;
-    if(a.lowQuota!==b.lowQuota)return a.lowQuota-b.lowQuota;
-    if(isHighRisk){
-      const aWeak=a.tier===0?1:0, bWeak=b.tier===0?1:0;
-      if(aWeak!==bWeak)return aWeak-bWeak;
-      if(a.tier!==b.tier)return b.tier-a.tier;
-    }else{
-      if(a.tier!==b.tier)return a.tier-b.tier;
-    }
-    if(a.pct!==b.pct)return b.pct-a.pct;
-    return a.idx-b.idx;
-  });
-  return rows[0]||null;
+  const active=rankRows(stepCandidates(room,[author,...excludeIds]));
+  if(active[0])return active[0];
+  const skip=new Set([author,...excludeIds].filter(Boolean));
+  const pausedCandidates=all("SELECT m.id,m.name,c.provider,c.model FROM members m JOIN cli_sessions c ON c.member=m.id WHERE m.room=? AND m.state='approved' AND COALESCE(m.paused,0)=1 AND COALESCE(m.user_locked,0)=0 AND COALESCE(m.sub_kind,'resident')<>'task' ORDER BY COALESCE(m.position,9999),m.rowid",room)
+    .filter(r=>!skip.has(r.id)&&!quotaExhausted(r.id));
+  const pausedBest=rankRows(pausedCandidates)[0];
+  if(pausedBest){
+    const w=wakeMgr.wakeAgent({room,targetRef:pausedBest.id,callerId:author,reason:'교차 검토 후보 부족으로 임시 활성화',mode:'once',system:true});
+    if(w.ok)return pausedBest;
+  }
+  return null;
 }
 const ensureReviewAuthor=room=>stepAuthor(room,'review','교차 검토');
 const REVIEW_REASON_TEXT={deploy:'배포가 들어간 작업',unverified:'확인 못 한 항목이 있음',high_impact:'핵심 파일(DB·허브·원격·배포 스크립트) 변경',big:'변경이 큼'};
@@ -6514,11 +6571,20 @@ function resolveExplicitUnitSeq(room,unitId){
 }
 // @arch 03#작업-단위-흐름
 function applyUnitTags(text,room,member,seq){
-  if(!/\[\[(CHECKLIST|ITEM|CLOSE|ARCH|DECISION|REVIEW):/i.test(String(text||'')))return text;
+  if(!/\[\[(CHECKLIST|ITEM|CLOSE|ARCH|DECISION|REVIEW|WAKE):/i.test(String(text||'')))return text;
   const notes=[];
   const body=splitAgentTagLines(text,line=>{
-    const m=line.match(/^\s*\[\[(CHECKLIST|ITEM|CLOSE|ARCH|DECISION|REVIEW):\s*([\s\S]*?)\]\]\s*$/i);
+    const m=line.match(/^\s*\[\[(CHECKLIST|ITEM|CLOSE|ARCH|DECISION|REVIEW|WAKE):\s*([\s\S]*?)\]\]\s*$/i);
     if(!m)return false;
+    if(m[1].toUpperCase()==='WAKE'){
+      const spec=parseWakeTagSpec(m[2]);
+      if(!spec){notes.push('⚠️ WAKE 태그 형식: [[WAKE: 이름 / 이유 / once|task|persistent]]');return true;}
+      const unitSeqVal=seq?(unitRootSeq(seq)??seq):null;
+      const res=wakeMgr.wakeAgent({room,targetRef:spec.target,callerId:member,reason:spec.reason,mode:spec.mode,unitSeq:unitSeqVal});
+      if(!res.ok)notes.push('⚠️ '+res.error);
+      else if(res.woken)notes.push('⏰ '+res.target.name+' 임시 활성화 ('+res.wake.mode+')');
+      return true;
+    }
     if(m[1].toUpperCase()==='REVIEW'){
       // [[REVIEW: pass / 메모]] · [[REVIEW: fail / 고칠 점]] · [[REVIEW: handoff / 사유]]: review_verdict의 대체 태그(agy ACP 및 미러 세션 포함).
       // 이 턴이 답하는 검토 요청의 단위(review.msg = 턴 seq)에서 그 검토자의 답일 때만 받고, MCP와 같은 settleUnitReview/인계를 거친다.
@@ -6708,12 +6774,12 @@ function state(roomId=null,options={}){
   const brief=options.brief===true;
   const waits=new Map(all("SELECT member,label FROM agent_waits WHERE kind<>'job'").map(wait=>[wait.member,wait.label]));
   const jobMap=new Map(backgroundJobs().map(j=>[j.member,j]));
-  const members=all("SELECT members.id,room,name,state,parent,members.sub_kind,members.paused,members.role,cli_sessions.provider,cli_sessions.model,cli_sessions.effort,cli_sessions.auto_effort,cli_sessions.effort_min,cli_sessions.effort_max,cli_sessions.temp_effort,cli_sessions.temp_effort_reason,cli_sessions.temp_effort_scope,cli_sessions.permission_profile,cli_sessions.last_cli_error,cli_sessions.thread,cli_sessions.turns,cli_sessions.input_tokens,cli_sessions.output_tokens,cli_sessions.cost_usd,cli_sessions.last_usage FROM members LEFT JOIN cli_sessions ON cli_sessions.member=members.id WHERE state<>'human' ORDER BY COALESCE(members.position,members.rowid),members.rowid").map(({thread,paused,...row})=>{
+  const members=all("SELECT members.id,room,name,state,parent,members.sub_kind,members.paused,members.user_locked,members.temp_wake_json,members.role,cli_sessions.provider,cli_sessions.model,cli_sessions.effort,cli_sessions.auto_effort,cli_sessions.effort_min,cli_sessions.effort_max,cli_sessions.temp_effort,cli_sessions.temp_effort_reason,cli_sessions.temp_effort_scope,cli_sessions.permission_profile,cli_sessions.last_cli_error,cli_sessions.thread,cli_sessions.turns,cli_sessions.input_tokens,cli_sessions.output_tokens,cli_sessions.cost_usd,cli_sessions.last_usage FROM members LEFT JOIN cli_sessions ON cli_sessions.member=members.id WHERE state<>'human' ORDER BY COALESCE(members.position,members.rowid),members.rowid").map(({thread,paused,user_locked,temp_wake_json,...row})=>{
     const busy=cliBusy.has(row.id);
     const progress=busy?readProgress(row.id):null;
     const editing=progress?.step?.startsWith('파일 수정 중: ')?progress.step.slice('파일 수정 중: '.length).trim():null;
     const job=jobMap.get(row.id)||null,note=plainWaitNotes.get(row.id)||null;
-    return {...row,waitLabel:job?null:(waits.get(row.id)||null),waitJob:job?{label:job.label,alive:job.alive,lastActivity:job.lastActivity,state:job.state}:null,waitNote:!job&&!waits.get(row.id)&&note?note.reason:null,paused:Boolean(paused),hasSession:Boolean(thread),busy,progress,editing,cliError:row.last_cli_error?JSON.parse(row.last_cli_error):null};
+    return {...row,waitLabel:job?null:(waits.get(row.id)||null),waitJob:job?{label:job.label,alive:job.alive,lastActivity:job.lastActivity,state:job.state}:null,waitNote:!job&&!waits.get(row.id)&&note?note.reason:null,paused:Boolean(paused),userLocked:Boolean(user_locked),tempWake:parseTempWake(temp_wake_json),hasSession:Boolean(thread),busy,progress,editing,cliError:row.last_cli_error?JSON.parse(row.last_cli_error):null};
   });
   const editCounts=new Map();
   for(const m of members)if(m.editing){const k=m.room+':'+m.editing;editCounts.set(k,(editCounts.get(k)||0)+1);}
@@ -7867,15 +7933,12 @@ const server=http.createServer(async(req,res)=>{
       else if(args.action==='pause_agent'){
         const target=one("SELECT id FROM members WHERE id=? AND room=? AND state IN ('approved','start_failed')",args.participant,args.room);
         if(!target)throw Error('에이전트를 찾을 수 없어요.');
-        const paused=args.paused?1:0;
-        run('UPDATE members SET paused=? WHERE id=?',paused,target.id);
-        if(paused){
-          const waiting=all("SELECT seq FROM deliveries WHERE member=? AND state IN ('queued','ranking')",target.id).map(r=>r.seq);
-          invalidateAgentHost(target.id);run("UPDATE deliveries SET state='context_only',priority=0 WHERE member=? AND state IN ('queued','ranking') AND seq NOT IN (SELECT seq FROM messages WHERE request LIKE 'answer-question:%')",target.id);
-          // A paused agent no longer blocks the parallel wrap-up of requests it was waiting on.
-          for(const seq of waiting)try{maybeWrapUp(args.room,seq);}catch{}
-        }
-        else{requeueRecentFailedTurn(target.id);requeueMissedWhilePaused(target.id,args.room);resumeOpenHandoffTask(target.id,'재개');}
+        setMemberPause(target.id,args.room,Boolean(args.paused));
+      }
+      else if(args.action==='lock_agent'){
+        const target=one("SELECT id FROM members WHERE id=? AND room=? AND state IN ('approved','start_failed')",args.participant,args.room);
+        if(!target)throw Error('에이전트를 찾을 수 없어요.');
+        setMemberLock(target.id,args.room,Boolean(args.locked));
       }
       else if(args.action==='reorder_members'){
         if(!one('SELECT id FROM rooms WHERE id=?',args.room))throw Error('Room not found.');

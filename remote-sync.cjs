@@ -174,10 +174,10 @@ async function main(){
             let ok=false;
             if(ctrl.control==='create'||allowed.has(command.room)){
               try{
-                const allowedControls=['approval_decide','retry_agent','pause_agent','room_ranking','create','rename_room','edit_agent','set_work_mode','answer_question','dismiss_question','ack_important','new_agent','set_agent_parent','cleanup_units'];
+                const allowedControls=['approval_decide','retry_agent','pause_agent','lock_agent','room_ranking','create','rename_room','edit_agent','set_work_mode','answer_question','dismiss_question','ack_important','new_agent','set_agent_parent','cleanup_units'];
                 if(!allowedControls.includes(ctrl.control))throw Object.assign(Error('Unsupported control'),{status:400});
-                const {control,name,id,answer,allow,always,participant,paused,enabled,mode,mainMember,execSupervisor,decisionLead,model,effort,role,workMode,provider,parent,permission}=ctrl;
-                const result=await request(hub.url+'/tool',post({Authorization:'Bearer '+hub.token},{action:'remote_control',room:command.room,control,name,id,answer,allow,always,participant,paused,enabled,mode,mainMember,execSupervisor,decisionLead,model,effort,role,workMode,provider,parent,permission,request:command.id}));
+                const {control,name,id,answer,allow,always,participant,paused,locked,enabled,mode,mainMember,execSupervisor,decisionLead,model,effort,role,workMode,provider,parent,permission}=ctrl;
+                const result=await request(hub.url+'/tool',post({Authorization:'Bearer '+hub.token},{action:'remote_control',room:command.room,control,name,id,answer,allow,always,participant,paused,locked,enabled,mode,mainMember,execSupervisor,decisionLead,model,effort,role,workMode,provider,parent,permission,request:command.id}));
                 ok=result.scheduled?'scheduled':true;
               }catch(error){if(error.status!==400&&error.status!==403)throw error;}
             }

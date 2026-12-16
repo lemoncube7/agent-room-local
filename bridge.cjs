@@ -396,7 +396,9 @@ const roomTools=[
   {name:'verification_cache',description:'Record or look up fingerprint-verified test pass evidence for the current commit/working tree (never reused on code changes or final release).',
     inputSchema:{type:'object',properties:{op:{type:'string',enum:['record','lookup','list']},test_cmd:text('Test command'),test_file:text('Test file path'),watch_files:{type:'array',items:{type:'string'}},exit_code:{type:'integer'},pass_marker:text('Observed pass output line'),log_path:text('Optional log path'),high_impact:{type:'boolean'},final_release:{type:'boolean'}},required:['op'],additionalProperties:false}},
   {name:'project_status',description:'Project plan status of your room: short summary first (plans, done, in progress, waiting for deploy, needs user, stalled, installed/dev version), one line per plan. Pass item (plan id such as p4) for one plan\'s sources: requests, decisions, commits, tests, docs. Estimated or unknown links are labeled.',
-    inputSchema:{type:'object',properties:{filter:{type:'string',enum:['all','in_progress','pending_deploy','needs_user','done','remaining']},item:text('Plan id for detail, e.g. p4')},additionalProperties:false}}
+    inputSchema:{type:'object',properties:{filter:{type:'string',enum:['all','in_progress','pending_deploy','needs_user','done','remaining']},item:text('Plan id for detail, e.g. p4')},additionalProperties:false}},
+  {name:'wake_agent',description:'Temporarily wake a paused (not user-locked) approved agent in your room for one turn (once), for this task (task), or persistently if user settings allow.',
+    inputSchema:{type:'object',properties:{name:text('Agent display name or id'),reason:text('Reason for waking'),mode:{type:'string',enum:['once','task','persistent']}},required:['name','reason'],additionalProperties:false}}
 ];
 async function invokeRoom(req){
   if(req.id===undefined)return;

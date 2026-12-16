@@ -364,7 +364,17 @@ flowchart LR
   - 이유 없는 `dropped`나 닫힌 뒤에도 `open`인 항목은 `missing`이다.
   - `warnings`에는 `누락 n건`, `축소 n건`(이유 있는 dropped), `종료 보고 없음`, `아키텍처 기록 없음`(닫힌 비회의 단위에 기록이 0건이고 방의 아키텍처 문서 관리가 켜진 경우)이 들어간다.
 - **아키텍처 기록:** `[[ARCH: 영역 | 제목 | 무엇을·왜 | 파일]]`을 쓰면 허브가 한 번만 기록한다(`arch_notes`). 기록은 두 곳으로 나간다.
-  1. 영역 이름으로 찾은 `docs/architecture/*.md`(없으면 `ARCHITECTURE.md`)의 `## 변경 기록` 절에 한 줄로 추가한다. 파일의 줄바꿈 방식은 유지한다.
+  1. 영역 이름으로 찾은 `docs/architecture/*.md`(없으면 `ARCHITECTURE.md`)의 `## 임시 활성화 사용자 잠금
+
+- **목적:** 일시정지된 에이전트를 필요 시 다른 에이전트나 교차 검증·판정 단계에서 한시적으로 깨워(`once`·`task`·`persistent`) 쓰고 자동으로 다시 일시정지하되, 사용자가 직접 잠근(`user_locked=1`) 에이전트는 절대 깨우지 않는다(`wake-agent.cjs`).
+- **DB 컬럼 (`members`):** `user_locked INTEGER NOT NULL DEFAULT 0`, `temp_wake_json TEXT` (`{callerId, reason, mode, unitSeq, chainCount, wokenAt}`).
+- **도구와 태그:** MCP 도구 `wake_agent({target, reason, mode?, unitSeq?})` (`bridge.cjs`) 및 대체 태그 `[[WAKE: 이름 / 이유 / once·task·persistent]]` (`|` 구분자도 지원, 기본 `once`). 미러 세션(`pollMirroredSessions`)에서도 `WAKE` 태그를 처리한다. `persistent` 모드는 앱 설정 `allowPersistentAgentWake`가 켜진 경우에만 허용된다.
+- **차단 및 안전장치:** ① `user_locked=1`이면 거부, ② 한도 소진(`quotaExhausted`)이면 거부, ③ 같은 방의 승인된 에이전트가 아니면 거부, ④ 연쇄/중복 호출 상한(`WAKE_CHAIN_MAX=3`), ⑤ 임시 활성화로 깨울 때는 `requeueMissedWhilePaused`를 실행하지 않는다.
+- **자동 복귀와 재시작 복구:** `once`는 해당 에이전트 턴 종료(`cliTurn` `finally`·`pollMirroredSessions`) 시, `task`는 연결된 작업 단위 종료(`closeUnit`) 시 자동으로 다시 `paused=1`로 되돌리고 `temp_wake_json`을 비운다. 허브 시작 시 `reconcileWakesOnStartup()`이 남은 `once` 또는 이미 닫힌 `task` 임시 활성화를 정리한다. 사용자가 직접 `pause_agent`나 `lock_agent`를 누르면 `clearWakeOnUserAction`으로 임시 상태를 즉시 해제한다.
+- **검토·판정 폴백:** `pickReviewer`와 `planReplies`는 활성 후보가 부족하거나 명시적으로 지명된 경우 `paused=1 AND COALESCE(user_locked,0)=0`인 후보를 `once` 모드로 임시 활성화해 배정할 수 있다.
+- **시험:** `wake-agent-test.cjs`, `room-mcp-test.cjs`.
+
+## 변경 기록` 절에 한 줄로 추가한다. 파일의 줄바꿈 방식은 유지한다.
   2. 카드의 `architecture[]`에 실린다.
   
   답에서 태그는 빠지고 `📐 아키텍처 기록: 제목 → 문서` 줄이 남는다.
@@ -624,6 +634,16 @@ stateDiagram-v2
 - **일반 `[[WAIT: 이유]]`:** 깨우지 않는 표시용이다. `plainWaitNotes`(메모리)에 두고 에이전트 카드에 "대기: 이유"로 보인다. 이유가 배포·시험이어도 자동으로 진행 중으로 바꾸지 않는다(그건 `WAIT:JOB`을 쓴다).
 - **상태 필드:** `/state` 에이전트에 `waitJob {label, alive, lastActivity, state}`와 `waitNote`. 휴대폰 스냅샷(원격 동기화·직접 연결)도 같은 필드를 싣는다.
 - **시험:** `background-job-wait-test.cjs`(살아 있으면 멈춤이 아님 · 끝나면 한 번 깨움 · 죽으면 멈춤 · 파싱 · 화면 문구). 앵커: `hub.cjs` `jobWaitStatus`·`registerEventWait`·`stalledUnitReason`.
+
+## 임시 활성화 사용자 잠금
+
+- **목적:** 일시정지된 에이전트를 필요 시 다른 에이전트나 교차 검증·판정 단계에서 한시적으로 깨워(`once`·`task`·`persistent`) 쓰고 자동으로 다시 일시정지하되, 사용자가 직접 잠근(`user_locked=1`) 에이전트는 절대 깨우지 않는다(`wake-agent.cjs`).
+- **DB 컬럼 (`members`):** `user_locked INTEGER NOT NULL DEFAULT 0`, `temp_wake_json TEXT` (`{callerId, reason, mode, unitSeq, chainCount, wokenAt}`).
+- **도구와 태그:** MCP 도구 `wake_agent({target, reason, mode?, unitSeq?})` (`bridge.cjs`) 및 대체 태그 `[[WAKE: 이름 / 이유 / once·task·persistent]]` (`|` 구분자도 지원, 기본 `once`). 미러 세션(`pollMirroredSessions`)에서도 `WAKE` 태그를 처리한다. `persistent` 모드는 앱 설정 `allowPersistentAgentWake`가 켜진 경우에만 허용된다.
+- **차단 및 안전장치:** ① `user_locked=1`이면 거부, ② 한도 소진(`quotaExhausted`)이면 거부, ③ 같은 방의 승인된 에이전트가 아니면 거부, ④ 연쇄/중복 호출 상한(`WAKE_CHAIN_MAX=3`), ⑤ 임시 활성화로 깨울 때는 `requeueMissedWhilePaused`를 실행하지 않는다.
+- **자동 복귀와 재시작 복구:** `once`는 해당 에이전트 턴 종료(`cliTurn` `finally`·`pollMirroredSessions`) 시, `task`는 연결된 작업 단위 종료(`closeUnit`) 시 자동으로 다시 `paused=1`로 되돌리고 `temp_wake_json`을 비운다. 허브 시작 시 `reconcileWakesOnStartup()`이 남은 `once` 또는 이미 닫힌 `task` 임시 활성화를 정리한다. 사용자가 직접 `pause_agent`나 `lock_agent`를 누르면 `clearWakeOnUserAction`으로 임시 상태를 즉시 해제한다.
+- **검토·판정 폴백:** `pickReviewer`와 `planReplies`는 활성 후보가 부족하거나 명시적으로 지명된 경우 `paused=1 AND COALESCE(user_locked,0)=0`인 후보를 `once` 모드로 임시 활성화해 배정할 수 있다.
+- **시험:** `wake-agent-test.cjs`, `room-mcp-test.cjs`.
 
 ## 변경 기록
 
