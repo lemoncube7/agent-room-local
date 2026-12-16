@@ -110,6 +110,8 @@ function createWakeManager({
     if (!wake) return { repaused: false };
     if (wake.mode !== 'once') return { repaused: false, mode: wake.mode };
     if (cliBusy.has(memberId)) return { repaused: false, mode: 'once', busy: true };
+    const pending = one("SELECT 1 FROM deliveries WHERE member=? AND state IN ('queued','submitting','working','accepted') AND COALESCE(priority,1)>0", memberId);
+    if (pending) return { repaused: false, mode: 'once', pending: true };
     run('UPDATE members SET paused=1, temp_wake_json=NULL WHERE id=?', memberId);
     notify();
     return { repaused: true, mode: 'once', name: row.name };

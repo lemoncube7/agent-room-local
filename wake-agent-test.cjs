@@ -79,6 +79,11 @@ function runUnitTests() {
     cliBusy.add('m_paused');
     assert.deepEqual(mgr.completeWakeAfterTurn('m_paused'), { repaused: false, mode: 'once', busy: true });
     cliBusy.delete('m_paused');
+    // Do NOT repause while a mirrored/accepted delivery is still in-flight
+    run("INSERT INTO messages (seq, room, author, request, body, created) VALUES (9, 'r1', 'human:나', 'req-9', '미러 턴', datetime('now'))");
+    run("INSERT INTO deliveries (seq, member, state, priority) VALUES (9, 'm_paused', 'accepted', 1)");
+    assert.deepEqual(mgr.completeWakeAfterTurn('m_paused'), { repaused: false, mode: 'once', pending: true });
+    run("UPDATE deliveries SET state='answered' WHERE seq=9 AND member='m_paused'");
     const doneOnce = mgr.completeWakeAfterTurn('m_paused');
     assert.equal(doneOnce.repaused, true);
     assert.equal(one('SELECT paused, temp_wake_json FROM members WHERE id=?', 'm_paused').paused, 1);

@@ -245,20 +245,20 @@ async function main() {
     const hubSrc = fs.readFileSync(path.join(__dirname, 'hub.cjs'), 'utf8');
     const mdb = new DatabaseSync(':memory:');
     mdb.exec(`
-      CREATE TABLE members(id TEXT PRIMARY KEY, room TEXT, name TEXT, state TEXT, paused INTEGER DEFAULT 0, position INTEGER, sub_kind TEXT DEFAULT 'resident');
+      CREATE TABLE members(id TEXT PRIMARY KEY, room TEXT, name TEXT, state TEXT, paused INTEGER DEFAULT 0, user_locked INTEGER DEFAULT 0, position INTEGER, sub_kind TEXT DEFAULT 'resident');
       CREATE TABLE cli_sessions(member TEXT PRIMARY KEY, project TEXT, provider TEXT, model TEXT);
       CREATE TABLE room_ranking(room TEXT PRIMARY KEY, decision_lead TEXT);
       CREATE TABLE messages(seq INTEGER PRIMARY KEY AUTOINCREMENT, room TEXT, author TEXT, body TEXT, relay_root INTEGER, recipient TEXT, request TEXT, retracted INTEGER DEFAULT 0, created TEXT);
       CREATE TABLE deliveries(seq INTEGER, member TEXT, state TEXT, priority INTEGER, PRIMARY KEY(seq,member));
       CREATE TABLE work_units(seq INTEGER PRIMARY KEY, room TEXT, kind TEXT DEFAULT 'task', checklist TEXT DEFAULT '[]', closing TEXT, closed_at TEXT, created TEXT, review TEXT);
       INSERT INTO members VALUES
-        ('u-gem','r1','수소','approved',0,1,'resident'),
-        ('u-astra','r1','아스트라','approved',0,0,'resident'),
-        ('u-luna','r1','루나','approved',0,2,'resident'),
-        ('u-terra','r1','테라','approved',0,3,'resident'),
-        ('u-opus','r1','오퍼스','approved',0,4,'resident'),
-        ('u-haiku','r1','하이쿠','approved',0,5,'resident'),
-        ('u-neon','r1','네온','approved',0,6,'resident');
+        ('u-gem','r1','수소','approved',0,0,1,'resident'),
+        ('u-astra','r1','아스트라','approved',0,0,0,'resident'),
+        ('u-luna','r1','루나','approved',0,0,2,'resident'),
+        ('u-terra','r1','테라','approved',0,0,3,'resident'),
+        ('u-opus','r1','오퍼스','approved',0,0,4,'resident'),
+        ('u-haiku','r1','하이쿠','approved',0,0,5,'resident'),
+        ('u-neon','r1','네온','approved',0,0,6,'resident');
       INSERT INTO cli_sessions VALUES
         ('u-gem','/p','agy','gemini-4-hydrogen-medium'),
         ('u-astra','/p','codex','gpt-6.3-astra'),
@@ -279,6 +279,7 @@ async function main() {
       readLimits: () => mockLimits,
       agentQuotaSummary: (p, m, l) => ({ minRemainingPct: p === 'agy' ? l['agy:gemini'].min : (l[p]?.min ?? 50) }),
       notifyStateChange: () => {}, setImmediate: () => {}, dispatchQueuedTurns: () => {},
+      wakeMgr: { wakeAgent: ({ targetRef }) => { qRun('UPDATE members SET paused=0 WHERE id=?', targetRef); return { ok: true }; } },
       storeMessage: (room, author, body, relay, recipient, request) => Number(qRun('INSERT INTO messages(room,author,body,relay_root,recipient,request,created) VALUES(?,?,?,?,?,?,?)', room, author, body, relay, recipient, request || 'm', new Date().toISOString()).lastInsertRowid),
       readReview: u => { try { return u?.review ? JSON.parse(u.review) : null; } catch { return null; } },
       writeReview: (seq, r) => qRun('UPDATE work_units SET review=? WHERE seq=?', JSON.stringify(r), seq),
@@ -304,10 +305,13 @@ async function main() {
     assert.equal(ctx.pickReviewer('r1', 'u-gem', ['big']).id, 'u-luna', 'routine review must prefer low-cost healthy non-decision_lead');
     // High-impact review for gemini author -> healthy mid codex (테라, tier 1, 60%) over light 루나(tier 0), low-quota 오퍼스(10%), and decision_lead 아스트라!
     assert.equal(ctx.pickReviewer('r1', 'u-gem', ['high_impact']).id, 'u-terra', 'high_impact review must prefer healthy non-decision_lead mid/top over light and low-quota');
-    // Fallback to decision_lead ONLY when all other non-gemini candidates are paused
-    qRun("UPDATE members SET paused=1 WHERE id IN ('u-luna','u-terra','u-opus','u-haiku')");
-    assert.equal(ctx.pickReviewer('r1', 'u-gem', ['big']).id, 'u-astra', 'decision_lead is fallback when no other candidate exists');
-    qRun("UPDATE members SET paused=0 WHERE id IN ('u-luna','u-terra')");
+    // When other non-decision_lead candidates are paused (unlocked), pickReviewer wakes low-cost 루나 instead of dragging decision_lead 아스트라!
+    qRun("UPDATE members SET paused=1, user_locked=0 WHERE id IN ('u-luna','u-terra','u-opus','u-haiku')");
+    assert.equal(ctx.pickReviewer('r1', 'u-gem', ['big']).id, 'u-luna', 'unlocked paused low-cost candidate must be woken before decision_lead');
+    // Fallback to decision_lead ONLY when all other non-gemini candidates are user_locked
+    qRun("UPDATE members SET paused=1, user_locked=1 WHERE id IN ('u-luna','u-terra','u-opus','u-haiku')");
+    assert.equal(ctx.pickReviewer('r1', 'u-gem', ['big']).id, 'u-astra', 'decision_lead is fallback when all other candidates are user_locked');
+    qRun("UPDATE members SET paused=0, user_locked=0 WHERE id IN ('u-luna','u-terra')");
     // Mirrored [[REVIEW: fail / ...]] settles rejection instead of no_verdict
     const revMsg = ctx.storeMessage('r1', 'system:review:r1', '[교차 검토 요청 · 작업 #100]', null, 'u-terra', 'unit-review:100:1');
     qRun("INSERT INTO work_units(seq,room,checklist,created,review) VALUES(100,'r1','[]',?,?)", new Date().toISOString(),
@@ -326,8 +330,8 @@ async function main() {
     assert.match(outHandoff, /교차 검토 넘김: 루나/);
     const r101 = JSON.parse(qOne('SELECT review FROM work_units WHERE seq=101').review);
     assert.equal(r101.reviewer, 'u-luna');
-    // Auto-reassign when assigned reviewer (루나) is paused -> checkStalledReviews hands off to fallback (아스트라) instead of no_verdict
-    qRun("UPDATE members SET paused=1 WHERE id='u-luna'");
+    // Auto-reassign when assigned reviewer (루나) is paused & locked -> checkStalledReviews hands off to fallback (아스트라) instead of no_verdict
+    qRun("UPDATE members SET paused=1, user_locked=1 WHERE id='u-luna'");
     ctx.checkStalledReviews();
     const r101b = JSON.parse(qOne('SELECT review FROM work_units WHERE seq=101').review);
     assert.equal(r101b.state, 'pending', 'paused reviewer must be reassigned instead of immediate no_verdict');

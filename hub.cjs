@@ -4467,9 +4467,10 @@ function setMemberPause(targetId,room,paused){
   wakeMgr.clearWakeOnUserAction(targetId);
   if(p){
     const waiting=all("SELECT DISTINCT seq FROM deliveries WHERE member=? AND state IN ('queued','ranking')",targetId).map(r=>r.seq);
-    run("UPDATE deliveries SET state='skipped' WHERE member=? AND state IN ('queued','ranking')",targetId);
     invalidateAgentHost(targetId);
-    for(const seq of waiting)maybeWrapUp(room,seq);
+    run("UPDATE deliveries SET state='context_only',priority=0 WHERE member=? AND state IN ('queued','ranking') AND seq NOT IN (SELECT seq FROM messages WHERE request LIKE 'answer-question:%')",targetId);
+    // A paused agent no longer blocks the parallel wrap-up of requests it was waiting on.
+    for(const seq of waiting)try{maybeWrapUp(room,seq);}catch{}
   }else{
     requeueRecentFailedTurn(targetId);
     requeueMissedWhilePaused(targetId,room);
@@ -6059,16 +6060,16 @@ function pickReviewer(room,author,reasons=[],excludeIds=[]){
       return a.idx-b.idx;
     });
   const active=rankRows(stepCandidates(room,[author,...excludeIds]));
-  if(active[0])return active[0];
+  if(active[0]&&!active[0].isDecisionLead&&!active[0].lowQuota)return active[0];
   const skip=new Set([author,...excludeIds].filter(Boolean));
   const pausedCandidates=all("SELECT m.id,m.name,c.provider,c.model FROM members m JOIN cli_sessions c ON c.member=m.id WHERE m.room=? AND m.state='approved' AND COALESCE(m.paused,0)=1 AND COALESCE(m.user_locked,0)=0 AND COALESCE(m.sub_kind,'resident')<>'task' ORDER BY COALESCE(m.position,9999),m.rowid",room)
     .filter(r=>!skip.has(r.id)&&!quotaExhausted(r.id));
   const pausedBest=rankRows(pausedCandidates)[0];
-  if(pausedBest){
+  if(pausedBest&&(!active[0]||(!pausedBest.isDecisionLead&&!pausedBest.lowQuota))){
     const w=wakeMgr.wakeAgent({room,targetRef:pausedBest.id,callerId:author,reason:'교차 검토 후보 부족으로 임시 활성화',mode:'once',system:true});
     if(w.ok)return pausedBest;
   }
-  return null;
+  return active[0]||null;
 }
 const ensureReviewAuthor=room=>stepAuthor(room,'review','교차 검토');
 const REVIEW_REASON_TEXT={deploy:'배포가 들어간 작업',unverified:'확인 못 한 항목이 있음',high_impact:'핵심 파일(DB·허브·원격·배포 스크립트) 변경',big:'변경이 큼'};
