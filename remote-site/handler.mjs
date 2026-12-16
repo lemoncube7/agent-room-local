@@ -249,16 +249,19 @@ async function ensureStateTable(db){
   const eventCols=(await db.prepare('PRAGMA table_info(remote_events)').all()).results||[];
   const pk=eventCols.filter(c=>c.pk>0).map(c=>c.name);
   if(pk.length===1&&pk[0]==='seq'){
-    const keep=['seq','name','text','created','room','command_id','remote_source'].filter(n=>eventCols.some(c=>c.name===n));
+    const keep=['seq','name','text','created','room','command_id','remote_source','kind'].filter(n=>eventCols.some(c=>c.name===n));
     await db.batch([
       db.prepare('DROP TABLE IF EXISTS remote_events_v2'),
-      db.prepare('CREATE TABLE remote_events_v2 (seq INTEGER NOT NULL, name TEXT NOT NULL, text TEXT NOT NULL, created TEXT NOT NULL, room TEXT, command_id TEXT, remote_source TEXT, PRIMARY KEY(room,seq))'),
+      db.prepare('CREATE TABLE remote_events_v2 (seq INTEGER NOT NULL, name TEXT NOT NULL, text TEXT NOT NULL, created TEXT NOT NULL, room TEXT, command_id TEXT, remote_source TEXT, kind TEXT, PRIMARY KEY(room,seq))'),
       db.prepare('INSERT OR IGNORE INTO remote_events_v2('+keep.join(',')+') SELECT '+keep.join(',')+' FROM remote_events'),
       db.prepare('DROP TABLE remote_events'),
       db.prepare('ALTER TABLE remote_events_v2 RENAME TO remote_events'),
       db.prepare('CREATE INDEX IF NOT EXISTS remote_room_events ON remote_events(room,seq)')
     ]);
   }
+  // kind 열(0008 마이그레이션)은 예전 DB에도 SELECT가 실패하지 않도록 없으면 추가한다. 기존 행은 NULL(접지 않음).
+  const kindCols=(await db.prepare('PRAGMA table_info(remote_events)').all()).results||[];
+  if(kindCols.length&&!kindCols.some(c=>c.name==='kind'))await db.prepare('ALTER TABLE remote_events ADD COLUMN kind TEXT').run();
   stateTableReady=true;
 }
 const ARRAY_KEYS=['members','questions','importantNotices','approvals','deliveries','deliveryHistory','quotaNotices','ranking','workModes','controlResults','jobs','statusBoards'];
@@ -419,7 +422,7 @@ export async function handleRoom(request,env){
     }
     const eventOffset=actions.length;
     actions.push(
-      ...payload.events.map(e=>env.DB.prepare('INSERT OR IGNORE INTO remote_events(seq,name,text,created,room,command_id,remote_source) VALUES(?,?,?,?,?,?,?)').bind(e.seq,e.name,e.text,e.created,e.room,e.commandId??null,e.remoteSource??null)),
+      ...payload.events.map(e=>env.DB.prepare('INSERT OR IGNORE INTO remote_events(seq,name,text,created,room,command_id,remote_source,kind) VALUES(?,?,?,?,?,?,?,?)').bind(e.seq,e.name,e.text,e.created,e.room,e.commandId??null,e.remoteSource??null,['progress','collab'].includes(e.kind)?e.kind:null)),
       ...payload.acknowledged.map(id=>env.DB.prepare('UPDATE remote_commands SET delivered=1 WHERE id=?').bind(id)),
       env.DB.prepare("DELETE FROM remote_commands WHERE delivered=0 AND room IS NOT NULL AND room NOT IN (SELECT id FROM remote_rooms) AND text NOT LIKE '{\"__control\":true,\"control\":\"create\"%'")
     );
@@ -489,9 +492,9 @@ export async function handleRoom(request,env){
     let events=[];
     if(room){
       if(Number.isSafeInteger(since)&&since>0){
-        events=(await env.DB.prepare('SELECT seq,name,text,created,command_id AS commandId,remote_source AS remoteSource,(SELECT c.created FROM remote_commands c WHERE c.id=remote_events.command_id AND c.room=remote_events.room) AS siteAcceptedAt FROM remote_events WHERE room=? AND seq>? ORDER BY seq ASC LIMIT 100').bind(room,since).all()).results;
+        events=(await env.DB.prepare('SELECT seq,name,text,created,command_id AS commandId,remote_source AS remoteSource,kind,(SELECT c.created FROM remote_commands c WHERE c.id=remote_events.command_id AND c.room=remote_events.room) AS siteAcceptedAt FROM remote_events WHERE room=? AND seq>? ORDER BY seq ASC LIMIT 100').bind(room,since).all()).results;
       }else{
-        events=(await env.DB.prepare('SELECT seq,name,text,created,command_id AS commandId,remote_source AS remoteSource,(SELECT c.created FROM remote_commands c WHERE c.id=remote_events.command_id AND c.room=remote_events.room) AS siteAcceptedAt FROM remote_events WHERE room=? ORDER BY seq DESC LIMIT 100').bind(room).all()).results.reverse();
+        events=(await env.DB.prepare('SELECT seq,name,text,created,command_id AS commandId,remote_source AS remoteSource,kind,(SELECT c.created FROM remote_commands c WHERE c.id=remote_events.command_id AND c.room=remote_events.room) AS siteAcceptedAt FROM remote_events WHERE room=? ORDER BY seq DESC LIMIT 100').bind(room).all()).results.reverse();
       }
     }
     let snapshot=null;

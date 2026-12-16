@@ -72,7 +72,8 @@ try {
             '0004_multi_node.sql',
             '0005_web_push.sql',
             '0006_remote_source.sql',
-            '0007_web_push_payload.sql'
+            '0007_web_push_payload.sql',
+            '0008_remote_event_kind.sql'
         )
         foreach ($sql in $sqls) {
             $path = Join-Path $parent $sql

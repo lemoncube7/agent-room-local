@@ -2,7 +2,8 @@ CREATE TABLE IF NOT EXISTS remote_events (
   seq INTEGER PRIMARY KEY,
   name TEXT NOT NULL,
   text TEXT NOT NULL,
-  created TEXT NOT NULL
+  created TEXT NOT NULL,
+  kind TEXT
 );
 CREATE TABLE IF NOT EXISTS remote_commands (
   id TEXT PRIMARY KEY,

@@ -25,6 +25,15 @@ function clipSharePreservingTail(text,limit=30000){
   const tailLen=avail-headLen;
   return s.slice(0,headLen)+note+s.slice(s.length-tailLen);
 }
+// 휴대폰 접기 종류. PC의 접기 규칙(index.html)과 같아야 한다: 진행 상황은 progress, 시스템·협업 기록은 collab,
+// 질문·승인·차단 문구는 접지 않는다. 철회된 메시지도 접지 않는다. 해당 없으면 null.
+function classifyEventKind(message){
+  if(!message||message.retracted)return null;
+  const request=String(message.request||''), author=String(message.author||''), body=String(message.body||'');
+  if(message.kind==='progress'||/^(?:progress|interim):/.test(request)||/\[\[CONTINUE\]\]/.test(body))return 'progress';
+  if(/^system:(?:followup|resume|diagnose|recheck|review|cascade|coord):/.test(author)&&!/질문|승인|차단/.test(body))return 'collab';
+  return null;
+}
 function buildRelayBatch(messages,body){
   const events=[];
   const batch=[];
@@ -34,6 +43,8 @@ function buildRelayBatch(messages,body){
     if(!message.recipient){
       const event={room:message.room,seq:message.seq,name:message.name,...(message.author==='human:'+message.room?{own:true}:{}),text:message.body.slice(0,30000),created:message.created};
       if(message.request?.startsWith("remote:"))event.commandId=message.request.slice(7);
+      const kind=classifyEventKind(message);
+      if(kind)event.kind=kind;
       if(message.remote_source)event.remoteSource=message.remote_source;
       // 내가 쓴 글은 호스팅 사이트에도 남도록 remote_source 열을 쓴다('own'). 표시 이름이 같은 다른 사람·에이전트와 섞이지 않게 작성자 구분을 이름이 아니라 이 표시로 한다.
       else if(event.own)event.remoteSource='own';
@@ -220,4 +231,4 @@ async function main(){
   }
 }
 if(require.main===module)main().catch(error=>{console.error(error.message);process.exitCode=1;});
-module.exports={buildRelayBatch};
+module.exports={buildRelayBatch,classifyEventKind};

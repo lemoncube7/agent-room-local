@@ -609,3 +609,40 @@ console.log('Passed: two PCs on one Site keep rooms, same-seq events, snapshots 
  assert(phoneSrc.includes('openedCollabFolds.has(event.seq)'),'phone collab fold keeps its open state across redraws');
  console.log('Passed: remote file preview, confirmation, cancellation, and download.');
 }
+// P1-3 data path: kind is computed by the PC rule, stored nullable, returned to the phone, and old rows stay unfolded.
+{
+ const kindOf=m=>relay.classifyEventKind(m);
+ assert.equal(kindOf({kind:'progress',body:'x'}),'progress');
+ assert.equal(kindOf({request:'progress:1',body:'x'}),'progress');
+ assert.equal(kindOf({request:'interim:1',body:'x'}),'progress');
+ assert.equal(kindOf({author:'agent:a',body:'작업 중 [[CONTINUE]]'}),'progress');
+ assert.equal(kindOf({author:'system:followup:1',body:'후속 점검 완료'}),'collab');
+ assert.equal(kindOf({author:'system:coord:2',body:'조율 기록'}),'collab');
+ assert.equal(kindOf({author:'system:followup:1',body:'승인이 필요합니다'}),null,'approval/question/block text is never folded');
+ assert.equal(kindOf({author:'system:review:1',body:'차단 사유'}),null);
+ assert.equal(kindOf({author:'system:followup:1',body:'질문 있음'}),null);
+ assert.equal(kindOf({author:'human:room',body:'사용자 메시지'}),null);
+ assert.equal(kindOf({author:'agent:a',body:'일반 답변'}),null);
+ assert.equal(kindOf({kind:'progress',retracted:true,body:'x'}),null,'retracted messages are not folded');
+ const kindBatch=relay.buildRelayBatch([
+  {room:B,seq:50,name:'Agent',author:'agent:a',body:'진행 [[CONTINUE]]',created:'2026-01-01',request:'progress:9'},
+  {room:B,seq:51,name:'Agent',author:'agent:a',body:'일반 답변',created:'2026-01-01'},
+  {room:B,seq:52,name:'System',author:'system:followup:3',body:'점검 기록',created:'2026-01-01'}
+ ],{rooms,acknowledged:[]});
+ assert.deepEqual(kindBatch.body.events.map(e=>e.kind??null),['progress',null,'collab']);
+ assert.equal('kind' in kindBatch.body.events[1],false,'normal events omit kind');
+ // Site stores kind (nullable), returns it, and an event with an invalid kind is stored as unfolded.
+ await exchange(rooms,[
+  {room:B,seq:60,name:'Agent',text:'phone fold',created:'2026-01-01',kind:'progress'},
+  {room:B,seq:61,name:'Agent',text:'bad kind',created:'2026-01-01',kind:'question'},
+  {room:B,seq:62,name:'Agent',text:'legacy row',created:'2026-01-01'}
+ ]);
+ const kindView=(await (await call('browser?room='+B,browser)).json()).events.filter(e=>e.seq>=60&&e.seq<=62);
+ assert.deepEqual(kindView.map(e=>[e.seq,e.kind??null]),[[60,'progress'],[61,null],[62,null]]);
+ const kindSource=readFileSync(new URL('./handler.mjs',import.meta.url),'utf8');
+ assert.match(kindSource,/remote_events\(seq,name,text,created,room,command_id,remote_source,kind\) VALUES\(\?,\?,\?,\?,\?,\?,\?,\?\)/);
+ assert.match(readFileSync(new URL('./0008_remote_event_kind.sql',import.meta.url),'utf8'),/ALTER TABLE remote_events ADD COLUMN kind TEXT;/);
+ assert.match(readFileSync(new URL('./schema.sql',import.meta.url),'utf8'),/kind TEXT/);
+ assert.match(readFileSync(new URL('./cloudflare/deploy.ps1',import.meta.url),'utf8'),/0008_remote_event_kind\.sql/);
+ console.log('Passed: phone fold kind is classified by the PC rule, stored nullable, returned, and absent for old or invalid rows.');
+}
