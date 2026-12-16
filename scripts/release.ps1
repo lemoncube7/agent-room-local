@@ -16,7 +16,9 @@ function RunTest([string]$Step, [string]$Cmd) {
     $prevPref = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        $out = Invoke-Expression $Cmd 2>&1
+        # cmd.exe merges stderr into stdout as plain text. PowerShell 5.1 drops native stderr when it has no console (hidden launch),
+        # which hid a failing test's assertion message (#143). $LASTEXITCODE is still the test's exit code.
+        $out = cmd.exe /d /c "$Cmd 2>&1"
     } finally {
         $ErrorActionPreference = $prevPref
     }

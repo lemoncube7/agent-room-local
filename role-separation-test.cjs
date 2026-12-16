@@ -104,7 +104,10 @@ exports.runCodex = async (project, prompt, session, provider, model, effort, opt
     return { id: session || 't-worker', reply: '동료 위임 거부 확인' };
   }
   if (p.includes('작업 #') && p.includes('이어가기')) {
-    fs.writeFileSync(path.join(project, 'resumed-by.txt'), p);
+    // Keep the FIRST resume prompt of each unit (resumed-by-<seq>.txt). A unit is resumed up to twice and the second, compact
+    // prompt omits the static role policy by design, so the last-writer-wins file made this test fail under load (#143).
+    const resumedSeq = (p.match(/작업 #(\\d+) 이어가기/) || [])[1] || 'x';
+    try { fs.writeFileSync(path.join(project, 'resumed-by-' + resumedSeq + '.txt'), p, { flag: 'wx' }); } catch {}
     return { id: session || 't-resumed', reply: '중단 작업 이어받기 완료' };
   }
   return { id: session || 't', reply: '[[AGENT_ROOM_NO_REPLY]]' };
@@ -232,9 +235,10 @@ async function main() {
     const uSeq = Number(db.prepare("INSERT INTO messages(room,author,request,body,created) VALUES(?,?,?,?,?)").run(room2, 'human:' + room2, 'test', '할 일 요청', oldAt).lastInsertRowid);
     db.prepare("INSERT INTO work_units(seq,room,checklist,created) VALUES(?,?,?,?)")
       .run(uSeq, room2, JSON.stringify([{ text: '미완료 항목', state: 'open' }]), oldAt);
-    await until(async () => fs.existsSync(path.join(root, 'resumed-by.txt')) && (await state()).members.every(m => !m.busy), 'stalled unit resume to exec_supervisor', 20000);
-    const resumedPrompt = fs.readFileSync(path.join(root, 'resumed-by.txt'), 'utf8');
-    assert.match(resumedPrompt, /You are the exec-supervisor/, 'stalled unit must resume on exec_supervisor');
+    const resumeFile = path.join(root, 'resumed-by-' + uSeq + '.txt');
+    await until(async () => fs.existsSync(resumeFile) && (await state()).members.every(m => !m.busy), 'stalled unit resume to exec_supervisor', 45000);
+    const resumedPrompt = fs.readFileSync(resumeFile, 'utf8');
+    assert.match(resumedPrompt, /You are the exec-supervisor/, 'stalled unit must resume on exec_supervisor: ' + resumedPrompt.slice(0, 160) + ' ... ' + (resumedPrompt.match(/Display name:"[^"]*"/) || [''])[0]);
 
     // 5. Unset compatibility works too:
     await control({ action: 'room_ranking', room, mode: 'broadcast', enabled: false, execSupervisor: null, decisionLead: null });
