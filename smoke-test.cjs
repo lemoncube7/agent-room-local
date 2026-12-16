@@ -582,6 +582,10 @@ async function main(){
   const failedJudgeSeq=failedJudgeRequest.messages.find(m=>m.body==='Both judge providers fail test').seq;
   const failedJudgePlan=await until(async()=>(await sync()).replyPlans.find(p=>p.seq===failedJudgeSeq&&p.state==='fallback'));
   assert.match(failedJudgePlan.judge_note,/기본·대체 판정 모두 실패 · codex:simulated_down \/ claude:simulated_down/);
+  // 판정이 모두 실패해도 이름 없는 사용자 글에는 한 명만 답한다(전원 호출 금지, #8509).
+  const failedRows=(await sync()).deliveries.filter(d=>d.seq===failedJudgeSeq);
+  assert.ok(failedRows.length>1,'시험 방에 에이전트가 둘 이상 있어야 한다');
+  assert.equal(failedRows.filter(d=>d.priority===1).length,1,'판정 실패 시 답하는 사람은 한 명이어야 한다: '+JSON.stringify(failedRows.map(d=>[d.member,d.priority,d.state])));
   fs.rmSync(path.join(root,'fail-both-judges'));
 
   assert.equal(JSON.parse((await joinAgain(22,code)).content[0].text).state,'pending');

@@ -281,6 +281,7 @@ async function main() {
       notifyStateChange: () => {}, setImmediate: () => {}, dispatchQueuedTurns: () => {},
       wakeMgr: { wakeAgent: ({ targetRef }) => { qRun('UPDATE members SET paused=0 WHERE id=?', targetRef); return { ok: true }; } },
       storeMessage: (room, author, body, relay, recipient, request) => Number(qRun('INSERT INTO messages(room,author,body,relay_root,recipient,request,created) VALUES(?,?,?,?,?,?,?)', room, author, body, relay, recipient, request || 'm', new Date().toISOString()).lastInsertRowid),
+      unitItems: u => { try { const v = JSON.parse(u?.checklist || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } },
       readReview: u => { try { return u?.review ? JSON.parse(u.review) : null; } catch { return null; } },
       writeReview: (seq, r) => qRun('UPDATE work_units SET review=? WHERE seq=?', JSON.stringify(r), seq),
       closeUnit: (seq, rep) => qRun('UPDATE work_units SET closing=?,closed_at=? WHERE seq=?', rep, new Date().toISOString(), seq),
@@ -297,7 +298,7 @@ async function main() {
     vm.runInContext(slice('function stepCandidates(', 'const ensureReviewAuthor='), ctx);
     vm.runInContext('const ensureReviewAuthor=room=>stepAuthor(room,"review","교차 검토");\n' + slice('function settleUnitReview(', 'function askUserAboutRejectedReview('), ctx);
     vm.runInContext(slice('const REVIEW_MAX_REASSIGNS=', '// Quota-aware cascade'), ctx);
-    vm.runInContext(slice('function resolveExplicitUnitSeq(', 'function unitCardFields('), ctx);
+    vm.runInContext(slice('function implicitUnitGuard(', 'function unitCardFields('), ctx);
     assert.equal(ctx.modelTier('agy', 'gemini-4-neon-high'), 2);
     assert.equal(ctx.modelTier('codex', 'gpt-6.3-astra'), 2);
     assert.equal(ctx.modelTier('codex', 'gpt-6-luna'), 0);
@@ -328,6 +329,18 @@ async function main() {
     qRun("INSERT INTO deliveries VALUES(?,'u-terra','queued',1)", revMsg2);
     const outHandoff = ctx.applyUnitTags('인계합니다\n[[REVIEW: handoff / 다른 작업 집중]]', 'r1', 'u-terra', revMsg2);
     assert.match(outHandoff, /교차 검토 넘김: 루나/);
+    // P0-3: 다른 에이전트 글에서 시작된 턴은 작업 번호 없이 남의 작업 단위를 바꾸지 못한다(#8443 근거가 #8438에 들어간 사고)
+    qRun("INSERT INTO work_units(seq,room,checklist,created) VALUES(200,'r1',?,?)", JSON.stringify([{ text: '호칭 설정', state: 'open', owner: 'u-haiku' }]), new Date().toISOString());
+    const peerMsg = Number(qRun("INSERT INTO messages(room,author,body,relay_root,request,created) VALUES('r1','u-haiku','소네트의 보고',200,'peer-report',?)", new Date().toISOString()).lastInsertRowid);
+    const userMsg = Number(qRun("INSERT INTO messages(room,author,body,relay_root,request,created) VALUES('r1','human:r1','사용자 글',200,'user-msg',?)", new Date().toISOString()).lastInsertRowid);
+    const unitRootOrig = ctx.unitRootSeq; ctx.unitRootSeq = s => (s === peerMsg || s === userMsg) ? 200 : unitRootOrig(s);
+    assert.match(String(ctx.implicitUnitGuard(peerMsg, 'u-opus')), /작업 #200은 다른 에이전트\(하이쿠\)/, 'peer-started turn must not touch another owner\'s unit without unit number');
+    assert.equal(ctx.implicitUnitGuard(peerMsg, 'u-haiku'), null, 'owner may update its own unit');
+    assert.equal(ctx.implicitUnitGuard(userMsg, 'u-opus'), null, 'a turn started by the user keeps the implicit unit');
+    const tagOut = ctx.applyUnitTags('보고\n[[ITEM: 1 done: 근거]]\n[[CLOSE: 끝]]', 'r1', 'u-opus', peerMsg);
+    assert.equal((tagOut.match(/작업 #200은 다른 에이전트/g) || []).length, 2, 'ITEM and CLOSE tags without #unit must be refused: ' + tagOut);
+    assert.match(tagOut, /\[\[ITEM: #200 n done: 근거\]\]/);
+    ctx.unitRootSeq = unitRootOrig;
     const r101 = JSON.parse(qOne('SELECT review FROM work_units WHERE seq=101').review);
     assert.equal(r101.reviewer, 'u-luna');
     // Auto-reassign when assigned reviewer (루나) is paused & locked -> checkStalledReviews hands off to fallback (아스트라) instead of no_verdict

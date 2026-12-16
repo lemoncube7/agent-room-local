@@ -1350,6 +1350,21 @@ function announceMeetingTargets(plan,people,ranks,scope){
   run("INSERT OR IGNORE INTO members(id,room,name,state) VALUES(?,?,?,'human')",author,plan.room,'조율');
   storeMessage(plan.room,author,text,plan.seq);
 }
+// 판정 실패 때 사용자 글에 답할 사람을 규칙으로 고른다: ① 글에 이름이 나온 에이전트 ② 바로 전에 말한 에이전트
+// ③ 실행 감독 ④ 쉬고 있는 첫 에이전트. 이름이 여러 명 나왔을 때만 여러 명이고, 그 밖에는 항상 한 명이다.
+function fallbackResponders(plan,people,input){
+  const body=String(input?.body||'');
+  const named=people.filter(p=>p.name&&body.includes(p.name));
+  if(named.length)return named.map(p=>p.id);
+  const ids=new Set(people.map(p=>p.id));
+  const last=all("SELECT author FROM messages WHERE room=? AND seq<? AND retracted=0 AND request NOT LIKE 'receipt:%' AND author NOT LIKE 'human:%' AND author NOT LIKE 'system:%' AND author NOT LIKE 'external:%' ORDER BY seq DESC LIMIT 20",plan.room,plan.seq)
+    .find(r=>ids.has(r.author));
+  if(last)return [last.author];
+  const sup=one('SELECT exec_supervisor FROM room_ranking WHERE room=?',plan.room)?.exec_supervisor;
+  if(sup&&ids.has(sup))return [sup];
+  return [(people.find(p=>!cliBusy.has(p.id))||people[0]).id];
+}
+
 async function planReplies(plan){
   rankingRooms.add(plan.room);
   try{
@@ -1546,7 +1561,10 @@ async function planReplies(plan){
         ?'기본·대체 판정 모두 실패 · '+error.primaryProvider+':'+(error.primaryCode||'error')+' / '+error.alternateProvider+':'+(error.alternateCode||'error')
         :code==='bad_json'?'판정 결과 해석 실패':code==='usage_limit'||code==='cooldown'?'판정 모델 한도 대기':'판정 모델 오류';
       status='fallback';
-      ranks=new Map(people.map(person=>[person.id,isAgent?0:1]));
+      // @arch 03#판정-실패-한-명
+      // 판정이 실패하면 전원을 부르지 않는다(#8509: 두 판정이 한도에 걸려 4명이 동시에 실행됐다). 사용자 글이면 한 명만 고른다.
+      ranks=new Map(people.map(person=>[person.id,0]));
+      if(!isAgent&&!explicitNoReply&&people.length)for(const id of fallbackResponders(plan,people,input))ranks.set(id,1);
     }
     if(!isAgent&&!explicitNoReply&&people.length&&![...ranks.values()].some(r=>r===1)){
       const best=lastRoster?[...lastRoster].sort((a,b)=>((a.status==='idle'?1:0)-(b.status==='idle'?1:0))||((b.recentReplies||0)-(a.recentReplies||0))||((a.quotaPct??50)-(b.quotaPct??50))).pop():null;
@@ -2592,15 +2610,21 @@ function runRoomTool({turn,name,args={}}){
         if(!state||!Number.isSafeInteger(n)||n<1)return {ok:false,error:'Use n (1-based) and state done, dropped, or open.'};
         if(state==='dropped'&&!String(args.reason||'').trim())return {ok:false,error:'Give the reason when dropping an item; it is shown to the user.'};
         if(state==='done'&&!String(args.evidence||'').trim())return {ok:false,error:'Give evidence for done: the test you ran, the screen you checked, or "확인 못 함" (shown as unverified).'};
-        const targetSeq=args.unit!==undefined&&args.unit!==null?resolveExplicitUnitSeq(room,Number(args.unit)):unitSeq();
+        const explicitUnit=args.unit!==undefined&&args.unit!==null;
+        const targetSeq=explicitUnit?resolveExplicitUnitSeq(room,Number(args.unit)):unitSeq();
         if(!targetSeq)return {ok:false,error:'No open work unit #'+args.unit+' in this room.'};
+        const guard=explicitUnit?null:implicitUnitGuard(targetSeq,participant);
+        if(guard)return {ok:false,error:guard};
         if(!setUnitItem(targetSeq,n,state,state==='dropped'?cleanToolText(args.reason,300):undefined,cleanToolText(args.evidence,300)))return {ok:false,error:'No checklist item '+n+'.'};
         notifyStateChange();
         return {ok:true,unit:unitRootSeq(targetSeq),state:state==='done'&&UNVERIFIED_EVIDENCE.test(String(args.evidence||''))?'unverified':state};
       }
       case 'close_work':{
-        const targetSeq=args.unit!==undefined&&args.unit!==null?resolveExplicitUnitSeq(room,Number(args.unit)):unitSeq();
+        const explicitUnit=args.unit!==undefined&&args.unit!==null;
+        const targetSeq=explicitUnit?resolveExplicitUnitSeq(room,Number(args.unit)):unitSeq();
         if(!targetSeq)return {ok:false,error:'No open work unit #'+args.unit+' in this room.'};
+        const guard=explicitUnit?null:implicitUnitGuard(targetSeq,participant);
+        if(guard)return {ok:false,error:guard};
         const res=tryCloseWorkUnit(targetSeq,participant,args.report);
         if(!res.ok)return {ok:false,error:res.error};
         if(res.review==='pending')return {ok:true,review:'pending',note:res.note};
@@ -6589,6 +6613,24 @@ function tryCloseWorkUnit(seq,member,report){
   closeUnit(seq,cleanReport);notifyStateChange();
   return {ok:true};
 }
+// @arch 03#남의-작업-단위-보호
+// 작업 번호 없이 check_item·close_work를 부르면 이번 턴의 작업 단위로 간다. 그 턴이 다른 에이전트의 글에서 시작됐고
+// 그 단위의 항목·검토가 모두 다른 사람 몫이면 거절한다(#8443 근거가 #8438에 들어간 사고). 맞다면 unit 번호를 적으면 된다.
+function implicitUnitGuard(seq,participant){
+  const root=unitRootSeq(seq);
+  if(!root)return null;
+  const trigger=one('SELECT author FROM messages WHERE seq=?',seq)?.author||'';
+  if(!trigger||trigger===participant||/^(human|system|external):/.test(trigger))return null;
+  const unit=one('SELECT checklist,review FROM work_units WHERE seq=?',root);
+  if(!unit)return null;
+  const owners=new Set();
+  for(const i of unitItems(unit)){if(i.owner)owners.add(i.owner);if(i.by)owners.add(i.by);}
+  const author=readReview(unit)?.author;
+  if(author)owners.add(author);
+  if(!owners.size||owners.has(participant))return null;
+  const names=all('SELECT name FROM members WHERE id IN ('+[...owners].map(()=>'?').join(',')+')',...owners).map(r=>r.name).join(', ');
+  return '작업 #'+root+'은 다른 에이전트('+(names||'다른 담당')+')의 작업이에요. 이번 턴은 그 에이전트의 글에서 시작돼 자동으로 그 작업에 연결됐어요. 그 작업이 맞으면 unit:'+root+'을 적어 다시 부르고, 내 작업이면 그 작업 번호를 unit으로 적으세요.';
+}
 function resolveExplicitUnitSeq(room,unitId){
   if(!Number.isSafeInteger(unitId)||unitId<1)return null;
   const row=one('SELECT seq FROM work_units WHERE seq=? AND room=? AND closed_at IS NULL',unitId,room);
@@ -6644,6 +6686,7 @@ function applyUnitTags(text,room,member,seq){
         const explicit=arg.match(/^#(\d+)\s+(#?\d+\s*[:|\s]\s*(?:done|완료|dropped|drop|제외|축소|open)[\s\S]*)$/i);
         if(explicit){targetSeq=resolveExplicitUnitSeq(room,Number(explicit[1]));rest=explicit[2].trim();}
         if(!targetSeq)return true;
+        if(!explicit){const g=implicitUnitGuard(targetSeq,member);if(g){notes.push('⚠️ '+g.replace('unit:'+unitRootSeq(targetSeq),'[[ITEM: #'+unitRootSeq(targetSeq)+' n done: 근거]]'));return true;}}
         const it=rest.match(/^#?(\d+)\s*[:|\s]\s*(done|완료|dropped|drop|제외|축소|open)(?:\s*(?:[:|]\s*|[—–-]\s+)([\s\S]*)|\s+([\s\S]+))?$/i);
         if(it){const st=/^(done|완료)$/i.test(it[2])?'done':/^open$/i.test(it[2])?'open':'dropped',detail=(it[3]??it[4]??'').trim()||null;setUnitItem(targetSeq,Number(it[1]),st,st==='dropped'?detail:null,st==='done'?detail:null);}
         return true;
@@ -6656,6 +6699,7 @@ function applyUnitTags(text,room,member,seq){
           if(resolved){targetSeq=resolved;report=explicit[2].trim();}
         }
         if(!targetSeq)return true;
+        if(!(explicit&&resolveExplicitUnitSeq(room,Number(explicit[1])))){const g=implicitUnitGuard(targetSeq,member);if(g){notes.push('⚠️ '+g.replace('unit:'+unitRootSeq(targetSeq),'[[CLOSE: #'+unitRootSeq(targetSeq)+' 보고]]'));return true;}}
         const res=tryCloseWorkUnit(targetSeq,member,report);
         if(!res.ok)notes.push('⚠️ 종료 보류: '+res.error);
         else if(res.review==='requested')notes.push('🔍 교차 검토 요청: '+res.reviewer);
