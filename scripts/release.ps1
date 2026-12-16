@@ -151,6 +151,7 @@ $files += 'project-ledger.cjs'
 $files += 'project-ledger-test.cjs'
 $files += 'status-board.cjs'
 $files += 'status-board-test.cjs'
+$files += 'background-job-wait-test.cjs'
 $sourceArchive = Join-Path $stage 'source.tar'
 $files += @(git -C $repo ls-tree -r --name-only $sha -- docs/architecture)
 $files += 'docs/improvement-map.md'
@@ -278,6 +279,7 @@ try {
     RunTest 'follow-up and pair ping-pong limits suppress contradictory notices' 'node followup-limit-test.cjs'
     RunTest 'plan ledger links commits, requests and versions per plan' 'node project-ledger-test.cjs'
     RunTest 'status board: per-request lines, filters, user-chosen cleanup, remote limits' 'node status-board-test.cjs'
+    RunTest 'background job wait: alive job is progress not stalled, end wakes once, dead job is stalled, WAIT:JOB parsed' 'node background-job-wait-test.cjs'
     foreach ($script in 'setup.ps1','start.ps1','update.ps1','build-exe.ps1') {
         $tokens = $null
         $parseErrors = $null

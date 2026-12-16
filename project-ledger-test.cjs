@@ -122,7 +122,7 @@ linkEntities(db, { room: roomB, sourceType: 'plan', sourceId: 'p1', targetType: 
 const status147 = buildProjectStatus({ db, repoRoot: __dirname, room: roomA, installedVersion: '1.0.147' });
 assert.ok(status147.summary.plans >= 17, 'must include all 17 plans');
 assert.equal(status147.summary.installedVersion, '1.0.147');
-assert.equal(status147.summary.devVersion, '1.0.148');
+assert.equal(status147.summary.devVersion, fs.readFileSync(path.join(__dirname, 'VERSION'), 'utf8').trim());
 
 const byId = id => status147.items.find(i => i.id === id);
 // Installed plans in v1.0.146 <= 1.0.147 -> done + linked
