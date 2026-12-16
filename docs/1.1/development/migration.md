@@ -15,6 +15,17 @@
 | deliveries 및 이력 | 수신·실행을 구분해 추적 | 참고 전달을 실행 횟수로 계산 |
 | 기존 검토와 버전 자료 | 판정, 미확인, 반려, 승급, 설치 관측을 독립 보존 | 공통 파일 또는 가까운 날짜만으로 결과 연결 |
 
+## 복제본에서 추가로 대조할 자료
+
+| 1.0 자료 | 1.1 대응과 처리 |
+|---|---|
+| room_ranking, coordination_turns | 방별 배정 설정과 회의 참여 이력. 이전 호출을 다시 실행하지 않는다 |
+| cli_sessions, session_history, desktop_bindings | 세션 이력과 연결 참조. 실제 실행권과 앱 연결은 재확인한다 |
+| approval_rules, approval_logs, important_notices | 허용 범위와 당시 승인·확인 이력을 분리한다. 과거 승인으로 새 작업을 실행하지 않는다 |
+| remote_devices, remote_rooms, remote_excluded | 기기·방 공개 범위 대조. 불명확한 공유는 확인 전 비공개 |
+| shared_room_events, shared_room_cursors, shared_room_outbox | 방별 위치 및 미확인 외부 효과 보존. 호스트 교체 후 전송 전 실제 수신 확인 |
+| 기존 결정 문서와 방 기록 | 원문 연결과 적용 버전 보존. 추정 항목은 후보로만 이관 |
+
 ## 전환 절차
 
 1. 기존 앱과 새 개발본의 저장소, 세션, 포트, 업데이트 경로를 분리한다. 복제본에는 실제 모델 실행·발송·예약·배포를 허용하지 않는다.

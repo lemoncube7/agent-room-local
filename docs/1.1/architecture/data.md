@@ -20,6 +20,23 @@
 | DeliveryBatch, TargetReceipt | 하나의 전달 묶음이 여러 버전을 담고 환경마다 별도 수신·설치 결과를 갖는다 |
 | CommandReceipt, Event, Outbox | 중복 명령 결과, 확정된 변경 이력, 외부 전달 대기를 분리한다 |
 
+## 저장 시 검증할 관계
+
+아래는 논리 제약이다. 같은 방 안의 참조는 roomId까지 일치해야 한다. 다른 방으로 전달할 때는 접근 가능한 별도 사본이나 승인된 참조를 생성한다.
+
+| 대상 | 필수 값과 중복 방지 기준 | 충돌 처리 |
+|---|---|---|
+| 조건 | requestId, criterionId, version, required, state, sourceIds | 정정으로 버전 증가. 변경 전 근거는 당시 버전으로 조회 |
+| 카드 | taskId, requesterId, targetMemberId, purpose, criterionIds, state, revision, recheckAt | 열려 있는 동일 작업·목적·대상 중복 방지. 수락 대기에는 재확인 시각 필수 |
+| 담당 | taskId, assignmentEpoch, ownerId, startedAt, endedAt | 종료되지 않은 담당은 작업당 최대 한 명. 교체와 이전 예약 회수를 함께 저장 |
+| 판정·예약 | requestId, criterionVersions, purpose, assignmentEpoch, attempt, state | 같은 조건 묶음·목적·담당 세대에 유효한 예약은 하나. 새 시도는 이전 종료 후 생성 |
+| 실행 | taskId, executionId, assignmentEpoch, attempt, connectionId, state | 실행 연결과 담당 세대 불일치 시 결과 이력만 보존 |
+| 사용자 결정 | scopeId, decisionId, sourceIds, topic, status, revision, appliesTo, excludedFrom | 동일 출처와 주제의 중복 반영 금지. 최신 버전에 정정 이력을 추가 |
+| 검증·전달 | artifactVersionId, scope, verifierId 또는 targetId, observedAt, outcome | 버전·환경이 다른 근거를 합쳐 통과시키지 않는다 |
+| 명령·이벤트 | actorId와 commandId, 본문 해시, eventId, position | 명령 키는 방·행위자별 유일. 사건 위치는 방별 단조 증가 |
+
+사용자 결정의 상태는 후보·확정·보류·철회로 둔다. 적용 버전 미정은 빈 값으로 보존한다. 사용자 결정과 다음 행동을 고르는 DecisionJob은 서로 다른 기록이다. 문서 반영 상태(대기·저장 확인·실패)와 저장 위치·버전을 별도로 둔다. 허브 저장과 파일 쓰기는 원자적으로 묶이지 않으므로 재시도 전에 해당 결정 ID와 버전의 실제 기록을 확인한다.
+
 ## 쓰기와 읽기
 
 1. 사용자·방·작업 접근 권한을 확인한다. 동일 주체의 동일 명령 키와 본문이면 이미 기록한 결과를 권한 재확인 후 반환한다. 본문이 다르면 충돌이다.

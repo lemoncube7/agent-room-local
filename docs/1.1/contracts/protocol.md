@@ -21,17 +21,49 @@
 }
 ```
 
+이 표는 주요 명령의 책임을 요약한다. 카드 응답과 사용자 결정 기록을 포함한 입력 및 권한은 다음 절을 따른다.
+
 | 명령 | 호출 주체 | 성공하면 남기는 것 |
 |---|---|---|
 | message.send | 승인된 발신자 | 수신 범위가 있는 메시지, 필요한 응답 의무 |
 | request.revise / request.cancel | 권한 있는 요청자 | 조건 버전, 영향받는 예약 무효화 |
-| task.delegate / task.reassign | 위임권자 / 감독 | 별도 작업 또는 새 담당 세대 |
+| task.delegate / task.reassign | 의뢰 또는 배정 권한자 / 감독 | 수락 대기 카드, 별도 작업 또는 새 담당 세대 |
 | execution.finish | 현재 실행 연결 | 종료 기록과 다음 판정 의무 |
 | decision.apply | 배정 모듈 | 조건별 예약·대기·차단 또는 검증된 완료 |
 | verification.submit | 지정 검증자 | 지정 시도와 버전의 판정 |
 | delivery.observe | 허용된 확인자 | 대상 환경의 관측 시각과 버전 |
 
 동일 방·주체·명령 키에 동일한 내용이면 원래 영수증을 반환한다. 성공 응답에는 commandId, targetId, revision, eventIds를 둔다. 키 재사용과 본문 불일치는 KEY_CONFLICT, 오래된 상태는 STALE_REVISION, 담당이나 호스트 교체는 STALE_EPOCH, 권한 부족은 FORBIDDEN, 허용되지 않은 전환은 INVALID_TRANSITION이다. 충돌 시 최신본을 다시 읽어 의도를 확인한다. 권한 오류에는 타 방 정보나 비공개 본문을 넣지 않는다.
+
+## 기능별 입력과 결과
+
+아래 명령은 위 공통 필드에 더해 payload에 필요한 최소 입력을 정의한다. 생성 시 targetId는 새 객체의 안정적인 ID다. 변경 시 기존 객체를 가리킨다. 참조 대상은 서버에서 다시 조회한다. 표의 사건은 저장 후에만 발행한다.
+
+| 명령 | 필수 입력 | 성공 사건 | 거절 또는 보류 예 |
+|---|---|---|---|
+| message.send | body, audience, purpose, sourceRefs | message.accepted | 수신 범위 위반 |
+| request.revise / request.cancel | sourceId, 변경 조건 목록 또는 취소 사유 | request.revised / request.cancelled | 이전 버전의 정정 |
+| task.delegate | requestId, criterionIds, instructionRef, targetMemberId, doneWhen, dependsOn | card.offered 또는 task.assigned | 의존 순환, 직접 배정권 없음은 의뢰 가능 여부 검사 |
+| card.respond | taskId, choice(accept 또는 decline), 거절 시 reason | task.assigned / card.declined | 이미 수락·만료된 카드 |
+| task.reassign | targetMemberId, remainingCriteria, evidenceIds, reason | assignment.changed | 감독 권한 부족, 이전 담당 세대 |
+| execution.finish | taskId, requestId, outcome, evidence, finalMessageId(답변 없으면 null) | execution.ended | 다른 실행 연결 |
+| decision.apply | 아래의 판정 제안, 기준 사건과 요청 버전 | decision.applied | 철회된 조건, 중복 목적 |
+| direction.record | sourceId, topic, status, appliesTo, excludedFrom, 이전 기록이 있으면 baseRevision | direction.recorded | 비공개 원문 접근 불가, 이미 정정된 근거 |
+| verification.submit | attemptId, artifactVersionId, scope, outcome, evidenceIds | verification.submitted | 검증자 교체 또는 잘못된 버전 |
+| delivery.observe | artifactVersionId, targetId, observedAt, outcome, receiptRef | delivery.observed | 확인 권한 없음, 대상 환경 불일치 |
+
+card.respond는 지정 수신자 또는 허용된 수락 정책만, direction.record는 해당 범위의 기록 권한자만 호출한다. 제안의 확정에는 사용자 근거가 필요하다. direction.record의 성공은 허브 저장을 뜻한다. 별도 문서에 쓰는 경우 저장 확인까지 추적한다. 의뢰 요청이 잠금을 풀거나 실행 승인을 대체하지 않는다.
+
+오류 응답은 commandId, code, retryable과 공개 가능한 사유를 담는다. 규격 누락은 INVALID_INPUT, 버전 충돌은 STALE_REVISION, 세대 불일치는 STALE_EPOCH, 순환·만료는 INVALID_TRANSITION, 접근 위반은 FORBIDDEN이다. 새 의도는 새 키를 쓰고 전송 실패의 재시도는 같은 키를 쓴다.
+
+## 화면과 도구의 읽기 계약
+
+조회에는 roomId, 필터, 선택한 객체 ID, 선택적 cursor를 전달한다. 응답에는 asOf, position, items, nextCursor를 둔다. 필터 적용과 집계 전에 권한을 검사한다. 같은 사건 위치에서 PC·휴대폰·도구의 허용 범위가 같다면 아래 값이 같아야 한다.
+
+- 요청 상세는 requestId, revision, state, criteria, taskIds, evidenceRefs, nextActions를 포함한다. 목록 항목은 필요한 부분만 반환하고 상세 참조를 남긴다.
+- 작업은 taskId, state, activity, ownerId, assignmentEpoch, dependencies, waitReason, recheckAt을 반환한다. 대기하지 않을 때 대기 필드는 null이다.
+- 결과물은 artifactVersionId별 판정과 대상별 설치·관측을 분리한다. 기록이 없으면 미확인이다.
+- 공개 출력 조각은 executionId, messageId, index, text로 정렬·중복 제거한다. 조각이 빠지면 임시 상태로 두고 확정 messageId의 전체 본문으로 교체한다. 조각은 명령으로 처리하지 않는다.
 
 ## 확정 이벤트와 전달
 
