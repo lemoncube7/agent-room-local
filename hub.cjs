@@ -2255,11 +2255,26 @@ function hasPendingRoomRun(room,root,targetId){
   return Boolean(one("SELECT 1 FROM deliveries d JOIN messages m ON m.seq=d.seq WHERE d.member=? AND m.room=? AND d.state IN ('queued','submitting','working','accepted') AND COALESCE(d.priority,1)>0 AND (m.relay_root=? OR m.seq=? OR m.author=?)",targetId,room,root,root,'system:'+room));
 }
 function pairFollowupCount(room,root,seq,author,targetId){
-  return one(`SELECT COUNT(*) AS n FROM messages m JOIN deliveries d ON d.seq=m.seq
-    WHERE m.room=? AND m.relay_root=? AND m.seq<>? AND m.request NOT LIKE 'coord:%' AND m.request NOT LIKE 'coord-summary:%' AND m.request NOT LIKE 'progress:%'
-    AND ((m.author=? AND d.member=?) OR (m.author=? AND d.member=?))
+  const rows=all(`SELECT m.seq,m.author,d.member,d.state FROM messages m JOIN deliveries d ON d.seq=m.seq
+    WHERE m.room=? AND m.relay_root=? AND m.seq<? AND m.request NOT LIKE 'coord:%' AND m.request NOT LIKE 'coord-summary:%' AND m.request NOT LIKE 'progress:%'
     AND d.state IN ('queued','working','submitting','accepted','uncertain','answered','failed','start_failed','retracted')
-    AND COALESCE(d.priority,1)>0`,room,root,seq,author,targetId,targetId,author).n;
+    AND COALESCE(d.priority,1)>0
+    ORDER BY m.seq DESC`,room,root,seq);
+  const bySeq=[];
+  for(const r of rows){
+    let g=bySeq[bySeq.length-1];
+    if(!g||g.seq!==r.seq){g={seq:r.seq,author:r.author,targets:[]};bySeq.push(g);}
+    g.targets.push(r);
+  }
+  const inPair=id=>id===author||id===targetId;
+  let streak=0;
+  for(const g of bySeq){
+    const pairHit=g.targets.some(t=>(g.author===author&&t.member===targetId)||(g.author===targetId&&t.member===author));
+    const thirdPartyActive=!inPair(g.author)||g.targets.some(t=>!inPair(t.member)&&t.state==='answered');
+    if(thirdPartyActive)break;
+    if(pairHit)streak++;
+  }
+  return streak;
 }
 function routeAgentReply(room,author,seq,recipient,called,root,wake){
   const routed=new Set();
