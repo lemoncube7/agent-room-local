@@ -142,6 +142,11 @@ async function main(){
     assert.equal(after.rows.find(r=>r.seq===9004).statusLabel,'끝남');
     assert.equal(after.totals.stale,1,'남은 오래된 열린 작업은 그대로 하나');
 
+    // PC 정리 창은 전체 현황 줄의 checklist.unverified(중첩 필드)를 읽어야 미확인 표시와 닫기 전 경고가 나온다(교차 검토 반려, 테라 6.1).
+    assert(by[9004].checklist.unverified===1&&!('unverified' in by[9004]),'PC 줄의 미확인 수는 checklist.unverified에 있다');
+    const uiSrc=fs.readFileSync(path.join(root,'index.html'),'utf8');
+    const cleanup=uiSrc.slice(uiSrc.indexOf('function showStaleCleanup'),uiSrc.indexOf('function data24'));
+    assert(cleanup.includes('r.checklist.unverified')&&!/[^.]r\.unverified\b/.test(cleanup),'showStaleCleanup reads r.checklist.unverified for the label and the warning');
     // 5) 에이전트용 project_status: 짧은 요약이 먼저, item으로 자세히, 계획 현황이 표에도 붙는다
     assert(fs.readFileSync(path.join(root,'bridge.cjs'),'utf8').includes("name:'project_status'"));
     assert(after.project?.summary?.plans>=1&&after.project.items.some(i=>i.id==='p1'),'표 위쪽에 계획 요약: '+JSON.stringify(after.project?.summary));

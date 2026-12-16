@@ -1218,7 +1218,7 @@ function showStaleCleanup(room,onDone){
    const sel=document.createElement('select');
    for(const [v,l] of choices){const o=document.createElement('option');o.value=v;o.textContent=l;sel.append(o);}
    sel.value='keep';checks.set(r.seq,sel);
-   const text=el('span','#'+r.seq+' '+r.title+' · '+r.statusLabel+(r.idleHours!=null?' · '+r.idleHours+'시간 넘게 움직임 없음':'')+(r.unverified?' · ⚠ 미확인 '+r.unverified+'건이 남아 있어요':''));
+   const text=el('span','#'+r.seq+' '+r.title+' · '+r.statusLabel+(r.idleHours!=null?' · '+r.idleHours+'시간 넘게 움직임 없음':'')+(r.checklist.unverified?' · ⚠ 미확인 '+r.checklist.unverified+'건이 남아 있어요':''));
    text.style.flex='1';
    row.append(sel,text);list.append(row);
   };
@@ -1228,7 +1228,7 @@ function showStaleCleanup(room,onDone){
   go.onclick=async()=>{
    const picks=[...checks].map(([seq,sel])=>({seq,choice:sel.value})).filter(p=>p.choice!=='keep');
    if(!picks.length){body.replaceChildren(el('p','고른 것이 없어요. 아무것도 바꾸지 않았어요.'));return;}
-   const warn=[...stale,...noVerdict].filter(r=>r.unverified&&picks.some(p=>p.seq===r.seq));
+   const warn=[...stale,...noVerdict].filter(r=>r.checklist.unverified&&picks.some(p=>p.seq===r.seq));
    if(warn.length&&!confirm('미확인 항목이 남은 작업이 있어요: '+warn.map(r=>'#'+r.seq).join(', ')+'\n그래도 닫을까요?'))return;
    const res=await postInsight({action:'cleanup_stale_units',room,picks});
    body.replaceChildren(el('p','닫은 작업 '+res.closed.length+'건'+(res.skipped.length?' · 건너뜀 '+res.skipped.length+'건 ('+res.skipped.map(x=>'#'+x.seq+' '+x.reason).join(', ')+')':'')+'.'));
