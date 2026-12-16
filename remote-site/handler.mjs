@@ -379,7 +379,7 @@ export async function handleRoom(request,env){
     if(!Array.isArray(payload.rooms)||!payload.rooms.every(room=>isId(room?.id)&&isText(room.name,70))||
        !Array.isArray(payload.events)||payload.events.length>35||!Array.isArray(payload.acknowledged)||payload.acknowledged.length>20)return json({error:'Invalid batch'},400);
     const ids=new Set(payload.rooms.map(room=>room.id));
-    if(!payload.acknowledged.every(isId)||!payload.events.every(e=>ids.has(e?.room)&&Number.isSafeInteger(e.seq)&&e.seq>0&&isText(e.name,120)&&isText(e.text,30000)&&isText(e.created,50)&&(e.commandId===undefined||isId(e.commandId))&&(e.remoteSource===undefined||['direct','site'].includes(e.remoteSource))))return json({error:'Invalid event'},400);
+    if(!payload.acknowledged.every(isId)||!payload.events.every(e=>ids.has(e?.room)&&Number.isSafeInteger(e.seq)&&e.seq>0&&isText(e.name,120)&&isText(e.text,30000)&&isText(e.created,50)&&(e.commandId===undefined||isId(e.commandId))&&(e.remoteSource===undefined||['direct','site','own','peer'].includes(e.remoteSource))))return json({error:'Invalid event'},400);
     // node: 이 PC의 고정 ID(중계가 local/remote-node.json에 저장). 없으면 예전 단일 PC 방식.
     const node=typeof payload.node==='string'&&/^[0-9a-f-]{8,64}$/.test(payload.node)?payload.node:null;
     await ensureStateTable(env.DB);
@@ -467,7 +467,7 @@ export async function handleRoom(request,env){
     }
     const newestReply=env.onNewReply&&payload.events.findLast((event,index)=>{
       const age=Date.now()-Date.parse(event.created);
-      return writes[eventOffset+index]?.meta?.changes>0&&event.notifyReply===true&&!event.commandId&&event.name!=='나'&&event.own!==true&&event.remoteSource!=='own'&&!event.text.startsWith('🔔')&&age>=-60000&&age<300000;
+      return writes[eventOffset+index]?.meta?.changes>0&&event.notifyReply===true&&!event.commandId&&(event.name!=='나'||event.remoteSource==='peer')&&event.own!==true&&event.remoteSource!=='own'&&!event.text.startsWith('🔔')&&age>=-60000&&age<300000;
     });
     if(newestReply)env.onNewReply(newestReply);
     // 각 PC는 자기 방 명령만 가져간다(다른 PC 방 명령을 가져가 실패 처리하면 그 명령이 사라진다).

@@ -7469,7 +7469,7 @@ const server=http.createServer(async(req,res)=>{
       const sharedMessages=room?current.messages.filter(m=>!m.recipient&&m.seq>shares.get(room)):[];
       const sharedSequences=new Set(sharedMessages.filter(m=>!m.retracted).slice(-40).map(m=>m.seq));
       const events=sharedMessages.filter(m=>m.seq>since).slice(since?0:-100,since?100:undefined).map(m=>({
-        seq:m.seq,name:m.name,own:m.author==='human:'+m.room||undefined,text:m.body.slice(0,30000),created:m.created,
+        seq:m.seq,name:m.name,own:m.author==='human:'+m.room,text:m.body.slice(0,30000),created:m.created,
         commandId:m.request?.startsWith('remote:')?m.request.slice(7):undefined,remoteSource:m.remote_source||undefined
       }));
       const snapshot={

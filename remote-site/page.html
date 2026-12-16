@@ -599,9 +599,8 @@ function reconcileSentWatch(events,results){
 restoreSentWatch();
 function el(tag,text){const e=document.createElement(tag);e.textContent=text;return e;}
 // 내 메시지 여부: 허브가 보낸 own 표시나 내가 보낸 명령(commandId·remoteSource)으로 정한다. 표시 이름으로 가르지 않는다(같은 호칭의 다른 사람·에이전트가 내 메시지가 되는 문제). 옛 기록은 이름 '나'만 내 것으로 본다.
-function isOwnEvent(ev){return Boolean(ev&&(ev.own===true||ev.commandId||ev.remoteSource||(ev.own===undefined&&ev.name==='나')));}
+function isOwnEvent(ev){return Boolean(ev&&(ev.own??(ev.remoteSource==='peer'?false:ev.commandId||ev.remoteSource||ev.name==='나')));}
 function agentCls(name,provider){
- if(name==='나')return 'own';
  if(provider==='agy'||/^(agy|antigravity)/i.test(name||'')||name?.includes('수소'))return 'agy';
  if(provider==='codex'||/^(codex|gpt|chatgpt|sol)\b/i.test(name||'')||name?.includes('솔'))return 'codex';
  if(provider==='claude'||/^(claude|opus|sonnet|haiku)/i.test(name||'')||name?.includes('오푸스'))return 'claude';
@@ -1340,7 +1339,7 @@ function renderEventsView(events,busy,preserveScroll=false){
  if(historyRoom!==selected){historyRoom=selected;historyLimit=historyPageSize;}
  renderedHistory={events,busy};
  const lastReply=events.at(-1);
- renderReplySuggestions(selected&&lastReply&&!isOwnEvent(lastReply)&&agentCls(lastReply.name)!=='own'?lastReply.text:'');
+ renderReplySuggestions(selected&&lastReply&&!isOwnEvent(lastReply)?lastReply.text:'');
  const visibleEvents=events.slice(-historyLimit);
  const hiddenCount=events.length-visibleEvents.length;
  const delMap=new Map();
@@ -1609,7 +1608,7 @@ async function refresh({abortPrevious=false}={}){
    const prevMax=seenMaxSeq.get(selected);
    const maxSeq=events[events.length-1].seq;
    if(prevMax!==undefined&&maxSeq>prevMax){
-    const incoming=events.filter(e=>e.seq>prevMax&&!isOwnEvent(e)&&agentCls(e.name)!=='own');
+    const incoming=events.filter(e=>e.seq>prevMax&&!isOwnEvent(e));
     const quotaEvents=incoming.filter(e=>String(e.text||'').startsWith('🔔'));
     if(quotaEvents.length){const q=quotaEvents[quotaEvents.length-1];notifyRemote('Agent Room · 한도 복구',String(q.text||'').replace(/^🔔\s*/,''));}
     const normal=incoming.filter(e=>!String(e.text||'').startsWith('🔔'));

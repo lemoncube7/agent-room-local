@@ -449,6 +449,19 @@ console.log('Passed: host loss, concurrent election, returning host, stable offl
  assert.deepEqual(view.snapshot.directLinks,[],'no direct link while two PCs are live');
  assert.equal((await (await call('browser?room='+D,browser)).json()).events[0].text,'from pc2','same seq from another PC is kept');
  assert.equal((await (await call('browser?room='+C,browser)).json()).events[0].text,'from pc1');
+ const created=new Date().toISOString();
+ await sync(n1,[{id:C,name:'PC1 room'}],[
+  {room:C,seq:8,name:'사용자',text:'old label',created,remoteSource:'own'},
+  {room:C,seq:9,name:'새 호칭',text:'new label',created,remoteSource:'own'},
+  {room:C,seq:10,name:'새 호칭',text:'same-name peer',created},
+  {room:C,seq:11,name:'나',text:'legacy-name peer',created,remoteSource:'peer'}
+ ]);
+ const labels=(await (await call('browser?room='+C,browser)).json()).events.filter(event=>event.seq>=8);
+ const page=readFileSync(new URL('./page.html',import.meta.url),'utf8');
+ const isOwnEvent=vm.runInNewContext(page.slice(page.indexOf('function isOwnEvent('),page.indexOf('function agentCls('))+'\nisOwnEvent');
+ assert.deepEqual(labels.map(event=>event.remoteSource),['own','own',null,'peer']);
+ assert.deepEqual(labels.map(isOwnEvent),[true,true,false,false]);
+ assert.equal(isOwnEvent({name:'나',own:false}),false);
  const cmd=crypto.randomUUID();
  assert.equal((await call('browser',browser,{id:cmd,room:D,text:'to pc2'})).status,200);
  assert.equal((await sync(n1,[{id:C,name:'PC1 room'}])).commands.filter(c=>c.id===cmd).length,0,'PC1 does not take PC2 commands');
