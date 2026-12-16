@@ -16,6 +16,6 @@ assert.strictEqual(plainText('임시 서브에이전트와 서브에이전트'),
 assert.strictEqual(plainText('방'),'방');
 // default screen must not carry easy words as default text (the PC table is the only place).
 assert(/plainWords:c\.plainWords===true/.test(hub),'plainWords must default to off');
-assert(/'quotaCascade','plainWords'\]/.test(hub),'plainWords must be an allowed setting');
+assert(/'quotaCascade','plainWords'[,\]]/.test(hub),'plainWords must be an allowed setting');
 assert(!/plainWords|PLAIN_TERMS/.test(page),'remote page must not use the option');
 console.log('Passed: plain-words test ('+PLAIN_TERMS.length+' terms).');
