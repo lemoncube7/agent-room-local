@@ -21,6 +21,76 @@ const STOP_WORDS = new Set([
 ]);
 
 const UNVERIFIED_HINT_RE = /확인\s*못\s*함|실제\s*기기\s*부재/i;
+const META_CHECKLIST_RE = /^(?:조사|답변|보고|질문|결정\s*반영|감독|위임|통합|조율)\s*[:：]/;
+const PLAN_EN_ALIASES = [
+  { ko: /회의|의견|토론/, en: ['meeting', 'opinion', 'disagreement', 'participants'] },
+  { ko: /배정|판정|순위/, en: ['judge', 'assignment', 'recheck', 'rank', 'quota', 'budget', 'ephemeral'] },
+  { ko: /교차\s*검토/, en: ['review', 'cross', 'verify', 'cache', 'verdict'] },
+  { ko: /컨텍스트|절약|가벼운|질의/, en: ['context', 'clip', 'prompt', 'dedup', 'optimization', 'simple'] },
+  { ko: /모델|성과|개입|효율/, en: ['model', 'efficiency', 'stats', 'intervention', 'bytasktype', 'recommend', '추천'] },
+  { ko: /공동|편집|커밋|보호/, en: ['git', 'guard', 'scope', 'conflict', 'baseline'] },
+  { ko: /단기|장기|경로|통일|결정/, en: ['horizon', 'arch', 'decision', 'root'] },
+  { ko: /감독|인계|호출|위임|서브에이전트/, en: ['supervisor', 'role', 'separation', 'delegate', 'handoff', 'stall', 'resume'] },
+  { ko: /종료|체크리스트|일치/, en: ['integrity', 'close', 'work', 'unit', 'checklist'] },
+  { ko: /성능|전환|긴\s*대화|분리|재검토/, en: ['bench', 'long', 'state', 'split', 'perf'] },
+  { ko: /원격|장애|복귀|휴대폰/, en: ['remote', 'push', 'pwa', 'tunnel', 'recovery', 'spool'] },
+  { ko: /다중|협업/, en: ['shared', 'mesh', 'sync', 'witness', 'election'] },
+  { ko: /질문|승인|화면|진행\s*과정/, en: ['question', 'approval', 'timeline', 'rotate', 'important'] }
+];
+
+function expandPlanTokens(plan) {
+  const base = tokenize(plan?.title || '');
+  const extra = [];
+  const src = String(plan?.title || '');
+  for (const row of PLAN_EN_ALIASES) {
+    if (row.ko.test(src)) extra.push(...row.en);
+  }
+  return [...new Set([...base, ...extra])];
+}
+
+function isMultiTopicChecklistItem(item) {
+  if (!item) return false;
+  const text = String(item.text || '');
+  if (extractPlanRankRefs(text).length >= 2) return true;
+  if (text.split(/[·,]/).length >= 4) return true;
+  return false;
+}
+
+const SHARED_GENERIC_FILES = new Set([
+  'hub.cjs', 'index.html', 'bridge.cjs', 'managed-codex.cjs', 'db.cjs', 'remote-sync.cjs',
+  'handler.mjs', 'page.html', 'worker.mjs', 'meeting-participants-test.cjs',
+  'room-mcp-test.cjs', 'smoke-test.cjs', 'flow-regression-test.cjs', 'doc-sync-test.cjs',
+  'naming-test.cjs', 'window-hide-test.cjs', 'work-unit-test.cjs', 'remote-site/smoke-test.mjs',
+  'smoke-test.mjs', 'release.ps1', 'architecture.md', 'changelog.md',
+  '02-database.md', '03-agents-tags-coordination.md', '06-ui-update.md', '08-decisions.md', '09-glossary.md'
+]);
+
+function isDirectCommitForPlan(sha, plan, planTitleTokens, planExpandedTokens, evidenceText, gitIndex, uniquePlanFiles = null, minKeywordHits = 2) {
+  const c = gitIndex?.byShort?.get(sha);
+  if (!c) return false;
+  // 1) Inline Korean note immediately after "sha(...)" in checklist evidence
+  if (evidenceText) {
+    const inlineMatch = String(evidenceText).match(new RegExp(sha + '\\s*\\(([^)]+)\\)', 'i'));
+    if (inlineMatch && overlapScore(planTitleTokens, tokenize(inlineMatch[1])) >= minKeywordHits) return true;
+  }
+  // 2) Changed files in this commit directly match a feature-specific file unique to THIS plan
+  if (Array.isArray(c.files) && c.files.length) {
+    const planFileStems = uniquePlanFiles || new Set(
+      (plan.testRefs || []).flatMap(f => [f.toLowerCase(), f.toLowerCase().replace(/-test\.(?:cjs|mjs)$/, '.cjs')])
+        .filter(f => !SHARED_GENERIC_FILES.has(f))
+    );
+    for (const f of c.files) {
+      const base = path.basename(f).toLowerCase();
+      if (!SHARED_GENERIC_FILES.has(base) && planFileStems.has(base)) return true;
+    }
+  }
+  // 3) Commit subject directly matches plan's Korean tokens or English aliases
+  const subjTokens = tokenize(c.subject);
+  if (overlapScore(planTitleTokens, subjTokens) >= minKeywordHits) return true;
+  const enOnly = planExpandedTokens.filter(t => /^[a-z0-9]+$/.test(t));
+  if (overlapScore(enOnly, subjTokens) >= 2) return true;
+  return false;
+}
 const DEPLOY_ONLY_ITEM_RE = /통합|배포|설치|아침\s*요약/i;
 const VALID_FILTERS = new Set(['all', 'in_progress', 'pending_deploy', 'needs_user', 'done', 'remaining']);
 
@@ -114,7 +184,7 @@ function loadGitIndex(repoRoot) {
 
   let logOut = '';
   try {
-    logOut = gitRun(repoRoot, ['log', '-n', '500', '--format=%H%x1f%h%x1f%cI%x1f%s'], 6000);
+    logOut = gitRun(repoRoot, ['log', '-n', '350', '--name-only', '--format=@@@%H%x1f%h%x1f%cI%x1f%s'], 6000);
   } catch { logOut = ''; }
 
   let tagOut = '';
@@ -140,17 +210,23 @@ function loadGitIndex(repoRoot) {
   const byShort = new Map();
   const commitsBySeq = new Map();
 
-  // Walk newest -> oldest. Track release boundaries from both semver tags and "Release vX.Y.Z" commits.
-  const rawLines = logOut ? logOut.split(/\r?\n/).filter(Boolean) : [];
-  const parsed = rawLines.map(line => {
-    const [sha, shortSha, date, ...subjParts] = line.split('\x1f');
-    const subject = subjParts.join('\x1f').trim();
-    const isChangelogFix = /^CHANGELOG\b/i.test(subject);
-    const relMatch = !isChangelogFix && subject.match(/^(?:(?:chore|feat|build|docs):\s*)?(?:release\s+)?v?(\d+\.\d+\.\d+)\b/i);
-    const taggedVer = tagByFullSha.get(sha) || null;
-    const releaseVer = taggedVer || (relMatch ? normalizeVersion(relMatch[1]) : null);
-    return { sha, short: shortSha || sha.slice(0, 7), date, subject, releaseVer, isReleaseCommit: Boolean(relMatch || taggedVer), isChangelogFix };
-  });
+  // Walk newest -> oldest. Track release boundaries from both semver tags and Release commits, plus changed files.
+  const parsed = [];
+  let curCommit = null;
+  for (const rawLine of (logOut ? logOut.split(/\r?\n/) : [])) {
+    if (rawLine.startsWith('@@@')) {
+      const [sha, shortSha, date, ...subjParts] = rawLine.slice(3).split('\x1f');
+      const subject = subjParts.join('\x1f').trim();
+      const isChangelogFix = /^CHANGELOG\b/i.test(subject);
+      const relMatch = !isChangelogFix && subject.match(/^(?:(?:chore|feat|build|docs):\s*)?(?:release\s+)?v?(\d+\.\d+\.\d+)\b/i);
+      const taggedVer = tagByFullSha.get(sha) || null;
+      const releaseVer = taggedVer || (relMatch ? normalizeVersion(relMatch[1]) : null);
+      curCommit = { sha, short: shortSha || sha.slice(0, 7), date, subject, releaseVer, isReleaseCommit: Boolean(relMatch || taggedVer), isChangelogFix, files: [] };
+      parsed.push(curCommit);
+    } else if (curCommit && rawLine.trim()) {
+      curCommit.files.push(rawLine.trim());
+    }
+  }
 
   // Assign each commit the earliest release version at or above it in linear history.
   let enclosingRelease = null;
@@ -606,9 +682,15 @@ function resolveStateFromEvidence({
   const openUnits = linkedUnits.filter(u => !u.closed_at);
   const closedUnits = linkedUnits.filter(u => Boolean(u.closed_at));
 
-  // Check for review issues (no_verdict / rejected)
+  // Check for review issues (no_verdict / rejected).
+  // For a plan item, never propagate an umbrella/multi-plan unit's review warning onto unrelated plans;
+  // multi-plan units report their own review issue once on their dedicated unit-<seq> row.
   let hasReviewIssue = false;
   for (const u of linkedUnits) {
+    if (planItem) {
+      const isUmbrella = u.seq === 8048 || u.checklist.some(isMultiTopicChecklistItem);
+      if (isUmbrella) continue;
+    }
     const st = u.review?.state;
     if (st === 'no_verdict') {
       hasReviewIssue = true;
@@ -619,14 +701,14 @@ function resolveStateFromEvidence({
     }
   }
 
-  // Check unverified signals carefully.
-  // For multi-plan checklist items (e.g. #8048 item 7 covering 4·9·12·13·15·16·17), only flag the specific plan
-  // as unverified when the item is single-plan OR the unverified note matches this plan's domain (phone/remote/multi-PC/split).
+  // Check unverified signals strictly from checklist items belonging to THIS plan/unit.
+  // For multi-topic checklist items (e.g. #8048 item 7 or #8072 stage-6 item), only flag the specific plan
+  // whose domain actually matches the unverified hardware/device note (remote/phone/multi-PC/UI).
   let itemUnverified = false;
   for (const ci of linkedChecklistItems) {
     if (ci.state === 'unverified' || UNVERIFIED_HINT_RE.test(ci.evidence || '')) {
-      const multiRanks = extractPlanRankRefs(ci.text);
-      if (!planItem || multiRanks.length <= 1) {
+      const multiTopic = isMultiTopicChecklistItem(ci);
+      if (!planItem || !multiTopic) {
         itemUnverified = true;
         needsUser.push('미검증 항목 포함 (실기기 또는 실환경 미확인)');
       } else {
@@ -641,7 +723,6 @@ function resolveStateFromEvidence({
       }
     }
   }
-  if (deferredNote) needsUser.push(`보류: ${deferredNote}`);
 
   // Determine if open units still have non-deploy open work
   const hasActiveImplWork = openTasks.length > 0 || openUnits.some(u => {
@@ -751,13 +832,28 @@ function buildProjectStatus({ db, repoRoot, room, installedVersion = null, filte
     } catch { return 0; }
   })();
 
+  // Pre-compute feature-specific files unique to a single plan (exclude files shared by multiple plans like meeting-participants-test.cjs)
+  const filePlanFreq = new Map();
+  for (const p of planSpecs) {
+    const stems = new Set((p.testRefs || []).flatMap(f => [f.toLowerCase(), f.toLowerCase().replace(/-test\.(?:cjs|mjs)$/, '.cjs')]));
+    for (const s of stems) {
+      if (!SHARED_GENERIC_FILES.has(s)) filePlanFreq.set(s, (filePlanFreq.get(s) || 0) + 1);
+    }
+  }
+
   // 1. Build items for each plan in docs/improvement-priorities.md (long-term rooms or when plan docs exist)
   if (ctx.horizon !== 'short' && planSpecs.length) {
     for (const plan of planSpecs) {
       const planTitleTokens = tokenize(plan.title);
+      const planExpandedTokens = expandPlanTokens(plan);
+      const uniquePlanFiles = new Set(
+        (plan.testRefs || []).flatMap(f => [f.toLowerCase(), f.toLowerCase().replace(/-test\.(?:cjs|mjs)$/, '.cjs')])
+          .filter(s => !SHARED_GENERIC_FILES.has(s) && filePlanFreq.get(s) === 1)
+      );
       const explicitUnits = new Map(); // seq -> unit
       const matchedChecklist = [];
-      const commits = [];
+      const commits = [];            // ONLY directly linked commits (used for firstVersion & state)
+      const estimatedCommits = [];   // Unit-shared commits kept separate (excluded from firstVersion & state)
       const tests = [...plan.testRefs];
       const docs = [...plan.docRefs];
       const requests = [...plan.seqRefs];
@@ -792,16 +888,14 @@ function buildProjectStatus({ db, repoRoot, room, installedVersion = null, filte
         matchedChecklist.push(item);
         const evCommits = extractCommitShas(item.evidence, gitIndex);
         const multiRanks = extractPlanRankRefs(item.text);
-        if (multiRanks.length >= 4 && evCommits.length > 1) {
-          const evText = String(item.evidence || '');
-          const filtered = evCommits.filter(sha => {
-            const c = gitIndex.byShort.get(sha);
-            // Check both git commit subject and any inline Korean note right after "sha(...)" in evidence
-            const inlineMatch = evText.match(new RegExp(sha + '\\s*\\(([^)]+)\\)', 'i'));
-            const combined = (c?.subject || '') + ' ' + (inlineMatch?.[1] || '');
-            return overlapScore(planTitleTokens, tokenize(combined)) >= 1;
-          });
-          commits.push(...filtered);
+        if (multiRanks.length >= 4 || evCommits.length > 2) {
+          for (const sha of evCommits) {
+            if (isDirectCommitForPlan(sha, plan, planTitleTokens, planExpandedTokens, item.evidence, gitIndex, uniquePlanFiles, 1)) {
+              commits.push(sha);
+            } else {
+              estimatedCommits.push(sha);
+            }
+          }
         } else {
           commits.push(...evCommits);
         }
@@ -811,33 +905,75 @@ function buildProjectStatus({ db, repoRoot, room, installedVersion = null, filte
         if (item.by && ctx.membersById.has(item.by)) fallbackOwners.push(ctx.membersById.get(item.by));
       }
 
-      // 1c. Match newer post-plan room work_units (e.g. #8155, #8199, #8196) via strong title/checklist token overlap
-      // Never pull pre-plan ancient units via loose keyword matching when an explicit post-plan mapping already exists.
+      // 1c. Match newer post-plan room work_units (e.g. #8155, #8199, #8196) via plan-specific checklist items or direct commit match.
+      // Never spill unrelated commits or unverified flags from an umbrella unit (#8000, #8072) onto this plan!
       for (const u of ctx.units) {
         if (explicitUnits.has(u.seq)) continue;
         if (planHeaderSeq && u.seq <= planHeaderSeq) continue;
         const msg = ctx.publicMsgBySeq.get(u.seq);
         if (!msg) continue;
         const bodyClean = String(msg.body || '').replace(/\s+/g, ' ').trim();
-        // Skip pure Q&A / report-only requests (all checklist items start with 조사:/답변:) from polluting implementation plans
-        if (u.checklist.length && u.checklist.every(it => /^(?:조사|답변)\s*[:：]/.test(String(it.text || '').trim()))) continue;
-        const bodyTokens = tokenize(bodyClean);
-        const titleHit = bodyClean.length >= 16 ? overlapScore(planTitleTokens, bodyTokens) : 0;
-        const matchingItems = u.checklist.filter(it => !/^(?:조사|답변)\s*[:：]/.test(String(it.text || '').trim()) && overlapScore(planTitleTokens, tokenize(it.text)) >= 2);
-        if (titleHit >= 2 || matchingItems.length > 0) {
-          if (confidence === 'unknown') confidence = 'estimated';
-          explicitUnits.set(u.seq, u);
-          for (const it of (matchingItems.length ? matchingItems : u.checklist)) {
-            if (matchingItems.length || overlapScore(planTitleTokens, tokenize(it.text + ' ' + (it.evidence || ''))) >= 2) {
-              matchedChecklist.push(it);
-              commits.push(...extractCommitShas(it.evidence, gitIndex));
-              tests.push(...extractTestFiles(it.evidence));
+        if (u.checklist.length && u.checklist.every(it => META_CHECKLIST_RE.test(String(it.text || '').trim()))) continue;
+        const implItems = u.checklist.filter(it => !META_CHECKLIST_RE.test(String(it.text || '').trim()));
+        const matchingItems = implItems.filter(it => overlapScore(planTitleTokens, tokenize(it.text)) >= 2);
+        const bodyHit = bodyClean.length >= 16 && overlapScore(planTitleTokens, tokenize(bodyClean)) >= 2;
+
+        // Also check if any commit explicitly tagged with #u.seq directly matches this plan (e.g. #8199 97b78de -> p4)
+        const directUnitCommits = (gitIndex.commitsBySeq.get(u.seq) || [])
+          .filter(c => isDirectCommitForPlan(c.short, plan, planTitleTokens, planExpandedTokens, '', gitIndex, uniquePlanFiles))
+          .map(c => c.short);
+        // Check commits inside implItems evidence ONLY when that commit directly matches this plan via unique file or strong subject overlap (>= 2 Korean/English tokens)
+        const directEvCommits = [];
+        for (const it of implItems) {
+          for (const sha of extractCommitShas(it.evidence, gitIndex)) {
+            const c = gitIndex.byShort.get(sha);
+            if (!c) continue;
+            const fileHit = Array.isArray(c.files) && c.files.some(f => uniquePlanFiles.has(path.basename(f).toLowerCase()));
+            const subjStrong = overlapScore(planTitleTokens, tokenize(c.subject)) >= 2;
+            if (fileHit || subjStrong) {
+              directEvCommits.push({ sha, item: it });
             }
           }
-          for (const c of (gitIndex.commitsBySeq.get(u.seq) || [])) {
-            if (overlapScore(planTitleTokens, tokenize(c.subject)) >= 1) commits.push(c.short);
+        }
+
+        if (!matchingItems.length && !bodyHit && !directUnitCommits.length && !directEvCommits.length) continue;
+
+        let addedDirectCommit = false;
+        for (const sha of directUnitCommits) {
+          commits.push(sha);
+          addedDirectCommit = true;
+        }
+        for (const { sha, item } of directEvCommits) {
+          commits.push(sha);
+          if (!matchedChecklist.includes(item)) matchedChecklist.push(item);
+          addedDirectCommit = true;
+        }
+        for (const it of matchingItems) {
+          const evCommits = extractCommitShas(it.evidence, gitIndex);
+          const multiTopic = isMultiTopicChecklistItem(it);
+          let itemMatchedAnyCommit = false;
+          for (const sha of evCommits) {
+            if (isDirectCommitForPlan(sha, plan, planTitleTokens, planExpandedTokens, it.evidence, gitIndex, uniquePlanFiles)) {
+              commits.push(sha);
+              addedDirectCommit = true;
+              itemMatchedAnyCommit = true;
+            } else {
+              estimatedCommits.push(sha);
+            }
           }
-          if (u.checklist.length <= 2) commits.push(...extractCommitShas(u.closing, gitIndex));
+          if (!multiTopic && (itemMatchedAnyCommit || !evCommits.length)) {
+            if (!matchedChecklist.includes(it)) matchedChecklist.push(it);
+            if (itemMatchedAnyCommit) tests.push(...extractTestFiles(it.evidence));
+          } else if (multiTopic && itemMatchedAnyCommit && !matchedChecklist.includes(it)) {
+            matchedChecklist.push(it);
+          }
+        }
+
+        // Only link this unit if it actually contributed direct commits or non-multi-topic matching checklist items
+        if (addedDirectCommit || matchingItems.some(it => !isMultiTopicChecklistItem(it)) || bodyHit) {
+          explicitUnits.set(u.seq, u);
+          if (addedDirectCommit) confidence = 'linked';
+          else if (confidence === 'unknown') confidence = 'estimated';
         }
       }
 
@@ -889,6 +1025,7 @@ function buildProjectStatus({ db, repoRoot, room, installedVersion = null, filte
 
       // 1f. Match verification_cache entries by commit SHA
       const cleanCommits = uniqueSorted(commits);
+      const cleanEstCommits = uniqueSorted(estimatedCommits).filter(sha => !cleanCommits.includes(sha));
       for (const sha of cleanCommits) {
         for (const v of (ctx.verifyByCommit.get(sha) || [])) {
           if (v.test_file) tests.push(v.test_file);
@@ -935,6 +1072,7 @@ function buildProjectStatus({ db, repoRoot, room, installedVersion = null, filte
           units: uniqueSorted(linkedUnitsArr.map(u => u.seq), true),
           tasks: uniqueSorted(tasks.map(t => t.id), true),
           commits: cleanCommits,
+          ...(cleanEstCommits.length ? { estimatedCommits: cleanEstCommits } : {}),
           tests: uniqueSorted(tests),
           docs: uniqueSorted(docs)
         }
@@ -950,6 +1088,7 @@ function buildProjectStatus({ db, repoRoot, room, installedVersion = null, filte
     if (u.seq === 8048) return false; // already expanded into #p1..#p17
     if (minRecentSeq && u.seq <= minRecentSeq) return false; // ancient pre-plan units belong to #144 status_board stale list
     if (!u.closed_at) return true;
+    if (u.review?.state === 'no_verdict' || u.review?.state === 'rejected' || u.review?.state === 'rejected_final') return true;
     // Skip pure read-only Q&A/report units (e.g. "진행상황 말해줘") from feature ledger
     if (u.checklist.length && u.checklist.every(i => /^(?:조사|답변|보고|질문)\s*[:：]/.test(String(i.text || '').trim()))) return false;
     const msgBody = String(ctx.publicMsgBySeq.get(u.seq)?.body || '').trim();
@@ -1094,14 +1233,28 @@ function buildProjectStatus({ db, repoRoot, room, installedVersion = null, filte
     }
   }
 
-  // Compute overall summary across all items before filter/itemId narrowing
+  // Compute overall summary across all items before filter/itemId narrowing.
+  // Deduplicate user-actionable items so one shared review/unverified issue is never counted multiple times.
+  const distinctUserActions = new Set();
+  for (const q of ctx.openQuestions) distinctUserActions.add('question:' + q.id);
+  for (const it of allItems) {
+    if (it.needsUser.length) {
+      for (const note of it.needsUser) {
+        const revSeq = note.match(/^#(\d+)\s+교차\s*검토/);
+        if (revSeq) distinctUserActions.add('review:' + revSeq[1]);
+        else distinctUserActions.add('item:' + it.id);
+      }
+    } else if (it.state === 'unverified') {
+      distinctUserActions.add('item:' + it.id);
+    }
+  }
   const summary = {
     plans: allItems.length,
     done: allItems.filter(i => i.state === 'done').length,
     inProgress: allItems.filter(i => i.state === 'in_progress').length,
     pendingDeploy: allItems.filter(i => i.state === 'pending_deploy').length,
     remaining: allItems.filter(i => i.state !== 'done').length,
-    needsUser: allItems.filter(i => i.needsUser.length > 0 || i.state === 'unverified').length + ctx.openQuestions.length,
+    needsUser: distinctUserActions.size,
     stalled: allItems.filter(i => i.stalled).length,
     unverified: allItems.filter(i => i.state === 'unverified').length,
     installedVersion: normInstalled,

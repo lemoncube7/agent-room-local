@@ -81,6 +81,18 @@ addUnit(roomA, 8199, '오퍼스, 왜 자동순위모델이 직전 에이전트�
   { text: '코딩: 지명 없고 맥락 약하면 직전 화자 유지', state: 'done', owner: 'm-opus', evidence: '97b78de judge-ephemeral-test 통과' }
 ], '원인 조사 및 97b78de 수정 완료', now, { state: 'no_verdict', reviewerName: '네온 4', author: 'm-opus' });
 
+// Seed #8000 (decision-recording item + unrelated 1.0.145 commits) and #8072 (umbrella stage-6 unit with no_verdict)
+// to verify their commits/no_verdict/unverified NEVER spill onto p13 or other plans!
+addUnit(roomA, 8000, '질문 UI, 주기적 업데이트, 세션 승인, 결정 기록', [
+  { text: '결정 반영: 회의 독립 의견 후 이견 토론, 방 생성 시 단기/장기 선택, 중단 진단', state: 'done', owner: 'm-opus', evidence: 'd2f142d 08-decisions.md 기록' },
+  { text: '세션 승인 보완 검증', state: 'done', owner: 'm-neon', evidence: '2b68872·af5c380 session-rotate-test 통과' },
+  { text: '질문 임의 발췌 제거, 폰 경로 확인', state: 'unverified', owner: 'm-opus', evidence: 'd2f142d. 실물 휴대폰 확인 못 함' }
+], 'd2f142d·2b68872·af5c380 v1.0.145 완료', now, { state: 'passed', reviewerName: '오퍼스 5.5', author: 'm-neon' });
+
+addUnit(roomA, 8072, '네가 반중력계가 하던거 받아라.', [
+  { text: '실행 6: AI 자동 배정 결과 확인·회의 독립 의견, 원격 복귀·UI·성능·다중 PC 검증과 코드 분리 재평가', state: 'unverified', owner: 'm-opus', evidence: 'bf1d140(회의 독립 의견), 86fa727(미응답 자동 배정), 4b42ab8(긴 대화 성능·분리 재평가). 실물 휴대폰·두 번째 PC 확인 못 함' }
+], 'bf1d140·86fa727·4b42ab8 완료', now, { state: 'no_verdict', reviewerName: '네온 4', author: 'm-opus' });
+
 // Open handoff task #143 under #8155, and completed #141 (cross-review tag fallback)
 db.prepare('INSERT INTO handoff_tasks VALUES(?,?,?,?,?,?,?,?,?,?,?)')
   .run(141, roomA, '교차 검토 판정 대체 태그 [[REVIEW:]] 구현', 'done', 'm-sonnet', 'm-opus', 'hub.cjs', 'cross-review-test 통과', 7832, '', now);
@@ -126,25 +138,43 @@ for (const pid of ['p9', 'p16']) {
   assert.ok(it, `${pid} must exist`);
   assert.equal(it.state, 'unverified', `${pid} must stay unverified without real device check, got ${it.state}`);
 }
+// #p13 (회의 독립 의견): must link ONLY bf1d140 (NO 86fa727/4b42ab8/d2f142d/2b68872 leak!), firstVersion 1.0.147, done, needsUser []
+const p13 = byId('p13');
+assert.ok(p13, 'p13 must exist');
+assert.deepEqual(p13.sources.commits, ['bf1d140'], `p13 must ONLY have direct commit bf1d140, got ${JSON.stringify(p13.sources.commits)}`);
+assert.equal(p13.firstVersion, '1.0.147', `p13 firstVersion must be 1.0.147, got ${p13.firstVersion}`);
+assert.equal(p13.state, 'done', `p13 must be done (not polluted by #8072 unverified), got ${p13.state}`);
+assert.equal(p13.confidence, 'linked');
+assert.deepEqual(p13.needsUser, [], `p13 must have empty needsUser, got ${JSON.stringify(p13.needsUser)}`);
+
 // #p8 has #141 commit b501f7b (1.0.148 > 1.0.147) -> pending_deploy!
 assert.equal(byId('p8').state, 'pending_deploy', 'p8 with #141 b501f7b ahead of 1.0.147 must be pending_deploy');
-// #p14 has #8155 item 7 commit 23c99a1 (1.0.148 > 1.0.147) -> pending_deploy!
-assert.equal(byId('p14').state, 'pending_deploy', 'p14 with 23c99a1 ahead of 1.0.147 must be pending_deploy');
+// #p6 has #8155 item 4 commit 2719fd5 (context-clip.cjs, 1.0.148 > 1.0.147) -> pending_deploy!
+assert.equal(byId('p6').state, 'pending_deploy', 'p6 with 2719fd5 ahead of 1.0.147 must be pending_deploy');
+// #p15 has ONLY 4b42ab8 (1.0.147) -> done (not polluted by #8072!)
+assert.deepEqual(byId('p15').sources.commits, ['4b42ab8']);
+assert.equal(byId('p15').state, 'done');
 // #8155 has open #143 task -> in_progress
 assert.equal(byId('unit-8155').state, 'in_progress', '#8155 with open task #143 must be in_progress');
 // #8199 has 97b78de (1.0.148 > 1.0.147) + no_verdict -> pending_deploy + needsUser!
 assert.equal(byId('unit-8199').state, 'pending_deploy', '#8199 ahead of 1.0.147 must be pending_deploy');
 assert.ok(byId('unit-8199').needsUser.some(s => s.includes('판정 없음')), '#8199 no_verdict must surface in needsUser');
 
+// Deduplicated needsUser: #8072 no_verdict must NOT be duplicated across p4/p13/p14/p15/p16!
+assert.equal(byId('p4').needsUser.length, 0);
+assert.equal(byId('p14').needsUser.length, 0);
+assert.ok(byId('unit-8072').needsUser.some(s => s.includes('#8072 교차 검토 판정 없음')));
+assert.ok(status147.summary.needsUser <= 8, `deduplicated needsUser must stay compact, got ${status147.summary.needsUser}`);
+
 // Close #143 -> now #8155 has only deploy item open + ahead commits -> pending_deploy!
 db.prepare("UPDATE handoff_tasks SET status='done' WHERE id=143").run();
 const status147After143 = buildProjectStatus({ db, repoRoot: __dirname, room: roomA, installedVersion: '1.0.147' });
 assert.equal(status147After143.items.find(i => i.id === 'unit-8155').state, 'pending_deploy', '#8155 after #143 done should be pending_deploy on 1.0.147');
 
-// Once installedVersion is 1.0.148 -> p8 and p14 flip from pending_deploy to done!
+// Once installedVersion is 1.0.148 -> p6 and p8 flip from pending_deploy to done!
 const status148 = buildProjectStatus({ db, repoRoot: __dirname, room: roomA, installedVersion: '1.0.148' });
+assert.equal(status148.items.find(i => i.id === 'p6').state, 'done', 'p6 becomes done once 1.0.148 is installed');
 assert.equal(status148.items.find(i => i.id === 'p8').state, 'done', 'p8 becomes done once 1.0.148 is installed');
-assert.equal(status148.items.find(i => i.id === 'p14').state, 'done', 'p14 becomes done once 1.0.148 is installed');
 
 // Room isolation & private DM check
 const serializedA = JSON.stringify(status147);
@@ -233,6 +263,48 @@ try {
   assert.equal(p2.devVersion, '1.0.2');
   assert.equal(p3.state, 'not_started', 'unlinked plan must NEVER be marked done');
   assert.equal(p3.confidence, 'unknown', 'unlinked plan must be unknown confidence');
+  // 4b. Multi-plan umbrella unit MUST NOT spill commits or versions across unrelated plans!
+  fs.writeFileSync(path.join(tmpRepo, 'docs', 'improvement-priorities.md'), [
+    '# 계획',
+    '<a id="p1"></a>',
+    '### 1. 알파 기능 구현',
+    '**내용과 이유** 알파 기능',
+    '<a id="p2"></a>',
+    '### 2. 베타 미배포 기능',
+    '**내용과 이유** 베타 기능',
+    '<a id="p3"></a>',
+    '### 3. 감마 미착수 기능',
+    '**내용과 이유** 아직 아무 작업 없음',
+    '<a id="p4"></a>',
+    '### 4. 델타 독립 기능',
+    '**내용과 이유** 델타 기능'
+  ].join('\n'));
+  fs.writeFileSync(path.join(tmpRepo, 'delta.txt'), 'delta');
+  git('add', '.');
+  git('commit', '-qm', 'feat: 델타 독립 기능 추가');
+  const shaDelta = git('rev-parse', '--short=7', 'HEAD');
+  const db3 = new DatabaseSync(':memory:');
+  createSchema(db3);
+  db3.prepare('INSERT INTO rooms VALUES(?,?,?)').run('r3', 'umbrella', 'long');
+  db3.prepare('INSERT INTO messages(seq,room,author,body,created,recipient,retracted) VALUES(?,?,?,?,?,NULL,0)')
+    .run(30, 'r3', 'human:r3', '알파·베타·감마·델타 묶음 작업', now);
+  db3.prepare('INSERT INTO work_units(seq,room,kind,checklist,closing,closed_at,created,review) VALUES(?,?,?,?,?,?,?,?)')
+    .run(30, 'r3', 'task', JSON.stringify([
+      { text: '묶음 실행: 알파·베타·델타(1·2·3·4)', state: 'done', evidence: `${shaAlpha}(알파 기능), ${shaBeta}(베타 기능), ${shaDelta}(델타 독립)` }
+    ]), `${shaAlpha} ${shaBeta} ${shaDelta}`, now, now, JSON.stringify({ state: 'no_verdict', reviewerName: '검토자' }));
+  clearLedgerCache();
+  const rUmb = buildProjectStatus({ db: db3, repoRoot: tmpRepo, room: 'r3', installedVersion: '1.0.1' });
+  const uP1 = rUmb.items.find(i => i.id === 'p1');
+  const uP2 = rUmb.items.find(i => i.id === 'p2');
+  const uP4 = rUmb.items.find(i => i.id === 'p4');
+  assert.deepEqual(uP1.sources.commits, [shaAlpha], 'umbrella unit must keep ONLY shaAlpha on p1');
+  assert.equal(uP1.firstVersion, '1.0.1');
+  assert.equal(uP1.state, 'done', 'p1 must NOT turn pending_deploy from sibling shaBeta/shaDelta');
+  assert.deepEqual(uP2.sources.commits, [shaBeta], 'umbrella unit must keep ONLY shaBeta on p2');
+  assert.equal(uP2.state, 'pending_deploy');
+  assert.deepEqual(uP4.sources.commits, [shaDelta], 'umbrella unit must keep ONLY shaDelta on p4');
+  assert.ok((uP1.sources.estimatedCommits || []).includes(shaBeta), 'sibling commits go to estimatedCommits, excluded from state/firstVersion');
+  db3.close();
   db2.close();
 } finally {
   removeTempRoot(tmpRepo);
