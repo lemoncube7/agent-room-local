@@ -1156,6 +1156,29 @@ function showRequestTimeline(seq){
 }
 // @arch 06#전체-현황
 // 전체 현황: 방의 요청별 한 줄 표. 줄을 누르면 그 요청 메시지로 가고, 오래 움직임이 없는 열린 작업은 사용자가 골라서만 정리한다.
+const PLAN_STATE={done:'완료',pending_deploy:'배포 대기',in_progress:'진행',unverified:'미확인',not_started:'시작 전'};
+function planRowText(p){return '['+p.id+'] '+p.title+' · '+(PLAN_STATE[p.state]||p.state)+(p.confidence==='estimated'?' [추정]':p.confidence==='unknown'?' [미확인]':'')+(p.firstVersion?' · v'+p.firstVersion:p.devVersion?' · 개발 v'+p.devVersion:'')+(p.owner?' · '+p.owner:'');}
+// 계획별 목록: 줄을 열면 원문(목적)과 근거(요청·결정·커밋·시험·문서)가 나오고, 요청 번호를 누르면 그 메시지로 이동한다. 추정·미확인 연결은 그대로 표시한다.
+function planListNode(plans,onJump){
+ const wrap=el('div','');wrap.style.cssText='display:grid;gap:4px';
+ for(const p of plans){
+  const d=document.createElement('details');d.style.cssText='border:1px solid var(--line);border-radius:8px;padding:4px 8px';
+  d.append(el('summary',planRowText(p)));
+  const body=el('div','');body.style.cssText='display:grid;gap:3px;font-size:12.5px;padding:4px 0';
+  if(p.purpose)body.append(el('div',p.purpose));
+  if(p.needsUser)body.append(el('div','⚠ 사용자 확인 필요'));
+  if(p.stalled)body.append(el('div','멈춤'));
+  const s=p.sources||{};
+  if(s.requests?.length){const line=el('div','요청: ');for(const seq of s.requests){const b=el('button','#'+seq);b.type='button';b.style.marginRight='4px';b.onclick=()=>onJump(seq);line.append(b);}body.append(line);}
+  if(s.decisions?.length)body.append(el('div','결정: '+s.decisions.join(' · ')));
+  if(s.commits?.length)body.append(el('div','커밋: '+s.commits.join(', ')));
+  if(s.estimatedCommits?.length)body.append(el('div','커밋(추정): '+s.estimatedCommits.join(', ')));
+  if(s.tests?.length)body.append(el('div','시험: '+s.tests.join(', ')));
+  if(s.docs?.length)body.append(el('div','문서: '+s.docs.join(', ')));
+  d.append(body);wrap.append(d);
+ }
+ return wrap;
+}
 const STATUS_BOARD_FILTERS=[['all','전체'],['running','진행 중'],['needsUser','사용자 확인 필요'],['unverified','미확인'],['done','끝남']];
 function showStatusBoard(room){
  if(!room){alert('방을 먼저 고르세요.');return;}
@@ -1169,6 +1192,7 @@ function showStatusBoard(room){
    if(p){
     const proj=el('div','계획 '+p.plans+' · 완료 '+p.done+' · 진행 '+p.inProgress+' · 배포 대기 '+p.pendingDeploy+' · 확인 필요 '+p.needsUser+' · 멈춤 '+p.stalled+' · 설치 '+(p.installedVersion||'미확인')+' / 개발 '+(p.devVersion||'미확인'));
     proj.style.cssText='font-size:12.5px;color:var(--muted)';nodes.push(proj);
+    if(data.project?.items?.length)nodes.push(planListNode(data.project.items,seq=>{document.querySelector('dialog[open]')?.close();focusMessage(seq);}));
    }
    const bar=el('div','');bar.style.cssText='display:flex;gap:6px;flex-wrap:wrap';
    for(const [key,label] of STATUS_BOARD_FILTERS){

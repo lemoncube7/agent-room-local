@@ -153,6 +153,12 @@ async function main(){
     const key=fs.readFileSync(path.join(root,'local/room-tool-key'),'utf8').trim();
     const turn=agent+'.'+require('node:crypto').createHmac('sha256',key).update(agent).digest('hex').slice(0,40);
     const tool=async args=>(await fetch(config.url+'/tool',{method:'POST',headers:{Authorization:'Bearer '+config.token,'Content-Type':'application/json'},body:JSON.stringify({action:'room_tool',turn,name:'project_status',args})})).json();
+    const plan=after.project.items.find(i=>i.id==='p1');
+    assert(plan&&plan.sources.requests.includes(9001)&&/현황판/.test(plan.title)&&plan.purpose,'PC 계획별 목록에 근거(요청·목적)가 실린다: '+JSON.stringify(plan));
+    const phonePlan=(await ctl({action:'status_board',room,compact:true})).data.project.items.find(i=>i.id==='p1');
+    assert(phonePlan&&phonePlan.sources.requests.includes(9001)&&!('purpose' in JSON.parse(JSON.stringify(phonePlan))&&phonePlan.purpose),'휴대폰 축소본에도 계획별 근거가 실린다(목적 원문은 뺌)');
+    assert(!after.project.items.some(i=>String(i.id).startsWith('unit-')),'요청 줄(unit-…)은 계획 목록에 넣지 않는다');
+    for(const f of ['index.html','remote-site/page.html'])assert(/function planListNode/.test(fs.readFileSync(path.join(root,f),'utf8'))&&/planRowText/.test(fs.readFileSync(path.join(root,f),'utf8')),f+' draws the plan list');
     const brief=await tool({});
     assert.equal(brief.ok,true,JSON.stringify(brief));assert(/전체 현황/.test(brief.text)&&/현황판 만들기/.test(brief.text),brief.text);
     assert(brief.summary.plans>=1);

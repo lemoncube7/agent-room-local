@@ -2509,19 +2509,28 @@ function projectStatusFor(room,{filter='all',item=null}={}){
 }
 const compactBoardCache=new Map();
 // 휴대폰으로 보내는 축소본. 계산이 무거울 수 있어 방마다 10초 캐시한다.
+// 계획별 목록(요청 단위 줄 'unit-…'은 제외). 선택한 계획의 근거(요청·결정·커밋·시험·문서)를 함께 싣는다. 휴대폰용은 더 짧게 자른다.
+function planListFor(project,{max,short}){
+  const cut=(list,n)=>(Array.isArray(list)?list:[]).slice(0,n);
+  return (project?.items||[]).filter(i=>!String(i.id).startsWith('unit-')).slice(0,max).map(i=>({
+    id:i.id,title:String(i.title||'').slice(0,short?60:120),state:i.state,confidence:i.confidence,owner:i.owner||null,firstVersion:i.firstVersion||null,devVersion:i.devVersion||null,
+    purpose:short?undefined:String(i.purpose||'').slice(0,300),needsUser:Boolean(i.needsUser?.length),stalled:Boolean(i.stalled),
+    sources:{requests:cut(i.sources?.requests,short?6:12),decisions:cut(i.sources?.decisions,short?4:8),commits:cut(i.sources?.commits,5),estimatedCommits:cut(i.sources?.estimatedCommits,3),tests:cut(i.sources?.tests,short?4:8),docs:cut(i.sources?.docs,short?3:6)}
+  }));
+}
 function compactStatusBoard(room){
   const hit=compactBoardCache.get(room);
   if(hit&&Date.now()-hit.at<10000)return hit.value;
   const board=statusBoardFor(room,'all');
   const project=projectStatusFor(room);
-  const value={...statusBoardMod.compactBoard(board),project:project?.summary?{summary:project.summary}:null};
+  const value={...statusBoardMod.compactBoard(board),project:project?.summary?{summary:project.summary,items:planListFor(project,{max:25,short:true})}:null};
   compactBoardCache.set(room,{at:Date.now(),value});
   return value;
 }
 function statusBoardPayload(room,filter){
   const board=statusBoardFor(room,filter);
   const project=projectStatusFor(room);
-  return {...board,project:project?.summary?{summary:project.summary,items:(project.items||[]).slice(0,40).map(({id,title,state,confidence,owner,firstVersion,devVersion})=>({id,title,state,confidence,owner:owner||null,firstVersion:firstVersion||null,devVersion:devVersion||null}))}:null};
+  return {...board,project:project?.summary?{summary:project.summary,items:planListFor(project,{max:40,short:false})}:null};
 }
 // 사용자가 고른 오래된 열린 작업만 닫는다. 자동으로 닫는 곳은 없다.
 function cleanupStaleUnits(room,picks){

@@ -2062,6 +2062,27 @@ function openRemoteAddAgent(){
 }
 document.querySelector('#remote-add-agent')?.addEventListener('click',openRemoteAddAgent);
 // 전체 현황: 허브가 올린 축소본(statusBoards)을 그대로 보여 준다. 오래된 열린 작업 정리는 사용자가 고른 것만 PC에 보낸다.
+const PLAN_STATE={done:'완료',pending_deploy:'배포 대기',in_progress:'진행',unverified:'미확인',not_started:'시작 전'};
+function planRowText(p){return '['+p.id+'] '+p.title+' · '+(PLAN_STATE[p.state]||p.state)+(p.confidence==='estimated'?' [추정]':p.confidence==='unknown'?' [미확인]':'')+(p.firstVersion?' · v'+p.firstVersion:p.devVersion?' · 개발 v'+p.devVersion:'')+(p.owner?' · '+p.owner:'');}
+function planListNode(plans){
+ const wrap=el('div','');wrap.style.cssText='display:grid;gap:4px;margin:6px 0';
+ for(const p of plans){
+  const d=document.createElement('details');d.style.cssText='border:1px solid var(--line);border-radius:8px;padding:4px 8px';
+  d.append(el('summary',planRowText(p)));
+  const body=el('div','');body.style.cssText='display:grid;gap:3px;font-size:12px;padding:4px 0';
+  if(p.needsUser)body.append(el('div','⚠ 사용자 확인 필요'));
+  if(p.stalled)body.append(el('div','멈춤'));
+  const s=p.sources||{};
+  if(s.requests?.length)body.append(el('div','요청: '+s.requests.map(n=>'#'+n).join(' ')));
+  if(s.decisions?.length)body.append(el('div','결정: '+s.decisions.join(' · ')));
+  if(s.commits?.length)body.append(el('div','커밋: '+s.commits.join(', ')));
+  if(s.estimatedCommits?.length)body.append(el('div','커밋(추정): '+s.estimatedCommits.join(', ')));
+  if(s.tests?.length)body.append(el('div','시험: '+s.tests.join(', ')));
+  if(s.docs?.length)body.append(el('div','문서: '+s.docs.join(', ')));
+  d.append(body);wrap.append(d);
+ }
+ return wrap;
+}
 const BOARD_FILTERS=[['all','전체'],['running','진행 중'],['needsUser','사용자 확인 필요'],['unverified','미확인'],['done','끝남']];
 function openRemoteBoard(){
  const board=(Array.isArray(lastSnap?.statusBoards)?lastSnap.statusBoards:[]).find(b=>b.room===selected);
@@ -2075,7 +2096,7 @@ function openRemoteBoard(){
   const t=board.totals||{},p=board.project?.summary||null;
   const nodes=[head,el('div','진행 중 '+t.running+' · 사용자 확인 필요 '+t.needsUser+' · 미확인 '+t.unverified+' · 설치된 버전 '+(t.installedVersion||'-'))];
   nodes[1].style.cssText='font-weight:600;margin-top:8px';
-  if(p){const pr=el('div','계획 '+p.plans+' · 완료 '+p.done+' · 진행 '+p.inProgress+' · 배포 대기 '+p.pendingDeploy+' · 확인 필요 '+p.needsUser+' · 멈춤 '+p.stalled);pr.style.cssText='font-size:12px;color:var(--muted)';nodes.push(pr);}
+  if(p){const pr=el('div','계획 '+p.plans+' · 완료 '+p.done+' · 진행 '+p.inProgress+' · 배포 대기 '+p.pendingDeploy+' · 확인 필요 '+p.needsUser+' · 멈춤 '+p.stalled);pr.style.cssText='font-size:12px;color:var(--muted)';nodes.push(pr);if(board.project?.items?.length)nodes.push(planListNode(board.project.items));}
   const bar=el('div','');bar.className='bar';
   for(const [key,label] of BOARD_FILTERS){const b=el('button',label);b.type='button';b.setAttribute('aria-pressed',String(!cleanup&&filter===key));b.onclick=()=>{filter=key;cleanup=false;render();};bar.append(b);}
   nodes.push(bar);
