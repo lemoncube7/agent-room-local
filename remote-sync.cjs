@@ -32,7 +32,7 @@ function buildRelayBatch(messages,body){
   if(bytes>=MAX_RELAY_BYTES)throw Error('The remote agent state is too large to sync.');
   for(const message of messages.slice(0,35)){
     if(!message.recipient){
-      const event={room:message.room,seq:message.seq,name:message.name,text:message.body.slice(0,30000),created:message.created};
+      const event={room:message.room,seq:message.seq,name:message.name,...(message.author==='human:'+message.room?{own:true}:{}),text:message.body.slice(0,30000),created:message.created};
       if(message.request?.startsWith("remote:"))event.commandId=message.request.slice(7);
       if(message.remote_source)event.remoteSource=message.remote_source;
       if(typeof message.shareText==='string'){event.shareText=clipSharePreservingTail(message.shareText,30000);event.shareName=message.shareName;}
@@ -122,6 +122,7 @@ async function main(){
         deliveries,
         deliveryHistory:(state.deliveryHistory||[]).filter(h=>state.messages.some(m=>m.seq===h.seq&&allowed.has(m.room)&&!m.recipient&&!m.retracted&&m.seq>selection.find(x=>x.room===m.room).since)),
         desktops:state.mesh?.enabled&&allowed.has(state.mesh.room)?{room:state.mesh.room,host:state.mesh.hostNodeId,tasks:(state.tasks||[]).filter(t=>t.room===state.mesh.room&&t.status!=='done').slice(0,40).map(({id,title,next,owner_node,status,revision})=>({id,title,next,owner_node,status,revision})),nodes:state.mesh.nodes.map(({node_id,label,last_seen,report})=>({node_id,label,last_seen,report}))}:null,
+        userLabel:state.appSettings?.userLabel||'사용자',
         limits:state.limits||{},
         serviceStatus:state.serviceStatus||{},
         quotaNotices:(state.quotaNotices||[]).filter(n=>(n.rooms||[n.room]).some(room=>allowed.has(room))),

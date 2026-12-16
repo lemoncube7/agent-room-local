@@ -599,7 +599,7 @@ function reconcileSentWatch(events,results){
 restoreSentWatch();
 function el(tag,text){const e=document.createElement(tag);e.textContent=text;return e;}
 function agentCls(name,provider){
- if(name==='나')return 'own';
+ if(name==='나'||name==='사용자'||(lastSnap?.userLabel&&name===lastSnap.userLabel))return 'own';
  if(provider==='agy'||/^(agy|antigravity)/i.test(name||'')||name?.includes('수소'))return 'agy';
  if(provider==='codex'||/^(codex|gpt|chatgpt|sol)\b/i.test(name||'')||name?.includes('솔'))return 'codex';
  if(provider==='claude'||/^(claude|opus|sonnet|haiku)/i.test(name||'')||name?.includes('오푸스'))return 'claude';

@@ -38,6 +38,7 @@
 | 전체 대화 | — | 공개 메시지(`recipient IS NULL`) | `공용 대화` |
 | 연결된 기기 (직접 연결 기기 목록 · 연결 끊기) | — | `remote_devices` · `list_remote_devices` · `revoke_remote_device` | `접속 기기` · `세션 목록` |
 | 전체 현황 (요청별 한 줄 현황판 · 오래된 열린 작업 정리) | — | `status_board` · `cleanup_stale_units` · `project_status` · `status-board.cjs` | `대시보드` · `현황판` · `청소` |
+| 내 호칭 (사용자가 불리는 이름, 기본 사용자) | — | `userLabel` · `applyUserLabel` | `나로 고정` |
 | 진행 중 · 백그라운드 작업 (배포·긴 시험을 기다리는 중) | — | `[[WAIT:JOB …]]` · `waitJob` · `jobWaitStatus` | `백그라운드 중` |
 | 승인 요청 · 승인 기록 | — | `approvals` · `approvals.log` | `허용 요청` · `권한 승인 로그` |
 | 현황 | — | 대시보드 | `현황 대시보드` |

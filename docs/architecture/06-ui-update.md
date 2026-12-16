@@ -281,3 +281,8 @@ PC 화면을 연 뒤 5초에 확인하고 이후 15분 간격과 화면 복귀 �
 - **시험:** `status-board-test.cjs`, `room-mcp-test.cjs`(도구 목록).
 - **백그라운드 작업 표시:** 에이전트가 `[[WAIT:JOB …]]`로 배포·긴 시험을 기다리는 중이면 에이전트 카드(PC·휴대폰)와 전체 현황 줄에 "진행 중 · 설명 (마지막 활동 n분 전)"으로 보이고 진행 중 색을 쓴다. 전체 현황에서는 멈춤이어야 할 줄이 진행 중으로 바뀐다(`buildStatusBoard`의 `backgroundJobs`). 일반 대기는 "대기: 이유". 원리와 감시 규칙은 03 "백그라운드 작업 대기".
 - **임시 활성화 · 사용자 잠금 UI (`index.html`, `remote-site/page.html`, `remote-sync.cjs`, `remote-site/handler.mjs`):** PC와 원격 에이전트 카드에 잠금 토글(`🔒`/`🔓`, `lock_agent`)과 상태 배지/문구(`🔒 사용자 잠금`, `일시정지됨`, `⏰ 임시 활성 (mode · reason)`)를 표시하고, PC 앱 설정(`#app-settings-dialog`)에 `allowPersistentAgentWake`(`지속 활성화(wake) 허용`) 토글을 추가했다. 원격 사이트 버전은 `1.0.52`(`remote-site/release.json`).
+
+## 사용자 호칭
+- 앱 설정 `userLabel`(기본 "사용자", 12자까지, 대괄호·따옴표·꺾쇠는 제거, 비우면 기본값). 이전에는 "나"로 고정돼 있었다. 이 앱을 여러 사람이 쓸 수 있어서 바꿀 수 있게 했다(사용자 요청 #8438).
+- 적용: 방의 사용자 멤버 이름(`applyUserLabel`이 시작할 때와 설정을 바꿀 때 `human:<방>` 멤버 이름을 맞춘다), 에이전트 지침의 사용자 호칭, 협업 작업 마무리 멘션(`@호칭`), PC 화면 이름 표시(`userLabelNow()`), 휴대폰은 스냅샷 `userLabel`과 메시지의 `own` 표시로 내 메시지를 가른다(`remote-sync.cjs`·`/api/room/direct`). 설정 화면의 "내 호칭"에서 바꾼다.
+- 이름으로 내 메시지를 가르던 곳은 이전 이름("나")도 같이 받는다. 시험: `user-label-test.cjs`.

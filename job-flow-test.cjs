@@ -165,7 +165,7 @@ async function main(){
       const done=await until(async()=>{const job=await jobOf(seq);return job?.status==='done'&&job;},'job done');
       assert.equal(summaries(seq).length,1);
       assert.equal(done.summarySeq,summaries(seq)[0].seq);
-      assert.match(summaries(seq)[0].body.split('\n')[0],/^@나 /);
+      assert.match(summaries(seq)[0].body.split('\n')[0],/^@사용자 /);
       assert.ok(done.doneAt);
       const writer=()=>all('SELECT member,state FROM deliveries WHERE seq=?',done.summarySeq);
       await until(()=>writer().length===1&&writer()[0].state==='answered','summary writer turn');
