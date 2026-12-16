@@ -9,3 +9,7 @@ assert.match(src,/if\(options\.rank\)claudeArgs\.push\([^)]*'--no-session-persis
 assert.match(app,/thread\/start',\{[^}]*ephemeral:true/,'warm Codex judge threads are ephemeral');
 assert.match(app,/thread\?\.ephemeral!==true\)throw/,'a judge thread that would be saved is refused');
 console.log('Passed: judge and one-shot coordination runs are not saved to Codex or Claude session lists.');
+
+// #8199: 아무도 지명하지 않고 맥락이 약하면 직전에 말한 에이전트가 순위 1 (사용자 규칙, 예산·분산 힌트보다 우선).
+assert.match(fs.readFileSync(path.join(__dirname,'hub.cjs'),'utf8'),/Nobody named \(user rule, highest priority among the defaults below\)[^']*spoke immediately before this message[^']*Budget or cascade hints must not override this default/,'judge keeps the previous speaker for weak-context messages');
+console.log('Passed: judge keeps the immediately preceding agent when nobody is named and context is weak.');
