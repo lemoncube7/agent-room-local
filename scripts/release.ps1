@@ -154,6 +154,8 @@ $files += 'status-board.cjs'
 $files += 'status-board-test.cjs'
 $files += 'wake-agent.cjs'
 $files += 'wake-agent-test.cjs'
+$files += 'test-runner.cjs'
+$files += 'user-label-test.cjs'
 $sourceArchive = Join-Path $stage 'source.tar'
 $files += @(git -C $repo ls-tree -r --name-only $sha -- docs/architecture)
 $files += 'docs/improvement-map.md'
@@ -174,115 +176,76 @@ try {
     Check 'doc sync test'
     node naming-test.cjs
     Check 'screen naming (glossary) test'
-    node smoke-test.cjs
-    Check 'integration test'
-    node flow-regression-test.cjs
-    Check 'flow regression test'
-    node job-flow-test.cjs
-    Check 'collaborative job flow regression test'
-    node context-clip-test.cjs
-    Check 'room context clipping test'
-    node quota-return-test.cjs
-    Check 'quota return briefing test'
-    node agent-host-test.cjs
-    Check 'resident agent host test'
-    node work-unit-test.cjs
-    Check 'work unit checklist test'
-    node room-mcp-test.cjs
-    Check 'room MCP tools test'
-    node live-steer-test.cjs
-    Check 'live message steering test'
-    node setup-check-test.cjs
-    Check 'setup-check (first-run tester) test'
-    node shared-pull-ack-test.cjs
-    Check 'shared room cross-network pull-ack test'
-    node shared-direct-test.cjs
-    Check 'shared direct connection regression test'
-    node shared-tunnel-borrow-test.cjs
-    Check 'shared room tunnel through the hub remote tunnel'
-    node claude-fork-test.cjs
-    Check 'Claude session open in a window is forked'
-    node direct-tunnel-keep-test.cjs
-    Check 'direct tunnel kept across update restart'
-    node hub-resilience-test.cjs
-    Check 'hub survives sleep, busy port and leftover tunnel'
-    node interim-context-test.cjs
-    Check 'finished interim lines leave agent context'
-    node paused-requeue-test.cjs
-    Check 'messages sent while paused are handled on resume'
-    node quota-display-test.cjs
-    Check 'quota display and shared-limit dispatch'
-    node quota-ui-test.cjs
-    Check 'quota wait is not shown as an error'
-    node state-size-test.cjs
-    Check 'state sends only recent finished task cards'
-    node judge-ephemeral-test.cjs
-    Check 'judge runs are not saved to session lists'
-    node shared-delete-test.cjs
-    Check 'shared room deletes while its sync hangs'
-    node cross-review-test.cjs
-    Check 'coding units are cross reviewed by another model family'
-    node broadcast-status-test.cjs
-    Check 'broadcast rooms tell every agent to answer'
-    node window-hide-test.cjs
-    Check 'child processes never flash a console window'
-    node review-question-test.cjs
-    Check 'twice-rejected review asks the user on a card'
-    node state-context-test.cjs
-    Check 'room screen state skips context-only deliveries'
-    node plain-words-test.cjs
-    Check 'plain words option swaps screen terms'
-    node usage-metrics-test.cjs
-    Check 'token usage and strategy metrics'
-    node cascade-strategy-test.cjs
-    Check 'quota-aware cascade escalation'
-    node claude-open-cli-busy-test.cjs
-    Check 'busy Claude session cannot be opened'
-    node collab-recent-context-e2e-test.cjs
-    Check 'recent context and collaborative job completion'
-    node supervise-mode-test.cjs
-    Check 'supervised room structure'
-    node shared-sync-test.cjs
-    Check 'shared sync outbox quarantine test'
-    node model-stats-test.cjs
-    Check 'model stats use the model each turn ran on'
-    node update-report-test.cjs
-    Check 'post-update self check reports one line'
-    node sleep-resume-test.cjs
-    Check 'quota cooldown survives sleep and clock jumps'
-    node cli-failure-retry-test.cjs
-    Check 'CLI failures retried or reported'
-    node unit-resume-test.cjs
-    Check 'stalled work units resume once their room is quiet'
-    node meeting-participants-test.cjs
-    Check 'family-scoped meetings include every named family'
-    node insights-and-recovery-test.cjs
-    Check 'insights and recovery test'
-    node remote-devices-test.cjs
-    Check 'remote devices list and revoke'
-    node effort-control-test.cjs
-    Check 'autonomous effort bounds and auto-revert'
-    node session-rotate-test.cjs
-    Check 'session rotation, self-handoff, and rollback'
-    node question-compose-test.cjs
-    Check 'question collapse, chat-box reply, and periodic update reminder'
-    node important-notice-test.cjs
-    Check 'important notices MCP, tag guards, restart persistence, and remote scope'
-    RunTest 'exec_supervisor vs decision_lead separation and delegate/call_agent rules' 'node role-separation-test.cjs'
-    RunTest 'work unit closing, alternate stall diagnosis, and impact-based cross-review' 'node work-integrity-test.cjs'
-    RunTest 'parallel edit conflict warning and git commit scope guard' 'node git-guard-test.cjs'
-    RunTest 'project horizon, unified arch path, and finished decision filtering' 'node project-horizon-arch-test.cjs'
-    RunTest 'token cache creation, uncached input, tool contribution, and measured/uncollected instrumentation' 'node usage-instrumentation-test.cjs'
-    RunTest 'verification reuse cache and compact handoff summary' 'node verify-cache-test.cjs'
-    RunTest 'prompt dedup, log summarization, full re-read pointers, and tool diagnostics' 'node prompt-optimization-test.cjs'
-    RunTest 'quota pacing, reset-imminent boost, weekly guard, and usage budget settings' 'node usage-budget-test.cjs'
-    RunTest 'simple-query context, model interventions, limits and recommendations' 'node context-efficiency-test.cjs'
-    RunTest 'unanswered assignment is re-assigned once' 'node assignment-recheck-test.cjs'
-    RunTest 'follow-up and pair ping-pong limits suppress contradictory notices' 'node followup-limit-test.cjs'
-    RunTest 'background job wait: alive job is progress not stalled, end wakes once, dead job is stalled, WAIT:JOB parsed' 'node background-job-wait-test.cjs'
-    RunTest 'plan ledger links commits, requests and versions per plan' 'node project-ledger-test.cjs'
-    RunTest 'status board: per-request lines, filters, user-chosen cleanup, remote limits' 'node status-board-test.cjs'
-    RunTest 'paused agent wake, user lock, auto re-pause, and reviewer fallback' 'node wake-agent-test.cjs'
+    # 시험은 test-runner.cjs가 4개씩 동시에 돌린다(전부 임시 폴더·임의 포트라 서로 독립). 실패한 시험은 혼자 한 번 더 돌려 부하 탓인지 가린다.
+    # 부하에 민감한 시험은 --serial로 따로 하나씩 돌린다. 새 시험은 아래 $releaseTests에 더하고 $files에도 넣는다.
+    $releaseTests = @(
+        # 오래 걸리는 시험을 앞에 둔다(시범 실행 기준 145·130·101·58·47·47초). 끝에 혼자 도는 꼬리 시간을 줄인다.
+        'job-flow-test.cjs',
+        'quota-return-test.cjs',
+        'smoke-test.cjs',
+        'flow-regression-test.cjs',
+        'agent-host-test.cjs',
+        'work-unit-test.cjs',
+        'context-clip-test.cjs',
+        'room-mcp-test.cjs',
+        'live-steer-test.cjs',
+        'setup-check-test.cjs',
+        'shared-pull-ack-test.cjs',
+        'shared-direct-test.cjs',
+        'shared-tunnel-borrow-test.cjs',
+        'claude-fork-test.cjs',
+        'direct-tunnel-keep-test.cjs',
+        'hub-resilience-test.cjs',
+        'interim-context-test.cjs',
+        'paused-requeue-test.cjs',
+        'quota-display-test.cjs',
+        'quota-ui-test.cjs',
+        'state-size-test.cjs',
+        'judge-ephemeral-test.cjs',
+        'shared-delete-test.cjs',
+        'cross-review-test.cjs',
+        'broadcast-status-test.cjs',
+        'window-hide-test.cjs',
+        'review-question-test.cjs',
+        'state-context-test.cjs',
+        'plain-words-test.cjs',
+        'usage-metrics-test.cjs',
+        'cascade-strategy-test.cjs',
+        'claude-open-cli-busy-test.cjs',
+        'collab-recent-context-e2e-test.cjs',
+        'supervise-mode-test.cjs',
+        'shared-sync-test.cjs',
+        'model-stats-test.cjs',
+        'update-report-test.cjs',
+        'sleep-resume-test.cjs',
+        'cli-failure-retry-test.cjs',
+        'unit-resume-test.cjs',
+        'meeting-participants-test.cjs',
+        'insights-and-recovery-test.cjs',
+        'remote-devices-test.cjs',
+        'effort-control-test.cjs',
+        'session-rotate-test.cjs',
+        'question-compose-test.cjs',
+        'important-notice-test.cjs',
+        'role-separation-test.cjs',
+        'work-integrity-test.cjs',
+        'git-guard-test.cjs',
+        'project-horizon-arch-test.cjs',
+        'usage-instrumentation-test.cjs',
+        'verify-cache-test.cjs',
+        'prompt-optimization-test.cjs',
+        'usage-budget-test.cjs',
+        'context-efficiency-test.cjs',
+        'assignment-recheck-test.cjs',
+        'followup-limit-test.cjs',
+        'background-job-wait-test.cjs',
+        'project-ledger-test.cjs',
+        'status-board-test.cjs',
+        'wake-agent-test.cjs',
+        'user-label-test.cjs'
+    )
+    $markerTests = 'role-separation-test.cjs,work-integrity-test.cjs,git-guard-test.cjs,project-horizon-arch-test.cjs,usage-instrumentation-test.cjs,verify-cache-test.cjs,prompt-optimization-test.cjs,usage-budget-test.cjs,context-efficiency-test.cjs,assignment-recheck-test.cjs,followup-limit-test.cjs,background-job-wait-test.cjs,project-ledger-test.cjs,status-board-test.cjs,wake-agent-test.cjs'
+    RunTest 'release tests (parallel)' "node test-runner.cjs --jobs 4 --serial session-rotate-test.cjs,role-separation-test.cjs --marker $markerTests $($releaseTests -join ' ')"
     foreach ($script in 'setup.ps1','start.ps1','update.ps1','build-exe.ps1') {
         $tokens = $null
         $parseErrors = $null
