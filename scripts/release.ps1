@@ -161,6 +161,8 @@ $files += 'codex-interim-stream-test.cjs'
 $sourceArchive = Join-Path $stage 'source.tar'
 $files += @(git -C $repo ls-tree -r --name-only $sha -- docs/architecture)
 $files += 'docs/improvement-map.md'
+$files += @(git -C $repo ls-tree -r --name-only $sha -- docs/1.1)
+$files += 'docs/stabilization-1.0.md'
 Check 'list architecture documentation'
 git -C $repo archive --format=tar --output=$sourceArchive $sha -- $files
 Check 'archive committed files'
