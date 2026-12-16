@@ -3294,6 +3294,10 @@ function renderHistory(view,messages,roomChanged){
    const fold=document.createElement('details');fold.className='task-report sup-fold';fold.open=Boolean(prev?.querySelector('.sup-fold')?.open);
    fold.append(el('summary','일꾼 중간 보고 (펼쳐 보기)'),bodyNode);
    card.append(fold);
+   }else if(!m.retracted&&(progressMsg||(/^system:(?:followup|resume|diagnose|recheck|review|cascade|coord):/.test(String(m.author||''))&&!/질문|승인|차단/.test(String(m.body||''))))){
+    const fold=document.createElement('details');fold.className='task-report collab-fold';fold.open=Boolean(prev?.querySelector('.collab-fold')?.open);
+    fold.append(el('summary',(progressMsg?'진행 상황':'협업·시스템 기록')+' · '+m.name+' (펼쳐 보기)'),bodyNode);
+    card.append(fold);
   }else card.append(bodyNode);
   if(asst?.proposals.length)card.append(...assistantProposalCards(m.seq,asst.proposals));
   row.append(card,outside);
@@ -4336,17 +4340,22 @@ byId('compose').onsubmit=async event=>{
  }
  if(!trimmed&&!pendingFiles.length)return;
  button.disabled=true;
+ const sentFiles=pendingFiles.slice();
+ const attachments=sentFiles.map(({name,type,data})=>({name,type,data}));
+ const hasApproved=room&&snapshot?.members?.some(m=>m.room===room&&m.state==='approved');
+ const mentionedIds=hasApproved?roomDmAgents().filter(m=>text.includes('@'+m.name)).map(m=>m.id):[];
+ const dmTo=hasApproved&&dmRoom===room&&mentionedIds.includes(dmTargetId)?dmTargetId:'';
+ if(dmTo&&fallbackMode){button.disabled=false;err('지정 전송은 PC에 직접 연결된 화면에서만 쓸 수 있어요.');return;}
+ // P1-2: clear immediately before await so Korean IME commit, room switch, or quick_start never leaves sent text stuck.
+ if(room===composeRoom){draft.value='';saveRoomDraft(room,'');fitDraft();renderSlashMenu();}
+ else if(readRoomDraft(room)===text)saveRoomDraft(room,'');
+ pendingFiles=[];renderAttachments();
  try{
-  const attachments=pendingFiles.map(({name,type,data})=>({name,type,data}));
-  const hasApproved=room&&snapshot?.members?.some(m=>m.room===room&&m.state==='approved');
-  const mentionedIds=hasApproved?roomDmAgents().filter(m=>text.includes('@'+m.name)).map(m=>m.id):[];
-  const dmTo=hasApproved&&dmRoom===room&&mentionedIds.includes(dmTargetId)?dmTargetId:'';
-  if(dmTo&&fallbackMode){err('지정 전송은 PC에 직접 연결된 화면에서만 쓸 수 있어요.');return;}
   const payload=hasApproved?{action:'user_message',room,text,attachments,...(dmTo?{to:dmTo}:{})}:{action:'quick_start',room:room||undefined,text,attachments};
-  if(await control(payload)){
-   if(room===composeRoom&&draft.value===text){draft.value='';saveRoomDraft(room,'');fitDraft();renderSlashMenu();}
-   else if(readRoomDraft(room)===text)saveRoomDraft(room,'');
-   pendingFiles=[];renderAttachments();
+  if(!(await control(payload))){
+   if(room===composeRoom&&!draft.value){draft.value=text;saveRoomDraft(room,text);fitDraft();renderSlashMenu();}
+   else if(!readRoomDraft(room))saveRoomDraft(room,text);
+   if(sentFiles.length){for(const f of sentFiles)if(!pendingFiles.includes(f))pendingFiles.push(f);renderAttachments();}
   }
  }finally{button.disabled=false;}
 };

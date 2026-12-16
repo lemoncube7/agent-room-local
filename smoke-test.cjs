@@ -330,7 +330,8 @@ async function main(){
   await until(async()=>(await sync()).deliveries.filter(d=>d.seq===silentSeq&&d.state==='no_reply').length===2);
   assert.ok(!(await sync()).messages.some(m=>m.body==='[[AGENT_ROOM_NO_REPLY]]'));
   await rpc('/control',{action:'user_message',room:room.id,to:managed.id,text:'Work tag only'});
-  const workReport=await until(async()=>(await sync()).messages.find(m=>m.body==='작업 예고만 도착했고 실행 결과는 아직 확인되지 않았어요.'));
+  // 작업 예고만 온 턴은 두 번까지 이어가고(AUTO_NUDGE_MAX=2) 세 번째에 안내가 나온다.
+  const workReport=await until(async()=>(await sync()).messages.find(m=>m.body==='작업 예고만 도착했고 실행 결과는 아직 확인되지 않았어요.'),400);
   await until(async()=>(await sync()).deliveries.find(d=>d.seq===workReport.relay_root&&d.member===workReport.author&&d.state==='answered'));
   fs.writeFileSync(path.join(root,'fail-claude'),'');
   const failureStart=await rpc('/control',{action:'new_claude',room:room.id});

@@ -40,7 +40,7 @@ function runOne(test) {
       const ms = Date.now() - started;
       let reason = '';
       if (timedOut) reason = `timed out after ${Math.round(TIMEOUT_MS / 1000)}s`;
-      else if (code) reason = `exit code ${code}`;
+      else if (code) reason = `exited with status ${code}`; // 'exit code N'은 배포 로그 종료 표시(JOB_END_MARK)에 걸려 대기 알림이 일찍 온다
       else if (MARKER.has(test) && !PASS_MARK.test(output)) reason = 'missing completion pass marker';
       resolve({ test, ms, ok: !reason, reason, output });
     };
