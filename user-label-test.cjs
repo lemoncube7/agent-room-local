@@ -71,11 +71,15 @@ async function main(){
     config=await until(()=>{try{return JSON.parse(fs.readFileSync(path.join(root,'local/hub.json'),'utf8'));}catch{return null;}},'hub.json again');
     await until(()=>human()==='주인','restart renames the old room human member');
     assert.equal(db.prepare("SELECT name FROM members WHERE id='human:other'").get().name,'나','human:<방> 범위만 바꾼다(다른 사용자 이름은 그대로)');
+    const ui0=fs.readFileSync(path.join(root,'index.html'),'utf8');
     // 휴대폰: 작성자 구분은 이름이 아니라 own·commandId·remoteSource, 사이트 저장은 remote_source 열
     const remoteSync=fs.readFileSync(path.join(root,'remote-sync.cjs'),'utf8');
     assert(/else if\(event\.own\)event\.remoteSource='own'/.test(remoteSync),'내가 쓴 글은 사이트에도 own 표시로 남는다');
     const pageSrc=fs.readFileSync(path.join(root,'remote-site/page.html'),'utf8');
     assert(/function isOwnEvent/.test(pageSrc)&&/cls=isOwnEvent\(event\)\?'own'/.test(pageSrc)&&!/name===lastSnap\.userLabel/.test(pageSrc),'휴대폰은 표시 이름이 아니라 own 표시로 내 메시지를 가른다');
+    // PC의 직접 연결 대체 경로도 표시 이름이 아니라 own·commandId·remoteSource로 내 메시지를 가른다(같은 호칭의 다른 작성자가 내 메시지가 되지 않게)
+    const fallback=ui0.slice(ui0.indexOf('const fakeMsgs'),ui0.indexOf('const fakeMsgs')+400);
+    assert(fallback.includes('ev.own===true')&&!fallback.includes('userLabelNow()'),'오프라인 대체 경로는 이름이 아니라 own 표시로 가른다');
     // 화면·휴대폰·지침이 같은 값을 쓴다
     const ui=fs.readFileSync(path.join(root,'index.html'),'utf8'),page=fs.readFileSync(path.join(root,'remote-site/page.html'),'utf8'),hubSrc=fs.readFileSync(path.join(root,'hub.cjs'),'utf8');
     assert(ui.includes('user-label-input')&&ui.includes('내 호칭'),'PC 설정에 내 호칭 입력이 있다');

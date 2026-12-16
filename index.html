@@ -1393,7 +1393,7 @@ async function tryFallbackRefresh(reqRoom){
  if(curRoom!==selected){selected=curRoom;void tryFallbackRefresh(curRoom);return;}
  const snap=data.snapshot||{};
  const fakeMsgs=(data.events||[]).map(ev=>({
-  seq:ev.seq,room:curRoom,author:(ev.own||ev.name==='나'||ev.name===userLabelNow())?'human:'+curRoom:ev.name,name:ev.name,body:ev.text,created:ev.created,request:ev.commandId?'remote:'+ev.commandId:'',remote_source:ev.remoteSource
+  seq:ev.seq,room:curRoom,author:(ev.own===true||ev.commandId||ev.remoteSource||ev.name==='나')?'human:'+curRoom:ev.name,name:ev.name,body:ev.text,created:ev.created,request:ev.commandId?'remote:'+ev.commandId:'',remote_source:ev.remoteSource
  }));
  update({version:loadedVersion||'원격',rooms,members:snap.members||[],messages:fakeMsgs,deliveries:[],approvals:snap.approvals||[],ranking:snap.ranking||[],limits:snap.limits||{},tasks:[]});
  err('PC 오프라인 · 원격 사이트로 자동 연결됨 (이력 열람 · 메시지 예약 가능)');
