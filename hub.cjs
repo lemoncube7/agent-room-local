@@ -45,6 +45,7 @@ const {db,all,one,run,local,outbox,spool,uploads,updateLog,selectedRemoteRooms,r
 const verifyCache=createVerifyCache({db,one,all,run});
 const wakeMgr=createWakeManager({db,one,all,run,quotaExhausted:id=>quotaExhausted(id),cliBusy:{has:id=>cliBusy.has(id)},notify:()=>notifyStateChange(),readAppSettings:()=>readAppSettings()});
 try{wakeMgr.reconcileWakesOnStartup();}catch{}
+setInterval(()=>{try{wakeMgr.expireIdleWakes(Number(process.env.AGENT_ROOM_WAKE_IDLE_MS)||10*60*1000);}catch{}},Number(process.env.AGENT_ROOM_WAKE_CHECK_MS)||60000).unref();
 const sharedSync=require('./shared-sync.cjs');
 const sharedPermissions=require('./shared-permissions.cjs');
 sharedPermissions.ensureTables(db);

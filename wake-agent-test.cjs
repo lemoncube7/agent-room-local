@@ -89,6 +89,13 @@ function runUnitTests() {
     assert.equal(one('SELECT paused, temp_wake_json FROM members WHERE id=?', 'm_paused').paused, 1);
     assert.equal(one('SELECT paused, temp_wake_json FROM members WHERE id=?', 'm_paused').temp_wake_json, null);
 
+    // 깨웠는데 턴을 한 번도 받지 못한 once 에이전트는 오래 놀면 다시 일시정지된다(받을 턴이 있으면 그대로 둔다)
+    const idleWake = mgr.wakeAgent({ room: 'r1', targetRef: 'PausedAgent', callerId: 'm_caller', reason: '안 쓰일 수 있음', mode: 'once' });
+    assert.equal(idleWake.ok, true);
+    assert.equal(mgr.expireIdleWakes(10 * 60 * 1000), 0, 'a fresh wake is kept');
+    assert.equal(mgr.expireIdleWakes(10 * 60 * 1000, Date.now() + 11 * 60 * 1000), 1, 'an old unused wake is paused again');
+    assert.equal(one('SELECT paused FROM members WHERE id=?', 'm_paused').paused, 1);
+
     // task wake + completeWakeForUnit
     db.exec('CREATE TABLE IF NOT EXISTS work_units(seq INTEGER PRIMARY KEY, room TEXT, title TEXT, closed_at TEXT)');
     run("INSERT INTO messages (seq, room, author, request, body, created) VALUES (10, 'r1', 'human:나', 'req-10', '작업 요청', datetime('now'))");

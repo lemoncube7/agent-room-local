@@ -132,6 +132,21 @@ function createWakeManager({
     return count;
   }
 
+  // 깨웠는데 한 번도 턴을 받지 못한 once 에이전트가 계속 활성으로 남지 않게, 오래 놀고 있으면 다시 일시정지한다.
+  function expireIdleWakes(maxAgeMs = 10 * 60 * 1000, now = Date.now()) {
+    let count = 0;
+    for (const r of all('SELECT id, temp_wake_json FROM members WHERE temp_wake_json IS NOT NULL')) {
+      const wake = parseTempWake(r.temp_wake_json);
+      if (wake?.mode !== 'once' || cliBusy.has(r.id)) continue;
+      if (now - Date.parse(wake.at || 0) < maxAgeMs) continue;
+      if (one("SELECT 1 FROM deliveries WHERE member=? AND state IN ('queued','submitting','working','accepted') AND COALESCE(priority,1)>0", r.id)) continue;
+      run('UPDATE members SET paused=1, temp_wake_json=NULL WHERE id=?', r.id);
+      count++;
+    }
+    if (count) notify();
+    return count;
+  }
+
   function clearWakeOnUserAction(memberId) {
     run('UPDATE members SET temp_wake_json=NULL WHERE id=?', memberId);
   }
@@ -168,6 +183,7 @@ function createWakeManager({
     wakeAgent,
     completeWakeAfterTurn,
     completeWakeForUnit,
+    expireIdleWakes,
     clearWakeOnUserAction,
     reconcileWakesOnStartup
   };
