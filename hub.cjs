@@ -2249,32 +2249,50 @@ function storeCoordinationMessage(room,author,body,root){
     run("INSERT OR IGNORE INTO deliveries(seq,member,state,priority) VALUES(?,?,'context_only',0)",seq,id);
   return seq;
 }
-const FOLLOWUP_LIMIT=12;
+const FOLLOWUP_LIMIT=24;
+const PINGPONG_PAIR_LIMIT=6;
+function hasPendingRoomRun(room,root,targetId){
+  return Boolean(one("SELECT 1 FROM deliveries d JOIN messages m ON m.seq=d.seq WHERE d.member=? AND m.room=? AND d.state IN ('queued','submitting','working','accepted') AND COALESCE(d.priority,1)>0 AND (m.relay_root=? OR m.seq=? OR m.author=?)",targetId,room,root,root,'system:'+room));
+}
+function pairFollowupCount(room,root,seq,author,targetId){
+  return one(`SELECT COUNT(*) AS n FROM messages m JOIN deliveries d ON d.seq=m.seq
+    WHERE m.room=? AND m.relay_root=? AND m.seq<>? AND m.request NOT LIKE 'coord:%' AND m.request NOT LIKE 'coord-summary:%' AND m.request NOT LIKE 'progress:%'
+    AND ((m.author=? AND d.member=?) OR (m.author=? AND d.member=?))
+    AND d.state IN ('queued','working','submitting','accepted','uncertain','answered','failed','start_failed','retracted')
+    AND COALESCE(d.priority,1)>0`,room,root,seq,author,targetId,targetId,author).n;
+}
 function routeAgentReply(room,author,seq,recipient,called,root,wake){
   const routed=new Set();
   if(!wake)called=new Set();
   const used=wake&&(recipient||called.size)?one(`SELECT COUNT(*) AS n FROM messages m JOIN deliveries d ON d.seq=m.seq
-    WHERE m.room=? AND m.relay_root=? AND m.seq<>? AND m.request NOT LIKE 'coord:%' AND m.request NOT LIKE 'coord-summary:%'
+    WHERE m.room=? AND m.relay_root=? AND m.seq<>? AND m.request NOT LIKE 'coord:%' AND m.request NOT LIKE 'coord-summary:%' AND m.request NOT LIKE 'progress:%'
     AND d.state IN ('queued','working','submitting','accepted','uncertain','answered','failed','start_failed','retracted')
     AND COALESCE(d.priority,1)>0`,room,root,seq).n:0;
   let remaining=Math.max(0,FOLLOWUP_LIMIT-used);
   const limited=[];
+  let pairBlocked=false;
+  const allowTarget=id=>{
+    if(remaining<=0)return false;
+    if(pairFollowupCount(room,root,seq,author,id)>=PINGPONG_PAIR_LIMIT){pairBlocked=true;return false;}
+    return true;
+  };
   if(recipient){
-    if(wake&&remaining)queueForRoom(room,author,seq,recipient,root);
-    else if(wake)limited.push(recipient);
+    if(wake&&allowTarget(recipient))queueForRoom(room,author,seq,recipient,root);
+    else if(wake&&!hasPendingRoomRun(room,root,recipient))limited.push(recipient);
   }
   else for(const {id,paused} of all("SELECT members.id,members.paused FROM members JOIN cli_sessions ON cli_sessions.member=members.id WHERE room=? AND state='approved' AND members.id<>?",room,author)){
     const requested=!paused&&called.has(id);
-    const active=requested&&remaining>0;
+    const active=requested&&allowTarget(id);
     if(active){remaining--;routed.add(id);}
-    else if(requested)limited.push(id);
+    else if(requested&&!hasPendingRoomRun(room,root,id))limited.push(id);
     run('INSERT OR IGNORE INTO deliveries(seq,member,state,priority) VALUES(?,?,?,?)',seq,id,active?'queued':'context_only',active?1:0);
   }
   if(limited.length){
     const names=limited.map(id=>one('SELECT name FROM members WHERE id=? AND room=?',id,room)?.name||id).join(', ');
     const notice='system:followup:'+room;
     run("INSERT OR IGNORE INTO members(id,room,name,state) VALUES(?,?,?,'human')",notice,room,'호출 알림');
-    storeMessage(room,notice,'후속 호출 한도('+FOLLOWUP_LIMIT+'회)에 도달해 '+names+'에게 실행을 배정하지 않았어요. 새 메시지로 다시 요청할 수 있어요.',root);
+    const reason=pairBlocked?'동일 에이전트 간 연속 왕복 한도('+PINGPONG_PAIR_LIMIT+'회)':'후속 호출 한도('+FOLLOWUP_LIMIT+'회)';
+    storeMessage(room,notice,reason+'에 도달해 '+names+'에게 실행을 배정하지 않았어요. 새 메시지로 다시 요청할 수 있어요.',root);
   }
   return routed;
 }

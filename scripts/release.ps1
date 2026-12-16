@@ -141,6 +141,7 @@ $files += 'usage-budget-test.cjs'
 $files += 'git-guard-test.cjs'
 $files += 'context-efficiency-test.cjs'
 $files += 'assignment-recheck-test.cjs'
+$files += 'followup-limit-test.cjs'
 $files += 'project-horizon-arch-test.cjs'
 $files += 'usage-instrumentation-test.cjs'
 $files += 'verify-cache.cjs'
@@ -270,6 +271,7 @@ try {
     RunTest 'quota pacing, reset-imminent boost, weekly guard, and usage budget settings' 'node usage-budget-test.cjs'
     RunTest 'simple-query context, model interventions, limits and recommendations' 'node context-efficiency-test.cjs'
     RunTest 'unanswered assignment is re-assigned once' 'node assignment-recheck-test.cjs'
+    RunTest 'follow-up and pair ping-pong limits suppress contradictory notices' 'node followup-limit-test.cjs'
     foreach ($script in 'setup.ps1','start.ps1','update.ps1','build-exe.ps1') {
         $tokens = $null
         $parseErrors = $null
