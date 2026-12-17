@@ -156,6 +156,7 @@ $files += 'wake-agent.cjs'
 $files += 'wake-agent-test.cjs'
 $files += 'test-runner.cjs'
 $files += 'user-label-test.cjs'
+$files += 'compact-session-test.cjs'
 $files += 'continuation-test.cjs'
 $files += 'codex-interim-stream-test.cjs'
 $sourceArchive = Join-Path $stage 'source.tar'
@@ -247,6 +248,7 @@ try {
         'status-board-test.cjs',
         'wake-agent-test.cjs',
         'user-label-test.cjs',
+        'compact-session-test.cjs',
         'continuation-test.cjs',
         'codex-interim-stream-test.cjs'
     )

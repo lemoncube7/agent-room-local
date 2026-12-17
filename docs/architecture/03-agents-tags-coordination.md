@@ -683,6 +683,13 @@ stateDiagram-v2
 
 턴이 끝나면 그 에이전트를 기다리던 `[[WAIT:AGENT]]`를 "준비됨"으로 바꾸는 처리가 `cliTurn`의 `finally`에 있어, 이어가기가 정해진 턴에도 검증 담당자가 먼저 깨어났다. 이제 `nudgeScheduled`면 그 처리를 건너뛴다. 결과물을 기다리는 검증은 `delegate` 카드에 건 `[[WAIT:TASK n]]`을 쓰고, `[[WAIT:AGENT]]`는 단순 응답 대기에만 쓴다. 관리 방 감독 알림(`supervise.afterReply`)과 일회용 보고자 해제도 이어가기가 정해지면 건너뛴다.
 
+## 맥락 압축 도구
+
+- `compact_session` 방 도구: Claude 에이전트가 긴 출력이나 작업 단위 종료 뒤 부르면, **그 턴이 정상 끝난 다음** 허브가 `claude -p --resume <세션> /compact`를 한 번 실행해 같은 세션의 맥락을 요약·압축한다. 세션 id는 그대로 유지된다.
+- 턴 도중에는 실행하지 않는다(턴이 `issue` 없이 끝났을 때만). 중복 호출은 `alreadyQueued`로 무시한다. 실행 중에는 에이전트를 바쁨으로 표시해 새 턴이 겹치지 않게 한다.
+- Claude 외 제공자는 `ok:false`로 거절하고 `rotate_session`을 쓰게 안내한다. 실패하면 세션을 건드리지 않고 방에 실패 사유를 남긴다.
+- 결과(토큰 전후)는 시스템 메시지로 방에 기록된다. 시험: `compact-session-test.cjs` (`AGENT_ROOM_COMPACT_CMD`로 가짜 압축기, `AGENT_ROOM_COMPACT_TIMEOUT_MS`로 제한 시간).
+
 ## 변경 기록
 
 - 2026-12-10 · **판정 AI의 작업 단위 초안** — 자동 순위 판정의 선택적 workItems로 공개 개발 요청의 체크리스트를 첫 턴 전에 연다. 참여 순위가 양수인 담당자만 제안할 수 있으며 배정·권한은 바꾸지 않는다. 첫 담당 턴에서 원문과 체크리스트를 대조하고, 근거가 비어 있는 완료는 카드에 별도 경고한다. (파일: hub.cjs, work-unit-test.cjs) · 요청 #6870
