@@ -2420,6 +2420,9 @@ function matchesMirroredText(mirrored,recorded){
   return prefix.length>=24&&recorded.startsWith(prefix)&&(!suffix||recorded.endsWith(suffix));
 }
 function rememberManagedReply(member,reply){
+  // The mirror can read a short managed turn after cliBusy has cleared.
+  const mirror=sessionMirrorState.get(member);
+  if(mirror)mirror.managedThrough=Date.now();
   const text=stripWorkLines(reply||'');
   if(!text)return;
   const entries=managedReplies.get(member)||new Map();
@@ -3171,6 +3174,27 @@ function dispatchEventWaits(){
     notifyStateChange();
   }
 }
+// Only display Codex's public commentary. Never run the control-tag handlers
+// in storeInterim or complete a delivery for a progress message.
+function mirrorCodexProgress(st,ev,room,member){
+  const item=ev.payload;
+  if(ev.type!=='response_item'||item?.type!=='message'||item.role!=='assistant'||item.phase!=='commentary')return;
+  if(cliBusy.has(member)||Date.parse(ev.timestamp)<=st.managedThrough||!Array.isArray(item.content))return;
+  const text=item.content.filter(p=>p?.type==='output_text'&&typeof p.text==='string').map(p=>p.text).join('\n');
+  if(/\[\[TO:/i.test(text))return;
+  const body=text.replace(/\[\[[A-Z_]+(?:[:|][^\r\n]*?)?\]\]/g,'').trim();
+  if(!body)return;
+  const pending=all("SELECT m.author,m.recipient,m.request FROM deliveries d JOIN messages m ON m.seq=d.seq WHERE d.member=? AND m.room=? AND d.state IN ('accepted','uncertain','submitting','working') AND m.recipient IS NOT NULL",member,room);
+  const dm=pending.find(m=>m.request?.startsWith('dm:'));
+  if(dm&&pending.some(m=>m.author!==dm.author))return;
+  const key=createHash('sha256').update(JSON.stringify([st.thread,item.id||[ev.timestamp,text]])).digest('hex');
+  const inserted=run('INSERT OR IGNORE INTO messages(room,author,request,body,created,recipient) VALUES(?,?,?,?,?,?)',
+    room,member,'interim:mirror:'+key,body,new Date().toISOString(),dm?.author??null);
+  if(inserted.changes){
+    st.lastProgress=Number(inserted.lastInsertRowid);
+    notifyStateChange();
+  }
+}
 function mirrorSessionReplies(){
   if(draining||noBackgroundWork)return;
   const rows=all("SELECT m.id AS member,m.room,COALESCE(db.thread,cs.thread) AS thread,COALESCE(cs.provider,'codex') AS provider FROM members m LEFT JOIN desktop_bindings db ON db.member=m.id LEFT JOIN cli_sessions cs ON cs.member=m.id WHERE m.state='approved' AND COALESCE(db.thread,cs.thread) IS NOT NULL");
@@ -3199,8 +3223,14 @@ function mirrorSessionReplies(){
     st.offset+=Buffer.byteLength(chunk.slice(0,lastNl+1),'utf8');
     for(const line of chunk.slice(0,lastNl).split('\n')){
       let ev;try{ev=JSON.parse(line);}catch{continue;}
+      if(provider==='codex'&&ev?.type==='response_item'){
+        mirrorCodexProgress(st,ev,room,memberId);
+        continue;
+      }
       const extracted=extractMirrorReply(provider,ev);
       if(!extracted)continue;
+      const lastProgress=st.lastProgress;
+      st.lastProgress=null;
       let body=stripWorkLines(String(extracted.text||'')).trim();
       const turnId=extracted.turnId;
       if(!turnId||!body||body==='[[AGENT_ROOM_NO_REPLY]]'||cliBusy.has(memberId)||st.seenTurns.has(turnId))continue;
@@ -3233,8 +3263,9 @@ function mirrorSessionReplies(){
       body=applyUnitTags(body,room,memberId,mirrorUnitSeq);
       if(!body||body==='[[AGENT_ROOM_NO_REPLY]]')continue;
       const recentCutoff=new Date(Date.now()-30000).toISOString();
-      if(all('SELECT body FROM messages WHERE room=? AND author=? AND retracted=0 AND created>=?',room,memberId,recentCutoff).some(r=>matchesMirroredText(body,r.body)))continue;
+      if(all("SELECT body FROM messages WHERE room=? AND author=? AND retracted=0 AND created>=? AND request NOT LIKE 'interim:mirror:%'",room,memberId,recentCutoff).some(r=>matchesMirroredText(body,r.body)))continue;
       const postedSeq=storeMessage(room,memberId,body,null,recipient);
+      if(lastProgress)run('UPDATE messages SET retracted=1 WHERE seq=? AND body=? AND recipient IS ?',lastProgress,body,recipient);
       run("UPDATE deliveries SET state='answered' WHERE member=? AND state IN ('accepted','uncertain') AND seq IN (SELECT seq FROM messages WHERE room=?)",memberId,room);
       try{wakeMgr.completeWakeAfterTurn(memberId);}catch{}
       if(recipient||called.size){

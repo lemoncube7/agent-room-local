@@ -29,9 +29,12 @@ sequenceDiagram
 | `hub.cjs` `runDetached` | 턴을 허브 밖(상주 호스트)에 맡기고 결과 파일을 기다림 | job → result | cliTurn |
 | `hub.cjs` `ensureAgentHost` | 에이전트별 상주 호스트를 띄우거나 재사용 | participant → 호스트 폴더·pid | cliTurn |
 | `hub.cjs` `storeInterim` | 중간 출력을 방 메시지로 저장(태그도 처리) | interim 한 줄 → messages | runDetached |
+| `hub.cjs` `mirrorSessionReplies` → `mirrorCodexProgress` | Codex 앱 직결 세션의 진행 보고 표시 | assistant의 commentary 중 output_text만 → interim:mirror: 메시지 | 약 1초마다 새 세션 기록 확인 |
 | `hub.cjs` `coordinateTurn` | 회의·조율의 한 발언(JSON 노트) | 조율 순서 → coordination_turns | dispatchCoordination |
 | `hub.cjs` `registerAgentQuestions` | `[[ASK_USER]]`를 질문 카드로 등록 | 답 본문 → agent_questions | cliTurn, storeInterim |
 | `hub.cjs` `acceptDelegationLines` | `[[DELEGATE]]`로 서브에이전트 작업 생성 | 답 본문 → handoff_tasks | cliTurn, storeInterim |
+
+직결 진행 보고는 작성 중인 글자 단위가 아니라 앱이 세션에 기록한 메시지 단위로 전달한다. 같은 항목은 한 번만 저장한다. 진행 보고로 제어 태그를 실행하거나 후속 호출·완료 판정을 하지 않는다. 최종 답변은 기존 `task_complete` 경로에서 처리하며 직전 진행 보고와 본문·수신자가 같으면 중복 표시를 없앤다. 일반 실행 경로와 분리해 `continuation-test.cjs`에서 시험한다.
 
 ## 작업 단위 흐름
 

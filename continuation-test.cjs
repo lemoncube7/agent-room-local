@@ -86,6 +86,15 @@ exports.runCodex = async (project, prompt, session, provider) => {
 `);
 
 const env = { ...process.env, ROOM_PORT: '0', AGENT_ROOM_PROJECT: root, USERPROFILE: path.join(root, 'home'), HOME: path.join(root, 'home') };
+// Port zero disables the mirror too. Enable only its fixture in the temporary hub.
+const hubFile = path.join(root, 'hub.cjs');
+const source = fs.readFileSync(hubFile,'utf8').replace(/\r\n/g,'\n');
+const fixtureSource = source.replace('function mirrorSessionReplies(){\n  if(draining||noBackgroundWork)return;',
+  'function mirrorSessionReplies(){\n  if(draining)return;').replace(
+  'const found=findSessionLogFile(provider,thread);',
+  "if(thread!=='mirror-fixture'||os.homedir()!==process.env.HOME)continue; const found=findSessionLogFile(provider,thread);");
+assert.ok(fixtureSource.includes("thread!=='mirror-fixture'"));
+fs.writeFileSync(hubFile,fixtureSource);
 delete env.OneDrive; delete env.OneDriveConsumer; delete env.OneDriveCommercial;
 let hub, config, db, errors = '';
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -274,6 +283,41 @@ function readPrompts() {
     assert.equal(verifierSessionPrompts().length, 1, 'P0-7: verifier must be woken exactly once after the chain ends');
 
     console.log('Passed: P0-7 WAIT:AGENT verifier stays asleep during pending continuation and wakes once after the final reply.');
+
+    // Desktop fallback can use cli_sessions.thread without a desktop_bindings row.
+    const sessions = path.join(root, 'home', '.codex', 'sessions');
+    fs.mkdirSync(sessions, {recursive:true});
+    const log = path.join(sessions, 'rollout-mirror-fixture.jsonl');
+    fs.writeFileSync(log, '');
+    run("INSERT INTO members(id,room,name,state) VALUES('mirror',?,'Mirror','approved')",room);
+    run("INSERT INTO cli_sessions(member,project,provider,thread) VALUES('mirror',?,'codex','mirror-fixture')",root);
+    const inputId = run("INSERT INTO messages(room,author,request,body,created) VALUES(?,?,'chat:mirror','test',?)",
+      room,'human:'+room,new Date().toISOString()).lastInsertRowid;
+    run("INSERT INTO deliveries(seq,member,state,priority) VALUES(?,'mirror','accepted',1)", inputId);
+    const append = event => fs.appendFileSync(log, JSON.stringify(event)+'\n');
+    const msg = (id,text,phase='commentary') => ({type:'response_item',timestamp:new Date().toISOString(),
+      payload:{type:'message',id,role:'assistant',phase,content:[{type:'output_text',text}]}});
+    const count = () => one("SELECT count(*) n FROM messages WHERE author='mirror'").n;
+    const delivery = () => one("SELECT state FROM deliveries WHERE seq=? AND member='mirror'",inputId).state;
+    const first = msg('p1','[[CALL:worker]]\n진행 중');
+    // The first scan starts at EOF. Replaying the same item must be harmless.
+    await until(()=>{append(first);return count()===1;},'desktop progress before task_complete');
+    append(first);
+    append(msg('private','[[TO:worker]]\nprivate'));
+    append(msg('hidden','not public','analysis'));
+    append(msg('p2','확인 완료'));
+    append(msg('final','확인 완료','final_answer'));
+    await until(()=>count()>=2,'second desktop commentary');
+    assert.equal(count(),2);
+    assert.equal(one("SELECT body FROM messages WHERE author='mirror' ORDER BY seq LIMIT 1").body,'진행 중');
+    assert.equal(one("SELECT count(*) n FROM deliveries d JOIN messages m ON d.seq=m.seq WHERE m.author='mirror'").n,0);
+    assert.equal(delivery(),'accepted');
+    const done = {type:'event_msg',payload:{type:'task_complete',turn_id:'turn-mirror',last_agent_message:'확인 완료'}};
+    append(done); append(done);
+    await until(()=>delivery()==='answered','desktop final after matching progress');
+    assert.equal(one("SELECT count(*) n FROM messages WHERE author='mirror' AND retracted=0 AND body='확인 완료'").n,1);
+    assert.equal(one("SELECT count(*) n FROM messages WHERE author='mirror' AND request NOT LIKE 'interim:%' AND body='확인 완료'").n,1);
+    console.log('Passed: Codex desktop commentary precedes completion, without duplicate routing or losing the final.');
   } catch (error) {
     console.error(error.stack || error);
     process.exitCode = 1;
