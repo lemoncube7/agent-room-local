@@ -84,6 +84,9 @@ exports.runCodex = async (project, prompt, session, provider, model, effort, opt
     };
   }
   const reqPart = p.split('\\n\\n').at(-1);
+  // The static role policy is sent once per session; a later turn in the same session gets the short prompt by design.
+  // Keep every exec-supervisor prompt so the role check does not depend on which turn came first under load (v1.0.157).
+  if (/(?:You are |Display name:)"네온"/.test(p)) fs.appendFileSync(path.join(project, 'sup-prompts-all.txt'), p + '\\n----\\n');
   // Under load another member's turn can see the same request; only the addressed member's turn records the result (v1.0.157).
   if (reqPart.includes('ROLE-SUP-DELEGATE') && /(?:You are |Display name:)"네온"/.test(p)) {
     fs.writeFileSync(path.join(project, 'sup-prompt.txt'), p);
@@ -203,7 +206,7 @@ async function main() {
     assert.match(judgePrompt, /roomRole: decision-lead/);
     assert.match(judgePrompt, /Role separation \(exec-supervisor vs decision-lead\)/);
 
-    const supPrompt = fs.readFileSync(path.join(root, 'sup-prompt.txt'), 'utf8');
+    const supPrompt = fs.readFileSync(path.join(root, 'sup-prompts-all.txt'), 'utf8');
     assert.match(supPrompt, /You are the exec-supervisor/);
     assert.match(supPrompt, /수소 .* · peer/);
     assert.match(supPrompt, /아스트라 .* · peer · decision-lead/);
