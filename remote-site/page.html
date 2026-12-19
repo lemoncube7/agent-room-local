@@ -1377,12 +1377,12 @@ function renderEventsView(events,busy,preserveScroll=false){
    a.append(st);
   }
   const bodyNode=renderMd(!isOwn&&m?hideSavedDoneTag(event.text):event.text);
-  if(foldedInterim.has(event.seq)){
+  if(foldedInterim.has(event.seq)&&event.kind!=='progress'){
    const fold=document.createElement('details');fold.open=openedFolds.has(event.seq);
    fold.ontoggle=()=>{if(fold.open)openedFolds.add(event.seq);else openedFolds.delete(event.seq);};
    fold.append(el('summary','일꾼 중간 보고 (펼쳐 보기)'),bodyNode);a.append(fold);
   }else if(!isOwn&&event.kind==='collab'){
-   // PC와 같은 기준: 진행 상황과 협업·시스템 기록은 접어 두고, 질문·승인·차단은 접지 않는다(서버가 kind를 정한다).
+   // PC와 같은 기준: 협업·시스템 기록만 접어 두고(진행 상황은 펼침, #9200), 질문·승인·차단은 접지 않는다(서버가 kind를 정한다).
    const fold=document.createElement('details');fold.className='collab-fold';fold.open=openedCollabFolds.has(event.seq);
    fold.ontoggle=()=>{if(fold.open)openedCollabFolds.add(event.seq);else openedCollabFolds.delete(event.seq);};
    fold.append(el('summary','협업·시스템 기록 · '+event.name+' (펼쳐 보기)'),bodyNode);a.append(fold);

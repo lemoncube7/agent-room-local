@@ -301,13 +301,14 @@ function createSuperviseMode({db,one,all,run,storeMessage,quotaExhausted,notify,
     }
   }
 
-  // Room settings rows for the screens: who manages now, and which worker interim messages start folded.
+  // Room settings rows for the screens: who manages now. `folded` stays for older screens but is always empty:
+  // the user found folded progress reports inconvenient, so worker interim reports stay open too (#9200).
   function decorate(rankingRows,messages){
     return rankingRows.map(row=>{
       if(row.mode!=='supervised')return row;
       const boss=supervisor(row.room)?.id||null;
       const pair=attached(row.room);
-      const folded=boss?messages.filter(m=>m.room===row.room&&m.author!==boss&&m.author!==pair?.id&&!/^(?:human|system):/.test(m.author)&&String(m.request).startsWith('interim:')).map(m=>m.seq):[];
+      const folded=[];
       return {...row,supervisor:boss,folded,attached:pair&&{id:pair.id,name:pair.name}};
     });
   }

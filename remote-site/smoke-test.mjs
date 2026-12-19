@@ -601,12 +601,15 @@ console.log('Passed: two PCs on one Site keep rooms, same-seq events, snapshots 
  assert.equal(requests[2].searchParams.get('room'),A);
  assert.equal(requests[2].searchParams.get('confirmedSize'),String(size));
  assert.equal(downloads,1);
- // P1-3 휴대폰: 진행 상황·협업·시스템 기록은 접어 보이고(PC와 같은 요약 문구), 펼침 상태는 다시 그려도 seq 기준으로 유지한다.
+ // P1-3 휴대폰: 협업·시스템 기록만 접어 보이고(진행 상황은 펼침, #9200)(PC와 같은 요약 문구), 펼침 상태는 다시 그려도 seq 기준으로 유지한다.
  // 종류(kind)는 서버가 정한다. 질문·승인·차단 메시지는 접지 않는다.
  const phoneSrc=readFileSync(new URL('./page.html',import.meta.url),'utf8');
  assert(phoneSrc.includes("else if(!isOwn&&event.kind==='collab'){")&&!phoneSrc.includes("event.kind==='progress'||event.kind==='collab'"),'phone folds only collab records; progress stays open (#9200)');
  assert(phoneSrc.includes("'협업·시스템 기록 · '+event.name+' (펼쳐 보기)'"),'phone summary text matches the PC fold');
  assert(phoneSrc.includes('openedCollabFolds.has(event.seq)'),'phone collab fold keeps its open state across redraws');
+ assert(phoneSrc.includes("if(foldedInterim.has(event.seq)&&event.kind!=='progress'){"),'phone managed-room worker progress stays open (#9200)');
+ const pcSrc=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+ assert(pcSrc.includes("if(m.authorKind==='task'&&!m.retracted&&!progressMsg){")&&pcSrc.includes("}else if(foldedInterim.has(m.seq)&&!m.retracted&&!progressMsg){")&&pcSrc.includes("}else if(!m.retracted&&!progressMsg&&/^system:"),'PC: progress reports stay open in temporary-worker, managed-room and collab branches (#9200)');
  console.log('Passed: remote file preview, confirmation, cancellation, and download.');
 }
 // P1-3 data path: kind is computed by the PC rule, stored nullable, returned to the phone, and old rows stay unfolded.

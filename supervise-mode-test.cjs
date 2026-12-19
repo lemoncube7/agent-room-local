@@ -175,12 +175,12 @@ async function main(){
   assert.equal(messageLike(room,'[일꾼 질문%Q-PRIVATE'),undefined);
   console.log('pass: private conversation questions stay with the user');
 
-  // 6. 중간 보고 접기 목록: 일꾼 것만
+  // 6. 중간 보고는 일꾼 것도 접지 않는다(#9200): 접기 목록은 늘 비어 있다
   const interim=author=>Number(run('INSERT INTO messages(room,author,request,body,created) VALUES(?,?,?,?,?)',room,author,'interim:'+randomUUID(),'중간',new Date().toISOString()).lastInsertRowid);
   const workerNote=interim(worker), bossNote=interim(boss);
   const folded=(await state()).ranking.find(r=>r.room===room).folded;
-  assert.ok(folded.includes(workerNote)&&!folded.includes(bossNote));
-  console.log('pass: worker interim notes are listed as folded');
+  assert.ok(!folded.includes(workerNote)&&!folded.includes(bossNote));
+  console.log('pass: worker interim notes are not folded (#9200)');
 
   // 7. 실패 2번 → 관리자에게 한 번 알림
   const alerts=()=>all("SELECT body FROM messages WHERE room=? AND author=?",room,'system:supervise:'+room);

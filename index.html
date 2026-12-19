@@ -3283,13 +3283,13 @@ function renderHistory(view,messages,roomChanged){
   // 설정 도우미 방: 에이전트가 낸 agent-room-action 블록은 본문에서 빼고 [실행]/[취소] 카드로 보여 준다.
   const asst=!isOwn&&!m.retracted&&!m.author.startsWith('system:')&&isAssistantRoom(selected)?splitAssistantActions(m.body):null;
   const bodyNode=m.retracted?el('p','철회한 메시지입니다.'):markdown(asst?hideSavedDoneTag(asst.text):isOwn||m.author.startsWith("system:")?m.body:hideSavedDoneTag(m.body));
-  if(m.authorKind==='task'&&!m.retracted){
-   // Temporary worker reports go to the parent only; keep them folded in the room view.
+  if(m.authorKind==='task'&&!m.retracted&&!progressMsg){
+   // Temporary worker reports go to the parent only; keep them folded in the room view. Progress reports stay open (#9200).
    const fold=document.createElement('details');fold.className='task-report';
    const parentName=snapshot.members.find(x=>x.id===m.authorParent)?.name||'부모';
    fold.append(el('summary','임시 작업자 보고 → '+parentName+' (펼쳐 보기)'),bodyNode);
    card.append(fold);
-  }else if(foldedInterim.has(m.seq)&&!m.retracted){
+  }else if(foldedInterim.has(m.seq)&&!m.retracted&&!progressMsg){
    // Managed room: worker interim reports start folded; the manager's and the user's stay open.
    const fold=document.createElement('details');fold.className='task-report sup-fold';fold.open=Boolean(prev?.querySelector('.sup-fold')?.open);
    fold.append(el('summary','일꾼 중간 보고 (펼쳐 보기)'),bodyNode);
