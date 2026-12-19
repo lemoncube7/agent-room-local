@@ -608,8 +608,6 @@ console.log('Passed: two PCs on one Site keep rooms, same-seq events, snapshots 
  assert(phoneSrc.includes("'협업·시스템 기록 · '+event.name+' (펼쳐 보기)'"),'phone summary text matches the PC fold');
  assert(phoneSrc.includes('openedCollabFolds.has(event.seq)'),'phone collab fold keeps its open state across redraws');
  assert(phoneSrc.includes("if(foldedInterim.has(event.seq)&&event.kind!=='progress'){"),'phone managed-room worker progress stays open (#9200)');
- const pcSrc=readFileSync(new URL('../index.html',import.meta.url),'utf8');
- assert(pcSrc.includes("if(m.authorKind==='task'&&!m.retracted&&!progressMsg){")&&pcSrc.includes("}else if(foldedInterim.has(m.seq)&&!m.retracted&&!progressMsg){")&&pcSrc.includes("}else if(!m.retracted&&!progressMsg&&/^system:"),'PC: progress reports stay open in temporary-worker, managed-room and collab branches (#9200)');
  console.log('Passed: remote file preview, confirmation, cancellation, and download.');
 }
 // P1-3 data path: kind is computed by the PC rule, stored nullable, returned to the phone, and old rows stay unfolded.

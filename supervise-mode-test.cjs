@@ -180,6 +180,8 @@ async function main(){
   const workerNote=interim(worker), bossNote=interim(boss);
   const folded=(await state()).ranking.find(r=>r.room===room).folded;
   assert.ok(!folded.includes(workerNote)&&!folded.includes(bossNote));
+  const pcSrc=fs.readFileSync(path.join(__dirname,'index.html'),'utf8');
+  assert.ok(pcSrc.includes("if(m.authorKind==='task'&&!m.retracted&&!progressMsg){")&&pcSrc.includes("}else if(foldedInterim.has(m.seq)&&!m.retracted&&!progressMsg){")&&pcSrc.includes("}else if(!m.retracted&&!progressMsg&&/^system:"),'PC: progress reports stay open in temporary-worker, managed-room and collab branches (#9200)');
   console.log('pass: worker interim notes are not folded (#9200)');
 
   // 7. 실패 2번 → 관리자에게 한 번 알림
