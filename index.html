@@ -3294,9 +3294,9 @@ function renderHistory(view,messages,roomChanged){
    const fold=document.createElement('details');fold.className='task-report sup-fold';fold.open=Boolean(prev?.querySelector('.sup-fold')?.open);
    fold.append(el('summary','일꾼 중간 보고 (펼쳐 보기)'),bodyNode);
    card.append(fold);
-   }else if(!m.retracted&&(progressMsg||(/^system:(?:followup|resume|diagnose|recheck|review|cascade|coord):/.test(String(m.author||''))&&!/질문|승인|차단/.test(String(m.body||''))))){
+   }else if(!m.retracted&&!progressMsg&&/^system:(?:followup|resume|diagnose|recheck|review|cascade|coord):/.test(String(m.author||''))&&!/질문|승인|차단/.test(String(m.body||''))){
     const fold=document.createElement('details');fold.className='task-report collab-fold';fold.open=Boolean(prev?.querySelector('.collab-fold')?.open);
-    fold.append(el('summary',(progressMsg?'진행 상황':'협업·시스템 기록')+' · '+m.name+' (펼쳐 보기)'),bodyNode);
+    fold.append(el('summary','협업·시스템 기록 · '+m.name+' (펼쳐 보기)'),bodyNode);
     card.append(fold);
   }else card.append(bodyNode);
   if(asst?.proposals.length)card.append(...assistantProposalCards(m.seq,asst.proposals));
