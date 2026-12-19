@@ -27,7 +27,7 @@ sequenceDiagram
 | `hub.cjs` `dispatchQueuedTurns` | 대기 중인 전달을 에이전트별로 하나씩 실행 | deliveries(queued) → cliTurn 호출 | 메시지 저장 직후, 턴 종료 후 |
 | `hub.cjs` `cliTurn` | 한 에이전트의 한 턴: 프롬프트 조립, 실행, 답 처리 | 전달 1건 → 답 메시지·태그 효과 | dispatchQueuedTurns |
 | `hub.cjs` `runDetached` | 턴을 허브 밖(상주 호스트)에 맡기고 결과 파일을 기다림 | job → result | cliTurn |
-| `hub.cjs` `ensureAgentHost` | 에이전트별 상주 호스트를 띄우거나 재사용 | participant → 호스트 폴더·pid | cliTurn |
+| `hub.cjs` `ensureAgentHost` | 에이전트별 상주 호스트를 띄우거나 재사용 | participant → 호스트 폴더·pid | cliTurn. 숨긴 콘솔용 PowerShell 기동은 비동기로 기다린다(동기면 느린 PC에서 허브 전체가 수 초 멈춰 room 도구가 시간 초과로 끝났음, v1.0.156) |
 | `hub.cjs` `storeInterim` | 중간 출력을 방 메시지로 저장(태그도 처리) | interim 한 줄 → messages | runDetached |
 | `hub.cjs` `mirrorSessionReplies` → `mirrorCodexProgress` | Codex 앱 직결 세션의 진행 보고 표시 | assistant의 commentary 중 output_text만 → interim:mirror: 메시지 | 약 1초마다 새 세션 기록 확인 |
 | `hub.cjs` `coordinateTurn` | 회의·조율의 한 발언(JSON 노트) | 조율 순서 → coordination_turns | dispatchCoordination |

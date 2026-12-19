@@ -3535,7 +3535,7 @@ function hostHasOpenJob(pid){
   }catch{}
   return false;
 }
-function ensureAgentHost(participant,room,name){
+async function ensureAgentHost(participant,room,name){
   let host=readHost(participant);
   if(host.alive&&host.meta?.version===hostVersion&&!fs.existsSync(path.join(host.dir,'retire'))){
     approvalTurns.set(host.meta.approvalTurn,{participant,room,name});
@@ -3553,19 +3553,21 @@ function ensureAgentHost(participant,room,name){
   const meta={participant,version:hostVersion,approvalTurn:randomBytes(24).toString('hex'),idleMs:30*60*1000,startedAt:Date.now()};
   fs.writeFileSync(path.join(host.dir,'meta.json'),JSON.stringify(meta),{mode:0o600});
   approvalTurns.set(meta.approvalTurn,{participant,room,name});
-  const pid=spawnHostProcess(host.dir);
+  const pid=await spawnHostProcess(host.dir);
   if(pid)fs.writeFileSync(path.join(host.dir,'pid'),String(pid));
   return {dir:host.dir,meta,pid,alive:Boolean(pid)};
 }
 // Windows: 호스트를 "숨긴 자기 콘솔"로 띄운다(Start-Process -WindowStyle Hidden, Antigravity 사용량 확인과 같은 방식).
 // detached+windowsHide로 띄우면 콘솔이 없어서, 그 안의 CLI가 띄우는 cmd·셸에 새 콘솔이 생기고 Windows Terminal 창이 잠깐 보였다.
 // 숨긴 콘솔이 있으면 CLI와 그 자식들이 그 콘솔을 물려받아 창이 생기지 않는다(managed-codex의 HIDE_CONSOLE). 실패하면 예전 방식으로 띄운다.
-function spawnHostProcess(dir){
+// PowerShell 기동이 느린 PC에서는 5초 넘게 걸려, 동기 실행(execFileSync)이면 그동안 허브 전체가 멈춰 다른 room 도구
+// 호출이 시간 초과로 끝났다(#9200, v1.0.156 배포 시험의 role-separation 실패). 그래서 비동기로 기다린다.
+async function spawnHostProcess(dir){
   if(process.platform==='win32'){
     try{
-      const out=require('node:child_process').execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',
+      const out=await new Promise((resolve,reject)=>execFile('powershell.exe',['-NoProfile','-NonInteractive','-Command',
         '(Start-Process -FilePath $env:AR_HOST_NODE -ArgumentList $env:AR_HOST_ARGS -WorkingDirectory $env:AR_HOST_CWD -WindowStyle Hidden -PassThru).Id'],
-        {windowsHide:true,encoding:'utf8',timeout:20000,env:{...process.env,AGENT_ROOM_HIDDEN_CONSOLE:'1',AR_HOST_NODE:process.execPath,AR_HOST_ARGS:'"'+path.join(__dirname,'bridge.cjs')+'" host "'+dir+'"',AR_HOST_CWD:__dirname}});
+        {windowsHide:true,encoding:'utf8',timeout:20000,env:{...process.env,AGENT_ROOM_HIDDEN_CONSOLE:'1',AR_HOST_NODE:process.execPath,AR_HOST_ARGS:'"'+path.join(__dirname,'bridge.cjs')+'" host "'+dir+'"',AR_HOST_CWD:__dirname}},(err,stdout)=>err?reject(err):resolve(stdout)));
       const pid=Number(String(out).trim());
       if(pid)return pid;
     }catch{}
@@ -3885,7 +3887,7 @@ async function cliTurn(participant, prompt, inputSeq){
   const jobId=inputSeq?inputSeq+'-'+participant:null, priorJob=jobId?readSpoolJob(jobId):null;
   // 상주 호스트: 새 턴(요청 seq가 있는 턴)은 허브 밖 호스트에서 돈다. 요청 seq가 없는 턴만 예전처럼 허브 안 호스트를 쓴다.
   const useHost=Boolean(jobId)&&!priorJob&&(session.provider==='claude'||session.provider==='agy')&&agentHostsEnabled();
-  const agentHost=useHost?ensureAgentHost(participant,row.room,row.name):null;
+  const agentHost=useHost?await ensureAgentHost(participant,row.room,row.name):null;
   const useWarm=!priorJob&&!useHost&&(session.provider==='claude'||session.provider==='agy');
   const approvalTurn=priorJob?.approvalTurn??agentHost?.meta?.approvalTurn??randomBytes(24).toString('hex');
   let approvalConfig=priorJob?.approvalConfig??path.join(local,randomUUID()+'.approval.json');
