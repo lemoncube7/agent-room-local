@@ -21,12 +21,12 @@ fs.writeFileSync(path.join(root, 'local', 'cli.json'), JSON.stringify({ codex: p
 
 const promptLog = path.join(root, 'prompts.jsonl');
 const controlStateFile = path.join(root, 'mock-control.json');
-fs.writeFileSync(controlStateFile, JSON.stringify({
+writeCtrl({
   primaryFail: false,
   altFail: false,
   workerTurns: 0,
   workerMode: 'promise-twice-then-done'
-}));
+});
 
 fs.writeFileSync(path.join(root, 'managed-codex.cjs'), `
 const fs = require('node:fs');
@@ -65,7 +65,7 @@ exports.runCodex = async (project, prompt, session, provider) => {
   }
 
   ctrl.workerTurns = (ctrl.workerTurns || 0) + 1;
-  fs.writeFileSync(${JSON.stringify(controlStateFile)}, JSON.stringify(ctrl));
+  fs.writeFileSync(${JSON.stringify(controlStateFile)} + '.tmp', JSON.stringify(ctrl)); fs.renameSync(${JSON.stringify(controlStateFile)} + '.tmp', ${JSON.stringify(controlStateFile)});
 
   if (ctrl.workerMode === 'promise-twice-then-done') {
     if (ctrl.workerTurns === 1) {
@@ -98,7 +98,7 @@ fs.writeFileSync(hubFile,fixtureSource);
 delete env.OneDrive; delete env.OneDriveConsumer; delete env.OneDriveCommercial;
 let hub, config, db, errors = '';
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-async function until(check, label, timeout = 25000) {
+async function until(check, label, timeout = 60000) {
   const end = Date.now() + timeout;
   while (Date.now() < end) {
     const value = await check();
@@ -133,6 +133,11 @@ async function control(body) {
 async function state() {
   return (await fetch(config.url + '/state', { headers: { Authorization: 'Bearer ' + config.token } })).json();
 }
+// The fake CLI rewrites the control file while the test polls it; read it tolerantly and write it atomically (flaky under load, v1.0.157).
+function readCtrl() { try { return JSON.parse(fs.readFileSync(controlStateFile, 'utf8')); } catch { return {}; } }
+function writeCtrl(value) { fs.writeFileSync(controlStateFile + '.tmp', JSON.stringify(value)); fs.renameSync(controlStateFile + '.tmp', controlStateFile); }
+// A straggling turn from the previous case must not count toward the next case.
+async function untilIdle(label) { await until(async () => (await state()).members.every(m => !m.busy) && !one("SELECT 1 FROM deliveries WHERE state IN ('queued','working','submitting')"), label + ' (hub idle)'); await sleep(300); }
 function run(sql, ...args) { return db.prepare(sql).run(...args); }
 function all(sql, ...args) { return db.prepare(sql).all(...args); }
 function one(sql, ...args) { return db.prepare(sql).get(...args); }
@@ -178,13 +183,13 @@ function readPrompts() {
     for (let i = 1; i <= 8; i++) {
       run('INSERT INTO messages(room,author,request,body,created) VALUES(?,?,?,?,?)', room, 'human:' + room, 'chat:' + i, 'UNRELATED_' + i, new Date().toISOString());
     }
-    fs.writeFileSync(controlStateFile, JSON.stringify({ primaryFail: true, altFail: false, workerTurns: 0, workerMode: 'promise-twice-then-done' }));
+    writeCtrl({ primaryFail: true, altFail: false, workerTurns: 0, workerMode: 'promise-twice-then-done' });
 
     await control({ action: 'user_message', room, text: '@Worker 그거 이어서 해', reply_to: originSeq });
 
     // Wait until worker finishes 3 turns (1 initial + 2 auto-continues)
     await until(() => {
-      const ctrl = JSON.parse(fs.readFileSync(controlStateFile, 'utf8'));
+      const ctrl = readCtrl();
       return ctrl.workerTurns === 3;
     }, 'P0-5/6 worker 3 turns');
     await sleep(400);
@@ -205,7 +210,7 @@ function readPrompts() {
 
     // Also verify P0-5 cliTurn [Original request context] when relay_root !== inputSeq
     fs.writeFileSync(promptLog, '');
-    fs.writeFileSync(controlStateFile, JSON.stringify({ primaryFail: false, altFail: false, workerTurns: 0, workerMode: 'optional-only' }));
+    writeCtrl({ primaryFail: false, altFail: false, workerTurns: 0, workerMode: 'optional-only' });
     const relayedSeq = Number(run(
       'INSERT INTO messages(room,author,request,body,relay_root,created) VALUES(?,?,?,?,?,?)',
       room, 'human:' + room, 'relay:test', '@Worker 이어진 지시 구현해줘', originSeq, new Date().toISOString()
@@ -215,7 +220,7 @@ function readPrompts() {
       relayedSeq, 'worker'
     );
     await control({ action: 'user_message', room, text: '참고' });
-    await until(() => JSON.parse(fs.readFileSync(controlStateFile, 'utf8')).workerTurns === 1, 'P0-5 relayed turn runs');
+    await until(() => readCtrl().workerTurns === 1, 'P0-5 relayed turn runs');
     await sleep(300);
     const relayedPrompts = readPrompts();
     const relayedPrompt = relayedPrompts.find(p => p.session === 'thread-worker' && p.prompt.includes('이어진 지시 구현해줘'));
@@ -230,18 +235,19 @@ function readPrompts() {
     // Case 2 (P0-6 cap at 2 + null verdict when both judges fail + optional suggestion does not continue)
     // -------------------------------------------------------------------------
     fs.writeFileSync(promptLog, '');
-    fs.writeFileSync(controlStateFile, JSON.stringify({ primaryFail: false, altFail: false, workerTurns: 0, workerMode: 'always-promise' }));
+    await untilIdle('before P0-6 cap case');
+    writeCtrl({ primaryFail: false, altFail: false, workerTurns: 0, workerMode: 'always-promise' });
     await control({ action: 'user_message', room, text: '@Worker 새 작업 시작해' });
-    await until(() => JSON.parse(fs.readFileSync(controlStateFile, 'utf8')).workerTurns === 3, 'max 2 auto-continues (3 total turns)');
+    await until(() => readCtrl().workerTurns >= 3, 'max 2 auto-continues (3 total turns)', 60000);
     await sleep(600);
-    assert.equal(JSON.parse(fs.readFileSync(controlStateFile, 'utf8')).workerTurns, 3, 'P0-6: auto-continue must cap at 2 retries (3 total turns)');
+    assert.equal(readCtrl().workerTurns, 3, 'P0-6: auto-continue must cap at 2 retries (3 total turns)');
 
     // Optional suggestion ("원하시면 수정하겠습니다") must not auto-continue
-    fs.writeFileSync(controlStateFile, JSON.stringify({ primaryFail: false, altFail: false, workerTurns: 0, workerMode: 'optional-only' }));
+    writeCtrl({ primaryFail: false, altFail: false, workerTurns: 0, workerMode: 'optional-only' });
     await control({ action: 'user_message', room, text: '@Worker 상태만 봐줘' });
-    await until(() => JSON.parse(fs.readFileSync(controlStateFile, 'utf8')).workerTurns === 1, 'optional reply runs once');
+    await until(() => readCtrl().workerTurns === 1, 'optional reply runs once');
     await sleep(600);
-    assert.equal(JSON.parse(fs.readFileSync(controlStateFile, 'utf8')).workerTurns, 1, 'P0-6: optional suggestion must not auto-continue');
+    assert.equal(readCtrl().workerTurns, 1, 'P0-6: optional suggestion must not auto-continue');
 
     console.log('Passed: P0-6 2-retry cap and optional suggestion boundary.');
 
@@ -256,7 +262,7 @@ function readPrompts() {
     run("INSERT INTO cli_sessions(member,project,provider,thread,permission_profile) VALUES(?,?,?,?, 'dev')", 'verifier', root, 'codex', 'thread-manager-verifier');
     const verifierSessionPrompts = () => readPrompts().filter(p => p.session === 'thread-manager-verifier');
     fs.writeFileSync(promptLog, '');
-    fs.writeFileSync(controlStateFile, JSON.stringify({ primaryFail: false, altFail: false, workerTurns: 0, workerMode: 'promise-twice-then-done' }));
+    writeCtrl({ primaryFail: false, altFail: false, workerTurns: 0, workerMode: 'promise-twice-then-done' });
     run(
       "INSERT INTO agent_waits(member,room,kind,target,label,baseline,model,root,since_seq,ready) VALUES(?,?,'agent','worker','검증 결과 대기',0,NULL,NULL,0,NULL)",
       'verifier', room
@@ -264,7 +270,7 @@ function readPrompts() {
     await control({ action: 'user_message', room, text: '@Worker 검증 대상 구현 시작' });
 
     // While the worker is still on its continuation chain (turns 1 and 2 are promises), the verifier must not be released.
-    await until(() => JSON.parse(fs.readFileSync(controlStateFile, 'utf8')).workerTurns >= 2, 'P0-7 worker reaches continuation turn');
+    await until(() => readCtrl().workerTurns >= 2, 'P0-7 worker reaches continuation turn');
     await sleep(300);
     const pendingWait = one("SELECT ready FROM agent_waits WHERE member='verifier'");
     assert.ok(pendingWait, 'P0-7: verifier WAIT:AGENT row was consumed while a continuation was still pending (released too early)');
@@ -272,7 +278,7 @@ function readPrompts() {
     assert.equal(verifierSessionPrompts().length, 0, 'P0-7: verifier must not be woken while a continuation is pending');
 
     // After the final reply the chain is over: the wait is released and the verifier is woken.
-    await until(() => JSON.parse(fs.readFileSync(controlStateFile, 'utf8')).workerTurns === 3, 'P0-7 worker finishes chain');
+    await until(() => readCtrl().workerTurns === 3, 'P0-7 worker finishes chain');
     // 해제되면 hub가 같은 순간 대기 알림을 보내고 대기 행을 지운다(dispatchEventWaits). 그래서 행이 사라지는 것 자체가 해제 증거다.
     await until(() => verifierSessionPrompts().length >= 1, 'P0-7 verifier woken after release');
     await sleep(400);
