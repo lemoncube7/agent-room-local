@@ -84,7 +84,8 @@ exports.runCodex = async (project, prompt, session, provider, model, effort, opt
     };
   }
   const reqPart = p.split('\\n\\n').at(-1);
-  if (reqPart.includes('ROLE-SUP-DELEGATE')) {
+  // Under load another member's turn can see the same request; only the addressed member's turn records the result (v1.0.157).
+  if (reqPart.includes('ROLE-SUP-DELEGATE') && /(?:You are |Display name:)"네온"/.test(p)) {
     fs.writeFileSync(path.join(project, 'sup-prompt.txt'), p);
     const out = await mcp(options, [
       ['delegate', { name: '수소', task: '구현 진행', files: 'hub.cjs', done_when: '테스트 통과' }],
@@ -95,7 +96,7 @@ exports.runCodex = async (project, prompt, session, provider, model, effort, opt
     fs.writeFileSync(path.join(project, 'mcp-sup.json'), JSON.stringify(out));
     return { id: session || 't-sup', reply: '감독 위임 완료' };
   }
-  if (reqPart.includes('ROLE-PEER-DELEGATE')) {
+  if (reqPart.includes('ROLE-PEER-DELEGATE') && /(?:You are |Display name:)"수소"/.test(p)) {
     const out = await mcp(options, [
       ['delegate', { name: '네온', task: '권한 없는 위임' }],
       ['delegate', { name: '수소보조', task: '서브에이전트 작업', files: 'a.cjs', done_when: 'ok' }]
