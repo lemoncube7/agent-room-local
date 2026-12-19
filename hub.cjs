@@ -11,6 +11,7 @@ const {gitSnapshot,detectParallelConflicts,checkCommitScope}=require('./git-guar
 const {createVerifyCache,computeVerifyFingerprint,formatCompactWorkSummary}=require('./verify-cache.cjs');
 const {createWakeManager,parseWakeTagSpec,parseTempWake}=require('./wake-agent.cjs');
 const {createSuperviseMode}=require('./supervise-mode.cjs');
+const addressing=require('./addressing.cjs');
 const {resolveMeetingScope}=require('./meeting-scope.cjs');
 const {classifyHttpRequest}=require('./remote-request-security.cjs');
 let getMeshStatus=()=>({enabled:false,role:'standalone',nodes:[]}), canUserRunDev=()=>true, startMesh=()=>{}, stopMesh=()=>{};
@@ -1393,7 +1394,10 @@ function announceMeetingTargets(plan,people,ranks,scope){
 // ③ 실행 감독 ④ 쉬고 있는 첫 에이전트. 이름이 여러 명 나왔을 때만 여러 명이고, 그 밖에는 항상 한 명이다.
 function fallbackResponders(plan,people,input){
   const body=String(input?.body||'');
-  const named=people.filter(p=>p.name&&body.includes(p.name));
+  // 직접 부른 사람이 먼저다(#9240: '오퍼스, 아스트라는 누가…'는 오퍼스만).
+  const addressed=addressing.addressedIds(body,people);
+  if(addressed.length)return addressed;
+  const named=people.filter(p=>p.name&&addressing.mentions(body,p.name));
   if(named.length)return named.map(p=>p.id);
   const ids=new Set(people.map(p=>p.id));
   const last=all("SELECT author FROM messages WHERE room=? AND seq<? AND retracted=0 AND request NOT LIKE 'receipt:%' AND author NOT LIKE 'human:%' AND author NOT LIKE 'system:%' AND author NOT LIKE 'external:%' ORDER BY seq DESC LIMIT 20",plan.room,plan.seq)
@@ -1507,7 +1511,7 @@ async function planReplies(plan){
           'workItems: for a new public user request that calls for concrete work, list each requested outcome separately as {"text":"short requirement in Korean","owner":"exact name of a positively ranked agent or null"}. Preserve all requested outcomes. Use [] for chat, questions, agent replies, progress follow-ups, and discussion-only meetings. These items track work only and do not change routing or permissions.',
           '',
           '## 1. Hard rules (apply first)',
-          '- An agent named in the message (or clearly meant by recentMessages, e.g. "쟤", "이어서") gets rank 1, even if it is working.',
+          '- An agent the message addresses (called by name to act or answer: "오퍼스,", "테라야", "@이름", or clearly meant by recentMessages, e.g. "쟤", "이어서") gets rank 1, even if it is working. An agent only mentioned as the topic is not addressed: "오퍼스, 아스트라는 누가 호출해?" gives rank 1 to 오퍼스 only.',
           '- Include every roster name exactly once.',
           '- Short answer to a question: when the message is a brief yes/no or go-ahead ("어", "응", "네", "해", "올려", "아니", "ok") and a recent agent message asked the user a question or offered to do something, give rank 1 only to the agent that asked, even if it asked in plain text, other agents posted around it, or another agent is the lead or parent. If several asked, choose the latest one.',
           '- Do not give rank 1 to an agent only because it is busy with earlier work or appears in recentMessages. An agent that this message does not address, and whose ongoing work it does not change, gets rank 0 (it keeps working without a new turn).',
@@ -1614,6 +1618,9 @@ async function planReplies(plan){
       const bestId=(best&&people.find(p=>p.name===best.name)?.id)||people[0].id;
       ranks.set(bestId,1);
     }
+    // @arch 03#부른-사람만-1순위
+    // 판정이 이름이 나온 에이전트를 모두 1순위로 잡던 것(#9240) 보정: 직접 부른 사람만 1순위, 이름만 나온 사람은 0순위.
+    if(!isAgent&&!explicitNoReply&&!coordinate&&!forcedFlow&&people.length)addressing.applyAddressing(ranks,String(input?.body||''),people);
     // 계열 지정("클로드계와 반중력계가 회의해")은 판정 AI가 일부만 고르는 일이 있어 허브가 문장에서 직접 정한다.
     let scopeInfo=null;const scopeExcluded=new Set();
     if(!isAgent&&!explicitNoReply&&!input.recipient&&people.length){
@@ -2675,6 +2682,7 @@ function runRoomTool({turn,name,args={}}){
         if(!res.ok)return {ok:false,error:res.error};
         if(res.review==='pending')return {ok:true,review:'pending',note:res.note};
         if(res.review==='requested')return {ok:true,review:'requested',reviewer:res.reviewer,note:res.note};
+        if(res.review==='checking')return {ok:true,review:'checking',note:res.note};
         return {ok:true,unit:unitRootSeq(targetSeq)};
       }
       case 'review_verdict':{
@@ -6122,20 +6130,21 @@ function otherClaimedDirtyFiles(unit,author){
 // Every git repo the work may live in: the project itself and its direct child repos. A project folder that is a repo
 // and also holds the real repo (E:\agentroomfolder → agent-room-release) pointed the reviewer at the wrong one (솔's
 // review of v1.0.131), so each repo with changes since the unit opened is listed with its own base commit.
-function unitChange(unit,project,author=null){
+// 저장소마다 git을 몇 번씩 부르므로 동기(spawnSync)로 돌면 저장소가 많은 폴더(E:\agentroomfolder: 8개)에서 허브가 수 초 멈춰
+// close_work 같은 room 도구 호출이 시간 초과로 끝났다(#9244). 비동기로, 저장소끼리 동시에 돈다.
+async function unitChange(unit,project,author=null){
   if(!project||!fs.existsSync(project))return null;
   // The user's request time, not the unit row: agents often change files before calling checklist.
   const startedAt=one('SELECT created FROM messages WHERE seq=?',unit.seq)?.created||unit.created;
   const otherFiles=otherClaimedDirtyFiles(unit,author);
   const roots=[project];
   try{for(const d of fs.readdirSync(project,{withFileTypes:true}))if(d.isDirectory()&&!d.name.startsWith('.')&&d.name!=='node_modules')roots.push(path.join(project,d.name));}catch{}
-  const repos=[];
   let anyCommitted=false;
-  for(const repo of roots){
-    if(!fs.existsSync(path.join(repo,'.git')))continue;
-    const git=args=>{try{const r=spawnSync('git',args,{cwd:repo,encoding:'utf8',timeout:8000,windowsHide:true,maxBuffer:16*1024*1024});return r.status===0?String(r.stdout||''):null;}catch{return null;}};
-    const base=(git(['rev-list','-1','--before='+startedAt,'HEAD'])||'').trim()||'HEAD';
-    const committedSet=new Set((git(['diff','--name-only',base,'HEAD'])||'').split(/\r?\n/).map(normalizeClaimedPath).filter(Boolean));
+  const scan=async repo=>{
+    if(!fs.existsSync(path.join(repo,'.git')))return null;
+    const git=args=>new Promise(resolve=>execFile('git',args,{cwd:repo,encoding:'utf8',timeout:8000,windowsHide:true,maxBuffer:16*1024*1024},(err,stdout)=>resolve(err?null:String(stdout||''))));
+    const base=((await git(['rev-list','-1','--before='+startedAt,'HEAD']))||'').trim()||'HEAD';
+    const committedSet=new Set(((await git(['diff','--name-only',base,'HEAD']))||'').split(/\r?\n/).map(normalizeClaimedPath).filter(Boolean));
     if(committedSet.size)anyCommitted=true;
     const matchesOther=file=>{
       if(!otherFiles.size)return false;
@@ -6143,7 +6152,7 @@ function unitChange(unit,project,author=null){
       if(committedSet.has(norm))return false;
       return otherFiles.has(norm)||otherFiles.has(path.posix.basename(norm));
     };
-    const numstat=(git(['diff','--numstat',base])||'').trim().split(/\r?\n/).filter(Boolean);
+    const numstat=((await git(['diff','--numstat',base]))||'').trim().split(/\r?\n/).filter(Boolean);
     let lines=0;
     const files=[];
     for(const row of numstat){
@@ -6154,16 +6163,16 @@ function unitChange(unit,project,author=null){
       if(Number.isFinite(d))lines+=d;
       files.push(file.trim());
     }
-    const stat=otherFiles.size&&files.length?files.length+' file(s), '+lines+' line(s)':((git(['diff','--shortstat',base])||'').trim());
+    const stat=otherFiles.size&&files.length?files.length+' file(s), '+lines+' line(s)':(((await git(['diff','--shortstat',base]))||'').trim());
     // New files are not in git diff until added. Count the ones created after the unit opened (older clutter is not this work).
     const since=Date.parse(startedAt)||0;
-    const fresh=(git(['ls-files','--others','--exclude-standard'])||'').split('\n').filter(f=>f&&!f.endsWith('/')&&!matchesOther(f)).slice(0,200).filter(f=>{try{return fs.statSync(path.join(repo,f)).mtimeMs>=since;}catch{return false;}});
+    const fresh=((await git(['ls-files','--others','--exclude-standard']))||'').split('\n').filter(f=>f&&!f.endsWith('/')&&!matchesOther(f)).slice(0,200).filter(f=>{try{return fs.statSync(path.join(repo,f)).mtimeMs>=since;}catch{return false;}});
     for(const f of fresh.slice(0,30)){try{const st=fs.statSync(path.join(repo,f));if(st.size<=512*1024)lines+=fs.readFileSync(path.join(repo,f),'utf8').split('\n').length;}catch{}}
-    if(!lines)continue;
+    if(!lines)return null;
     files.push(...fresh.map(f=>f+' (새 파일)'));
-    repos.push({repo,base,stat:[files.length>fresh.length?stat:'',fresh.length?'새 파일 '+fresh.length+'개':''].filter(Boolean).join(' · '),lines,files});
-    if(repos.length>=4)break;
-  }
+    return {repo,base,stat:[files.length>fresh.length?stat:'',fresh.length?'새 파일 '+fresh.length+'개':''].filter(Boolean).join(' · '),lines,files};
+  };
+  const repos=(await Promise.all(roots.map(scan))).filter(Boolean).slice(0,4);
   if(!repos.length)return null;
   repos.sort((x,y)=>y.lines-x.lines);
   return {repos,lines:repos.reduce((sum,r)=>sum+r.lines,0),hasCommitted:anyCommitted};
@@ -6250,13 +6259,21 @@ function pickReviewer(room,author,reasons=[],excludeIds=[]){
 }
 const ensureReviewAuthor=room=>stepAuthor(room,'review','교차 검토');
 const REVIEW_REASON_TEXT={deploy:'배포가 들어간 작업',unverified:'확인 못 한 항목이 있음',high_impact:'핵심 파일(DB·허브·원격·배포 스크립트) 변경',big:'변경이 큼'};
-function unitReviewGate(unit,author,report){
-  if(!unit||unit.kind==='meeting'||!readAppSettings().crossReview)return null;
+// 교차 검토를 고려할 단위인지(설정·회의·이전 회차). 아니면 git을 볼 필요 없이 바로 닫는다.
+function reviewGateMayApply(unit){
+  if(!unit||unit.kind==='meeting'||!readAppSettings().crossReview)return false;
   const prev=readReview(unit);
-  if(prev&&prev.state!=='rejected')return null;
-  if((prev?.round||0)>=REVIEW_MAX_ROUNDS)return null;
+  if(prev&&prev.state!=='rejected')return false;
+  return (prev?.round||0)<REVIEW_MAX_ROUNDS;
+}
+async function unitReviewGate(unit,author,report){
+  if(!reviewGateMayApply(unit))return null;
+  const prev=readReview(unit);
   const project=one('SELECT project FROM cli_sessions WHERE member=?',author)?.project;
-  const change=unitChange(unit,project,author);
+  const change=await unitChange(unit,project,author);
+  // 기다리는 사이 단위가 닫혔거나 검토가 시작됐으면 손대지 않는다.
+  const now=one('SELECT * FROM work_units WHERE seq=?',unit.seq);
+  if(!now||now.closed_at||readReview(now)?.state==='pending')return {skip:true};
   const reasons=unitReviewReasons(unitItems(unit),change);
   if(!reasons.length)return null;
   const reviewer=pickReviewer(unit.room,author,reasons);
@@ -6737,11 +6754,22 @@ function tryCloseWorkUnit(seq,member,report){
   const review=readReview(unit);
   if(review?.state==='pending'&&review.reviewer===member)return {ok:false,error:'You are the cross reviewer of this unit. Use review_verdict instead of close_work.'};
   if(review?.state==='pending')return {ok:true,review:'pending',note:review.reviewerName+' is still reviewing. The unit closes when the verdict arrives. Finish your reply now.'};
-  const reviewer=unitReviewGate(unit,member,cleanReport);
-  if(reviewer){notifyStateChange();return {ok:true,review:'requested',reviewer:reviewer.name,note:'Cross review requested from '+reviewer.name+' (another model family). The unit closes when it passes; if it is rejected you get the notes in a new turn. Finish your reply now and tell the user the review is under way.'};}
-  closeUnit(seq,cleanReport);notifyStateChange();
-  return {ok:true};
+  // @arch 03#작업-닫기-비동기-검토
+  // 교차 검토가 필요한지(바뀐 파일 수·종류)는 git으로 보는데, 이것을 기다리면 허브가 멈춰 도구 호출이 시간 초과로 끝났다(#9244).
+  // 검사는 백그라운드에서 하고 바로 답한다. 결과에 따라 단위를 닫거나 교차 검토를 요청한다.
+  if(!reviewGateMayApply(unit)){closeUnit(seq,cleanReport);notifyStateChange();return {ok:true};}
+  if(closingUnits.has(rootSeq))return {ok:true,review:'checking',note:'This unit is already being closed (checking whether a cross review is needed). Finish your reply now.'};
+  closingUnits.add(rootSeq);
+  unitReviewGate(unit,member,cleanReport).then(reviewer=>{
+    if(reviewer?.skip)return;
+    if(reviewer){notifyStateChange();return;}
+    const cur=one('SELECT closed_at FROM work_units WHERE seq=?',rootSeq);
+    if(cur&&!cur.closed_at){closeUnit(seq,cleanReport);notifyStateChange();}
+  }).catch(error=>{directDiagnostic('작업 닫기 검토 확인 실패 #'+rootSeq+': '+(error?.message||error));const cur=one('SELECT closed_at FROM work_units WHERE seq=?',rootSeq);if(cur&&!cur.closed_at){closeUnit(seq,cleanReport);notifyStateChange();}})
+    .finally(()=>closingUnits.delete(rootSeq));
+  return {ok:true,review:'checking',note:'Closing: the hub checks in the background whether a cross review is needed. The unit closes by itself, or a cross review is requested and you get its notes if rejected. Finish your reply now.'};
 }
+const closingUnits=new Set();
 // @arch 03#남의-작업-단위-보호
 // 작업 번호 없이 check_item·close_work를 부르면 이번 턴의 작업 단위로 간다. 그 턴이 다른 에이전트의 글에서 시작됐고
 // 그 단위의 항목·검토가 모두 다른 사람 몫이면 거절한다(#8443 근거가 #8438에 들어간 사고). 맞다면 unit 번호를 적으면 된다.

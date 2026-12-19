@@ -186,7 +186,9 @@ async function main() {
     await control({ action: 'user_message', room, text: '@클로드 HIGH-IMPACT-REVIEW' });
     await until(async () => fs.existsSync(path.join(root, 'mcp-high.json')) && (await state()).members.every(m => !m.busy), 'high impact review');
     const mcpHigh = JSON.parse(fs.readFileSync(path.join(root, 'mcp-high.json'), 'utf8'));
-    assert.match(mcpHigh.at(-1), /close_work:OK.*"review":"requested"/, 'small hub.cjs edit must trigger high_impact cross review: ' + JSON.stringify(mcpHigh));
+    // close_work answers at once and checks the change in the background (#9244); the unit then waits for a review.
+    assert.match(mcpHigh.at(-1), /close_work:OK.*"review":"checking"/, JSON.stringify(mcpHigh));
+    await until(() => { const u = db.prepare("SELECT w.closed_at,w.review FROM work_units w JOIN messages m ON m.seq=w.seq WHERE m.body LIKE ?").get('%HIGH-IMPACT-REVIEW%'); return u && !u.closed_at && JSON.parse(u.review || 'null')?.state === 'pending'; }, 'small hub.cjs edit must trigger high_impact cross review');
 
     // Reset git working tree & test doc-only >30 line change -> skips unnecessary cross review
     git('checkout', '--', 'hub.cjs');
@@ -195,7 +197,7 @@ async function main() {
     await until(async () => fs.existsSync(path.join(root, 'mcp-doc.json')) && (await state()).members.every(m => !m.busy), 'doc only skip');
     const mcpDoc = JSON.parse(fs.readFileSync(path.join(root, 'mcp-doc.json'), 'utf8'));
     assert.match(mcpDoc.at(-1), /close_work:OK/, 'doc-only change must close without cross review');
-    assert.doesNotMatch(mcpDoc.at(-1), /"requested"/);
+    await until(() => { const u = db.prepare("SELECT w.closed_at,w.review FROM work_units w JOIN messages m ON m.seq=w.seq WHERE m.body LIKE ?").get('%DOC-ONLY-SKIP%'); return u?.closed_at && !u.review; }, 'doc-only change closes without cross review');
 
     // 2b. Answer-only unit must NOT trigger false cross review when another agent has dirty claimed hub.cjs
     fs.appendFileSync(path.join(root, 'hub.cjs'), '\n// concurrent peer edit\n');
@@ -205,7 +207,7 @@ async function main() {
     await until(async () => fs.existsSync(path.join(root, 'mcp-answer.json')) && (await state()).members.every(m => !m.busy), 'answer only dirty skip');
     const mcpAns = JSON.parse(fs.readFileSync(path.join(root, 'mcp-answer.json'), 'utf8'));
     assert.match(mcpAns.at(-1), /close_work:OK/, 'answer-only unit must close cleanly');
-    assert.doesNotMatch(mcpAns.at(-1), /"requested"/, 'peer dirty hub.cjs must not trigger false review on answer-only unit');
+    await until(() => { const u = db.prepare("SELECT w.closed_at,w.review FROM work_units w JOIN messages m ON m.seq=w.seq WHERE m.body LIKE ?").get('%ANSWER-ONLY-DIRTY%'); return u?.closed_at && !u.review; }, 'peer dirty hub.cjs must not trigger false review on answer-only unit');
     git('checkout', '--', 'hub.cjs');
 
     // 2c. Explicit #unitSeq closing closes an earlier open unit in the same room via [[ITEM: #seq n done: ...]] / [[CLOSE: #seq ...]]

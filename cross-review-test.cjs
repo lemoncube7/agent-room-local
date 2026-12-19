@@ -129,7 +129,8 @@ async function main(){
     const t=turns();
     const first=t.find(x=>x.provider==='claude'&&/REVIEW-A/.test(x.cur));
     assert.match(first.out[0],/review_verdict/,'tools/list has review_verdict');
-    assert.match(first.out.at(-1),/^close_work:OK .*"review":"requested".*코덱스/,'big change asks for review: '+first.out.at(-1));
+    // close_work answers at once; the review gate runs in the background (#9244). The request row below proves the reviewer.
+    assert.match(first.out.at(-1),/^close_work:OK .*"review":"checking"/,'big change is checked in the background: '+first.out.at(-1));
     const r1=t.find(x=>x.provider==='codex'&&x.out.length===4);
     assert.match(r1.out[1],/^close_work:ERR /,'reviewer turn cannot close the unit');
     assert.match(r1.out[2],/^review_verdict:ERR .*notes/,'reject needs notes');
@@ -138,7 +139,7 @@ async function main(){
     assert.equal(req1.recipient,reviewer);
     assert.match(req1.body,/변경이 큼/);assert.doesNotMatch(req1.body,/line 39/,'no diff text in the room');assert.match(req1.body,/git diff [0-9a-f]+/);assert.match(req1.body,/a\.txt/);assert.ok(req1.body.length<1200,'short request: '+req1.body.length);assert.match(req1.body,/단위 시험 통과/);
     const back=t.find(x=>x.provider==='claude'&&/교차 검토 반려/.test(x.cur));
-    assert.match(back.out.at(-1),/^close_work:OK .*"requested"/);
+    assert.match(back.out.at(-1),/^close_work:OK .*"checking"/);
     assert.match(a.closing,/경계값 고침[\s\S]*교차 검토 통과 \(코덱스\): 테스트 통과 확인/);
     const ra=JSON.parse(a.review);assert.equal(ra.state,'passed');assert.equal(ra.round,2);assert.equal(ra.history.length,2);
 
