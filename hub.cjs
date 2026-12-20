@@ -1413,7 +1413,9 @@ async function planReplies(plan){
   try{
     const allPeople=all("SELECT members.id,name,members.role,members.parent,COALESCE(members.sub_kind,'resident') AS sub_kind,provider,model,effort,project FROM deliveries JOIN members ON members.id=deliveries.member JOIN cli_sessions ON cli_sessions.member=deliveries.member WHERE seq=? AND deliveries.state='ranking' AND members.state='approved' ORDER BY members.rowid",plan.seq);
     const input=one('SELECT m.body,m.author,m.recipient,m.relay_root,m.created,m.request,mem.name AS authorName FROM messages m LEFT JOIN members mem ON mem.id=m.author WHERE m.seq=?',plan.seq);
-    const named=p=>String(input?.body||'').includes(p.name);
+    // 짧은 이름("오퍼스")도 이름으로 본다. 전체 이름("오퍼스 5.5")만 보면 사용자가 '오퍼스, 네가 해봐'라고 불러도
+    // 일시정지한 오퍼스가 깨지 않고 참고용으로만 전달됐다(#9478).
+    const named=p=>addressing.mentions(String(input?.body||''),p.name);
     // Only temporary task workers stay out of automatic ranking unless named; resident subagents remain eligible.
     const usable=allPeople.filter(p=>(p.sub_kind!=='task'||named(p))&&(!quotaExhausted(p.id)||named(p)));
     const pausedWakeables=all("SELECT members.id,name,members.role,members.parent,COALESCE(members.sub_kind,'resident') AS sub_kind,provider,model,effort,project FROM members JOIN cli_sessions ON cli_sessions.member=members.id WHERE members.room=? AND members.state='approved' AND COALESCE(members.paused,0)=1 AND COALESCE(members.user_locked,0)=0 AND COALESCE(members.sub_kind,'resident')<>'task' ORDER BY COALESCE(members.position,9999),members.rowid",plan.room)

@@ -1,7 +1,7 @@
 'use strict';
 // 직접 부른 에이전트만 1순위, 이름만 나온 에이전트는 0순위(#9240). @arch 03#부른-사람만-1순위
 const assert = require('node:assert/strict');
-const { isAddressed, addressedIds, applyAddressing } = require('./addressing.cjs');
+const { isAddressed, addressedIds, applyAddressing, mentions } = require('./addressing.cjs');
 
 const people = [
   { id: 'o', name: '오퍼스 5.5' }, { id: 'a', name: '아스트라 6.3' }, { id: 's', name: '솔 6.2' },
@@ -18,6 +18,9 @@ assert.deepEqual(addressedIds('정리했어. 테라, 검증해 줘', people), ['
 assert.deepEqual(addressedIds('아스트라가 한 거 맞아?', people), [], 'a topic mention is not addressing');
 assert.deepEqual(addressedIds('업데이트해', people), []);
 assert.equal(isAddressed('솔아 이거 봐', '솔 6.2'), true);
+// #9478: a paused agent called by its short name must count as named (hub planReplies uses mentions for paused wake)
+assert.equal(mentions('오퍼스, 네가 주도해서 해봐.', '오퍼스 5.5'), true);
+assert.equal(mentions('업데이트해', '오퍼스 5.5'), false);
 
 // #9240: judge gave both rank 1 → only the addressee stays
 let ranks = new Map([['o', 1], ['a', 1], ['s', 0], ['h', 0], ['t', 1]]);
