@@ -2350,7 +2350,8 @@ function storeCoordinationMessage(room,author,body,root){
     run("INSERT OR IGNORE INTO deliveries(seq,member,state,priority) VALUES(?,?,'context_only',0)",seq,id);
   return seq;
 }
-const FOLLOWUP_LIMIT=24;
+// #10086: 9명 병렬 개발에서 24회로는 정상 후속 작업이 하루 세 번 멈췄다. 무한 왕복은 PINGPONG_PAIR_LIMIT이 따로 막는다.
+const FOLLOWUP_LIMIT=72;
 const PINGPONG_PAIR_LIMIT=6;
 function hasPendingRoomRun(room,root,targetId){
   return Boolean(one("SELECT 1 FROM deliveries d JOIN messages m ON m.seq=d.seq WHERE d.member=? AND m.room=? AND d.state IN ('queued','submitting','working','accepted') AND COALESCE(d.priority,1)>0 AND (m.relay_root=? OR m.seq=? OR m.author=?)",targetId,room,root,root,'system:'+room));

@@ -1,6 +1,6 @@
 'use strict';
 // Follow-up & ping-pong limit test (#8236):
-// 1. Multi-agent collaboration beyond the old 12-limit (up to FOLLOWUP_LIMIT=24) succeeds.
+// 1. Multi-agent collaboration beyond the old 12-limit (up to FOLLOWUP_LIMIT=72) succeeds.
 // 2. Same-pair back-and-forth >= PINGPONG_PAIR_LIMIT=6 is blocked cleanly while a 3rd agent can still be called.
 // 3. When target already has a queued/working delivery (e.g. handoff verification), no contradictory notice is stored.
 // 4. progress: messages do not consume follow-up quota.
@@ -52,26 +52,26 @@ const queueForRoom = (room, author, seq, recipient) => {
 const ctx = vm.createContext({ db, one, all, run, storeMessage, queueForRoom });
 vm.runInContext(source.slice(start, end), ctx);
 
-// 1. Progress messages do not consume limit, and 3-agent circular collaboration (A->B->C->A) succeeds up to 24 hops and blocks on the 25th
+// 1. Progress messages do not consume limit, and 3-agent circular collaboration (A->B->C->A) succeeds up to 72 hops and blocks on the 73rd
 for (let i = 0; i < 4; i++) {
   const ps = storeMessage('r1', 'a1', 'progress', 1, null, 'progress:' + i);
   run("INSERT INTO deliveries VALUES (?,'a2','answered',1)", ps);
 }
 const ring = ['a1', 'a2', 'a3'];
-for (let i = 0; i < 24; i++) {
+for (let i = 0; i < 72; i++) {
   const sender = ring[i % 3];
   const target = ring[(i + 1) % 3];
   const s = storeMessage('r1', sender, 'hop ' + (i + 1), 1, null, 'hop:' + i);
   const routed = ctx.routeAgentReply('r1', sender, s, null, new Set([target]), 1, true);
-  assert.ok(routed.has(target), '3-agent circular hop ' + (i + 1) + ' (up to 24) must route');
+  assert.ok(routed.has(target), '3-agent circular hop ' + (i + 1) + ' (up to 72) must route');
   run("UPDATE deliveries SET state='answered' WHERE seq=? AND member=?", s, target);
 }
-const hop25 = storeMessage('r1', 'a1', 'hop 25', 1, null, 'hop:25');
+const hop25 = storeMessage('r1', 'a1', 'hop 73', 1, null, 'hop:73');
 const blocked25 = ctx.routeAgentReply('r1', 'a1', hop25, null, new Set(['a2']), 1, true);
-assert.equal(blocked25.has('a2'), false, '25th follow-up must be blocked by FOLLOWUP_LIMIT=24');
+assert.equal(blocked25.has('a2'), false, '73rd follow-up must be blocked by FOLLOWUP_LIMIT=72');
 const ringNotices = all("SELECT body FROM messages WHERE author='system:followup:r1' AND relay_root=1");
 assert.equal(ringNotices.length, 1);
-assert.match(ringNotices[0].body, /후속 호출 한도\(24회\).*에이전트B/);
+assert.match(ringNotices[0].body, /후속 호출 한도\(72회\).*에이전트B/);
 
 // 2. Consecutive same-pair ping-pong allows 6 hops and blocks the 7th, while a 3rd agent can still be called
 for (let i = 0; i < 6; i++) {
@@ -109,4 +109,4 @@ const afterReset = storeMessage('r1', 'a1', 'a1->a2 after c', 2, null, 'pp:reset
 const routedAfterReset = ctx.routeAgentReply('r1', 'a1', afterReset, null, new Set(['a2']), 2, true);
 assert.ok(routedAfterReset.has('a2'), 'a1->a2 must route again after 3rd agent broke consecutive streak');
 
-console.log('Passed: followup limit (3-agent ring 24 allowed/25 blocked, consecutive pair 6 allowed/7 blocked & reset, progress exclusion, active-delivery notice suppression).');
+console.log('Passed: followup limit (3-agent ring 72 allowed/73 blocked, consecutive pair 6 allowed/7 blocked & reset, progress exclusion, active-delivery notice suppression).');
