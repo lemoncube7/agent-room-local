@@ -118,6 +118,7 @@ stateDiagram-v2
 - **동일 한도 풀 재배정 금지 (`reassignJobTask`):** 협업 작업에서 한도 소진(`quota`)으로 재배정할 때는 원래 담당과 같은 한도 풀의 에이전트를 제외하고, 다른 풀·잔여 한도가 높은 에이전트를 우선 선택한다.
 - **1회 자동 승급 (`escalateCascade`, `cascade_escalations`):**
   - 단독 공개 사용자 요청 턴이 `cli_error`·`timeout`·`empty_response`·`usage_limit`로 실패하거나(`auth_expired`·병렬 동시 응답·서브에이전트 제외), 교차 검토 2회 반려 시 검토자와 작성자 외 다른 한도 풀의 가용 에이전트가 있으면 `unit-cascade:<원요청>:1` 보호 턴으로 **최대 1회** 승급한다(상위 티어·유휴·잔여 한도 우선).
+  - 자동 승급과 협업 작업 재배정은 체크리스트 상태·근거, 같은 작업에 연결된 직전 담당의 공개 진행 기록 최대 3개, 딸린 작업과 검토 상태를 최대 2,000자의 인계 꾸러미로 첨부한다. 비공개·철회·무관한 메시지는 제외한다. 재배정 중에는 Git을 동기 조회하지 않으므로 변경 파일은 인계받은 담당자가 기존 작업 범위를 기준으로 확인한다.
   - 요청당 1회 상한을 `cascade_escalations(root PRIMARY KEY)` 테이블로 강제하고, 승급 턴 토큰은 `turn_usage`에 `phase='cascade'`로 원 요청에 합산된다.
 - **화면 및 끄기:** 고급 설정 "한도 인식형 캐스케이드"(`appSettings.quotaCascade`, 기본 켜짐)와 `토큰·전략` 창에서 전략별 예상 소모 배수를 표시한다.
 - 검증: `cascade-strategy-test.cjs`.

@@ -7,6 +7,7 @@ const path = require('node:path');
 const http = require('node:http');
 const zlib = require('node:zlib');
 const {createHandoff}=require('./handoff.cjs');
+const {createHandoffPacketBuilder}=require('./handoff-packet.cjs');
 const {gitSnapshot,detectParallelConflicts,checkCommitScope}=require('./git-guard.cjs');
 const {createVerifyCache,computeVerifyFingerprint,formatCompactWorkSummary}=require('./verify-cache.cjs');
 const {createWakeManager,parseWakeTagSpec,parseTempWake}=require('./wake-agent.cjs');
@@ -3413,7 +3414,7 @@ function storeInterim(jobId,author,room,sender,text,index,root=null,delegationId
   let seq=null;
   if(text){
     const requestKey=String(jobId).startsWith('interim:')&&String(jobId).endsWith(':')?jobId+index:'interim:'+jobId+':'+index;
-    const inserted=run('INSERT OR IGNORE INTO messages(room,author,request,body,created,recipient) VALUES(?,?,?,?,?,?)',room,author,requestKey,text,new Date().toISOString(),privateTo);
+    const inserted=run('INSERT OR IGNORE INTO messages(room,author,request,body,created,recipient,relay_root) VALUES(?,?,?,?,?,?,?)',room,author,requestKey,text,new Date().toISOString(),privateTo,root);
     if(!inserted.changes)return;
     seq=Number(inserted.lastInsertRowid);
     if(!privateTo)for(const {id} of all("SELECT id FROM members WHERE room=? AND state='approved' AND id<>?",room,author)){
@@ -5802,8 +5803,9 @@ function reassignJobTask(job,task){
   if(!pick)return false;
   const author=ensureJobAuthor(t.room);
   const why=task._why==='quota'?'한도 소진':'실행 실패('+task._why+')';
+  const packet=buildHandoffPacket(t.room,job.id,t.owner);
   const body='[협업 작업 #'+job.id+' 재배정] '+(task.owner||'원래 담당')+'이(가) '+why+'으로 멈춘 작업 #'+t.id+'을 이어서 맡아 주세요.\n할 일: '+t.next
-    +(t.files?'\n담당 범위: '+t.files:'')+'\n이미 된 부분은 파일 상태를 먼저 확인하고 반복하지 마세요. 끝나면 결과를 보고하고 [[HANDOFF_COMPLETE:'+t.id+']]를 쓰세요.';
+    +(t.files?'\n담당 범위: '+t.files:'')+(packet?'\n'+packet:'')+'\n이미 된 부분은 파일 상태를 먼저 확인하고 반복하지 마세요. 끝나면 결과를 보고하고 [[HANDOFF_COMPLETE:'+t.id+']]를 쓰세요.';
   const seq=storeMessage(t.room,author,body,job.id,pick.id,'job-reassign:'+t.id);
   run("INSERT INTO deliveries(seq,member,state,priority) VALUES(?,?,'queued',1)",seq,pick.id);
   const at=new Date().toISOString();
@@ -6093,6 +6095,7 @@ if(!all('PRAGMA table_info(work_units)').some(c=>c.name==='review'))db.exec('ALT
 const REVIEW_MIN_LINES=Number(process.env.AGENT_ROOM_REVIEW_MIN_LINES)||30, REVIEW_MAX_ROUNDS=2;
 const REVIEW_WAIT_MS=Number(process.env.AGENT_ROOM_REVIEW_WAIT_MS)||30*60*1000;
 const readReview=unit=>{try{const v=JSON.parse(unit?.review||'null');return v&&typeof v==='object'?v:null;}catch{return null;}};
+const buildHandoffPacket=createHandoffPacketBuilder({one,all,unitItems,readReview});
 const writeReview=(seq,review)=>{run('UPDATE work_units SET review=? WHERE seq=?',JSON.stringify(review),seq);jobCache.delete(seq);};
 // Family by model name first: an Antigravity agent can run a Claude model, which shares Claude's blind spots.
 function modelFamily(provider,model){
@@ -6423,7 +6426,7 @@ function pickCascadeTarget(room,fromMember,excludeIds=[]){
 function escalateCascade(room,rootSeq,fromMember,reason,detail,excludeIds=[]){
   if(!rootSeq||!readAppSettings().quotaCascade)return null;
   if(one('SELECT 1 FROM cascade_escalations WHERE root=?',rootSeq))return null;
-  const reqRow=one('SELECT body,recipient,retracted FROM messages WHERE seq=?',rootSeq);
+  const reqRow=one('SELECT body,recipient,retracted FROM messages WHERE room=? AND seq=?',room,rootSeq);
   if(!reqRow||reqRow.retracted||reqRow.recipient)return null;
   const target=pickCascadeTarget(room,fromMember,excludeIds);
   if(!target)return null;
@@ -6433,6 +6436,7 @@ function escalateCascade(room,rootSeq,fromMember,reason,detail,excludeIds=[]){
   const body=['[한도 인식 자동 승급 · 작업 #'+rootSeq+' · 1/1회] '+(fromRow?.name||'이전 담당')+'이(가) '+whyText+'로 완료하지 못해 다른 한도 풀의 '+target.name+'에게 1회 승급했습니다.',
     '원래 요청: '+String(reqRow.body||'').replace(/\s+/g,' ').trim().slice(0,400),
     detail?'직전 사유: '+String(detail).replace(/\s+/g,' ').trim().slice(0,500):'',
+    buildHandoffPacket(room,rootSeq,fromMember),
     '이미 수정된 파일 상태를 먼저 확인해 중복 작업을 피하고, 남은 작업을 마무리해 주세요.'].filter(Boolean).join('\n');
   const seq=queueStepTurn(room,ensureCascadeAuthor(room),body,rootSeq,target.id,'unit-cascade:'+rootSeq+':1');
   run('INSERT OR IGNORE INTO cascade_escalations(root,room,from_member,to_member,from_pool,to_pool,reason,msg,created) VALUES(?,?,?,?,?,?,?,?,?)',
