@@ -157,6 +157,8 @@ $files += 'wake-agent-test.cjs'
 $files += 'test-runner.cjs'
 $files += 'user-label-test.cjs'
 $files += 'compact-session-test.cjs'
+$files += 'handoff-packet.cjs'
+$files += 'handoff-packet-test.cjs'
 $files += 'addressing.cjs'
 $files += 'addressing-test.cjs'
 $files += 'continuation-test.cjs'
@@ -188,6 +190,7 @@ try {
     $releaseTests = @(
         # 오래 걸리는 시험을 앞에 둔다(시범 실행 기준 145·130·101·58·47·47초). 끝에 혼자 도는 꼬리 시간을 줄인다.
         'job-flow-test.cjs',
+        'handoff-packet-test.cjs',
         'quota-return-test.cjs',
         'smoke-test.cjs',
         'flow-regression-test.cjs',

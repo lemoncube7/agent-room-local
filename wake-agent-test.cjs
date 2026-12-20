@@ -170,7 +170,7 @@ async function runHubIntegrationTest() {
     'shared-cutover.cjs', 'shared-direct.cjs', 'shared-tls.cjs', 'shared-tunnel.cjs',
     'shared-cloudflared.cjs', 'shared-consensus.cjs', 'shared-replication.cjs',
     'shared-permissions.cjs', 'db.cjs', 'limits.cjs', 'usage-budget.cjs',
-    'verify-cache.cjs', 'wake-agent.cjs','addressing.cjs', 'context-clip.cjs', 'supervise-mode.cjs',
+    'verify-cache.cjs', 'wake-agent.cjs','handoff-packet.cjs','addressing.cjs', 'context-clip.cjs', 'supervise-mode.cjs',
     'meeting-scope.cjs', 'cli-versions.cjs', 'updater.cjs', 'bridge.cjs',
     'handoff.cjs', 'git-guard.cjs', 'work-insights.cjs', 'status-board.cjs',
     'project-ledger.cjs', 'index.html', 'VERSION'
