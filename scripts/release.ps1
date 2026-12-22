@@ -143,6 +143,7 @@ $files += 'context-efficiency-test.cjs'
 $files += 'assignment-recheck-test.cjs'
 $files += 'followup-limit-test.cjs'
 $files += 'answer-visibility-test.cjs'
+$files += 'message-search-test.cjs'
 $files += 'background-job-wait-test.cjs'
 $files += 'project-horizon-arch-test.cjs'
 $files += 'usage-instrumentation-test.cjs'
@@ -250,6 +251,7 @@ try {
         'assignment-recheck-test.cjs',
         'followup-limit-test.cjs',
         'answer-visibility-test.cjs',
+        'message-search-test.cjs',
         'background-job-wait-test.cjs',
         'project-ledger-test.cjs',
         'status-board-test.cjs',

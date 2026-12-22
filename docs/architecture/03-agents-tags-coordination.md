@@ -519,6 +519,8 @@ flowchart LR
 - 회의 턴 안내의 한도 줄은 `meetingQuotaText`가 에이전트별로 만든다. 예: `네온 4 (Antigravity gemini): 5h 100% / weekly 90%`. agy 3p 원본을 한 줄로 늘어놓지 않는다.
 - `read_messages`(MCP 도구)는 `after`와 `limit`(기존) 외에 `seq`(한 메시지 지정)와 `full:true`(전문, 최대 30000자)를 받는다. 기본 응답은 본문 800자에서 자르고 `truncated`와 `length`를 준다. `after`는 이제 필수가 아니다.
 - agy가 `SUCCESS`인데 본문이 비면 CLI 원본 JSON을 방에 올리지 않는다. 한 번 재시도하고, 그래도 비면 `Antigravity · 빈 응답(턴 2회, 원인 미상).`으로 표시한다(`managed-codex.cjs`의 `emptyResponseError`, `runCodex`/`runWarmTurn` 재시도).
+- **방 글 전문 검색 `search_messages {query, limit, before}` (오퍼스 요청 #247, 사용자 승인 #10203):** 예전 방 글을 기억·요약으로 짐작하지 않고 원문을 찾아 확인하게 하는 읽기 전용 도구다. `db.cjs`의 `message_search`(FTS5 trigram, rowid=`messages.seq`, 열 room·body)에 `ensureMessageSearch`가 INSERT·철회·삭제 트리거를 걸고, 시작할 때 색인에 없는 글만 되채운다(되풀이 안전). `searchMessages`는 `read_messages`와 같은 보이는 범위 SQL(귓속말은 당사자만, 철회·중간보고·영수증 제외, 이 방만)을 쓰고, 질의 1~200자, 3자 미만은 LIKE(`%`·`_` 이스케이프), limit 기본 20·최대 50, 최신순, `before`로 다음 쪽(`nextBefore`), 발췌 약 160자를 돌려준다. 색인 표를 못 만들면 LIKE로 대신한다. 등록 자리: `bridge.cjs`(`agent-room` 서버 `optional` 도구 + `room` 서버 도구), `hub.cjs`(`/tool` action, `runRoomTool` case, `runTextRoomTool`·`[[TOOL:search_messages ...]]` 안내, 조율 턴 읽기 전용 허용 문구), `managed-codex.cjs`(`ROOM_TOOL_NAMES`). 도구 설명에 "예전 방 글을 짐작하지 말고 원문을 검색해 확인"을 넣었다. 한계: 낱말 그대로 찾는 검색이라 뜻이 비슷한 글은 못 찾고, 철회된 글과 다른 방 글은 나오지 않는다.
+- 시험: `message-search-test.cjs`(색인·트리거·되채우기·가시성·쪽 넘기기·등록 연결). `release.ps1` 시험 목록 두 곳에 들어 있다.
 - 시험: `context-clip-test.cjs`(글자 수 정확 확인과 소스 연결 확인). `release.ps1` 시험 목록에 들어 있다.
 
 

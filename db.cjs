@@ -182,6 +182,7 @@ function initDb(rootDir) {
       INSERT INTO delivery_history(seq,member,state,at) VALUES(NEW.seq,NEW.member,NEW.state,strftime('%Y-%m-%dT%H:%M:%fZ','now')); END;
     CREATE TABLE IF NOT EXISTS mesh_message_copy(room TEXT,source TEXT,seq INTEGER,author TEXT,body TEXT,created TEXT,PRIMARY KEY(room,source,seq));
   `);
+  ensureMessageSearch(db);
   return {
     db, all, one, run,
     local, outbox, spool, uploads, updateLog,
@@ -189,4 +190,54 @@ function initDb(rootDir) {
   };
 }
 
-module.exports = { initDb, providerNames, normalizeEffort, normalizePermission };
+
+// 방 글 전문 검색(search_messages). FTS5 trigram 색인(rowid = messages.seq). 색인이 없거나 만들 수 없으면 LIKE로 대신한다.
+const SEARCH_TOOL_DESCRIPTION = '예전 방 글을 짐작하지 말고 원문을 검색해 확인하세요. 기억이나 요약만 믿고 답하면 틀리기 쉬워서, 이 방에서 내가 볼 수 있는 글 안에서 낱말·번호·파일명을 찾아 seq와 발췌를 돌려줍니다. 결과 seq는 read_messages {"seq":N,"full":true}로 전문을 읽을 수 있습니다.';
+function ensureMessageSearch(db) {
+  try {
+    db.exec('CREATE VIRTUAL TABLE IF NOT EXISTS message_search USING fts5(room UNINDEXED, body, tokenize="trigram")');
+    db.exec(`
+      CREATE TRIGGER IF NOT EXISTS message_search_insert AFTER INSERT ON messages WHEN NEW.retracted=0 BEGIN
+        INSERT INTO message_search(rowid,room,body) VALUES(NEW.seq,NEW.room,NEW.body); END;
+      CREATE TRIGGER IF NOT EXISTS message_search_retract AFTER UPDATE OF retracted ON messages WHEN NEW.retracted<>0 BEGIN
+        DELETE FROM message_search WHERE rowid=NEW.seq; END;
+      CREATE TRIGGER IF NOT EXISTS message_search_delete AFTER DELETE ON messages BEGIN
+        DELETE FROM message_search WHERE rowid=OLD.seq; END;`);
+    // 되풀이해도 안전한 채우기: 색인에 없는 글만 넣는다.
+    db.exec("INSERT INTO message_search(rowid,room,body) SELECT m.seq,m.room,m.body FROM messages m WHERE m.retracted=0 AND m.seq NOT IN (SELECT rowid FROM message_search)");
+    return true;
+  } catch { return false; }
+}
+function searchMessages({ db, room, participant, query, limit, before }) {
+  const q = String(query ?? '').trim();
+  if (q.length < 1 || q.length > 200) return { ok: false, error: 'query는 1~200자여야 해요.' };
+  const lim = limit === undefined ? 20 : limit;
+  if (!Number.isSafeInteger(lim) || lim < 1 || lim > 50) return { ok: false, error: 'limit은 1~50 사이 정수여야 해요.' };
+  if (before !== undefined && (!Number.isSafeInteger(before) || before < 1)) return { ok: false, error: 'before는 양의 정수 seq여야 해요.' };
+  const visible = "m.room=? AND m.retracted=0 AND (m.recipient IS NULL OR m.recipient=? OR m.author=?) AND m.request NOT LIKE 'interim:%' AND m.request NOT LIKE 'receipt:%'";
+  const head = 'SELECT m.seq,u.name AS author,m.body,m.created FROM messages m JOIN members u ON u.id=m.author WHERE ';
+  const tail = ' AND (? IS NULL OR m.seq<?) ORDER BY m.seq DESC LIMIT ?';
+  const b = before ?? null;
+  let rows;
+  if ([...q].length >= 3) {
+    try {
+      rows = db.prepare(head + 'm.seq IN (SELECT rowid FROM message_search WHERE message_search MATCH ?) AND ' + visible + tail)
+        .all('"' + q.replace(/"/g, '""') + '"', room, participant, participant, b, b, lim);
+    } catch { rows = null; }
+  }
+  if (!rows) {
+    const like = '%' + q.replace(/[\\%_]/g, m => '\\' + m) + '%';
+    rows = db.prepare(head + "m.body LIKE ? ESCAPE '\\' AND " + visible + tail).all(like, room, participant, participant, b, b, lim);
+  }
+  const lowered = q.toLowerCase();
+  const results = rows.map(row => {
+    const body = String(row.body ?? '');
+    const at = Math.max(0, body.toLowerCase().indexOf(lowered));
+    const start = Math.max(0, at - 50);
+    const snippet = (start ? '…' : '') + body.slice(start, start + 160).replace(/\s+/g, ' ') + (start + 160 < body.length ? '…' : '');
+    return { seq: row.seq, author: row.author, created: row.created, snippet };
+  });
+  return { ok: true, results, count: results.length, nextBefore: results.length === lim ? results[results.length - 1].seq : null };
+}
+
+module.exports = { ensureMessageSearch, searchMessages, SEARCH_TOOL_DESCRIPTION, initDb, providerNames, normalizeEffort, normalizePermission };

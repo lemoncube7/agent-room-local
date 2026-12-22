@@ -226,6 +226,7 @@ async function receive(){
 const str={type:'string',minLength:1};
 const setup=(name,description,properties)=>({name,description,inputSchema:{type:'object',properties,required:Object.keys(properties),additionalProperties:false}});
 const pos={type:'integer',minimum:1};
+const SEARCH_DESC='예전 방 글을 짐작하지 말고 원문을 검색해 확인하세요. 기억이나 요약만 믿고 답하면 틀리기 쉬워서, 이 방에서 내가 볼 수 있는 글(귓속말은 당사자만, 철회된 글 제외) 안에서 낱말·번호·파일명을 찾아 seq와 발췌를 돌려줍니다. 3자 미만은 부분 일치로 찾습니다. limit 기본 20·최대 50, 최신순, before(seq)로 다음 쪽. 결과 seq는 read_messages {"seq":N,"full":true}로 전문을 읽으세요.';
 const optional=(name,description,properties,required)=>({name,description,inputSchema:{type:'object',properties,required,additionalProperties:false}});
 const tools=[
   setup('handoff_list','List tasks in your approved Agent Room.',{}),
@@ -241,6 +242,7 @@ const tools=[
   setup('join_room_code','Connect this existing session using a one-use code from the room UI.',{request:str}),
   setup('invite_subagent','Issue a one-use invitation for a native subagent of this approved participant.',{name:str}),
   setup('join_subagent','Use the invitation in a separate subagent MCP connection and wait for UI approval.',{request:str}),
+  optional('search_messages',SEARCH_DESC,{query:{type:'string',minLength:1,maxLength:200},limit:{type:'integer',minimum:1,maximum:50},before:{type:'integer',minimum:1}},['query']),
   optional('read_messages','Read room messages after a sequence number, or one message by seq. Bodies over 800 characters are cut and marked; pass full:true for the full text (up to 30000 characters).',{after:{type:'integer',minimum:0},seq:{type:'integer',minimum:1},full:{type:'boolean'},limit:{type:'integer',minimum:1,maximum:10}},[]),
   setup('send_message','Send a message to the approved room. Reuse request ID on retry.',{request:str,text:str})
 ];
@@ -383,6 +385,8 @@ const roomTools=[
     inputSchema:{type:'object',properties:{kind:{type:'string',enum:['안함','방향','예정','보류','완료','대체']},title:text('Short title'),reason:text('Reason'),reopen:text('Optional: when to reconsider, or for 예정 when to do it')},required:['kind','title','reason'],additionalProperties:false}},
   {name:'read_room',description:'Read messages in your room. limit 1-10, after a seq, or one seq; full:true for the full text of long messages.',
     inputSchema:{type:'object',properties:{limit:{type:'integer',minimum:1,maximum:10},after:{type:'integer',minimum:0},seq:{type:'integer',minimum:1},full:{type:'boolean'}},additionalProperties:false}},
+  {name:'search_messages',description:SEARCH_DESC,
+    inputSchema:{type:'object',properties:{query:{type:'string',minLength:1,maxLength:200},limit:{type:'integer',minimum:1,maximum:50},before:{type:'integer',minimum:1}},required:['query'],additionalProperties:false}},
   {name:'room_status',description:'Room info: handoff_list (tasks), handoff_history (one task, needs id), agent_status, recent_errors (needs lines).',
     inputSchema:{type:'object',properties:{what:{type:'string',enum:['handoff_list','handoff_history','agent_status','recent_errors']},id:{type:'integer',minimum:1},lines:{type:'integer',minimum:1,maximum:50}},required:['what'],additionalProperties:false}},
   {name:'set_effort',description:'Temporarily adjust your own reasoning effort for the next turn or until the current request finishes (auto-reverts afterward). Respects user min/max bounds and model support; never interrupts the running turn.',
