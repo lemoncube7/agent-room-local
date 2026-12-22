@@ -35,7 +35,7 @@
 | 원격 사이트 비밀번호 | — | `siteAccess` | `PWA 자동 전환용` |
 | 기기 연결 키 | — | `REMOTE_DEVICE_KEY` · `deviceKey` | `REMOTE_DEVICE_KEY` |
 | 기존 대화 연결 · 외부에서 메시지 보내기 | 다른 터미널의 AI 데려오기 | 참여 코드 · 외부 메시지 코드 | `다른 터미널의 AI 데려오기` · `기존 대화 연결 코드` · `외부 메시지 코드` |
-| 전체 대화 | — | 공개 메시지(`recipient IS NULL`) | `공용 대화` |
+| 전체 대화 | — | 공개 메시지(`recipient IS NULL`, 질문 답변 `answer-question:`은 질문한 멤버 지정이어도 공개로 취급) | `공용 대화` |
 | 연결된 기기 (직접 연결 기기 목록 · 연결 끊기) | — | `remote_devices` · `list_remote_devices` · `revoke_remote_device` | `접속 기기` · `세션 목록` |
 | 전체 현황 (요청별 한 줄 현황판 · 오래된 열린 작업 정리) | — | `status_board` · `cleanup_stale_units` · `project_status` · `status-board.cjs` | `대시보드` · `현황판` · `청소` |
 | 내 호칭 (사용자가 불리는 이름, 기본 사용자) | — | `userLabel` · `applyUserLabel` | `나로 고정` |

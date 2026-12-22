@@ -34,13 +34,15 @@ function classifyEventKind(message){
   if(/^system:(?:followup|resume|diagnose|recheck|review|cascade|coord):/.test(author)&&!/질문|승인|차단/.test(body))return 'collab';
   return null;
 }
+// 사용자 질문 카드 답변(answer-question:)은 질문한 에이전트에게만 배달되도록 recipient가 붙지만, 방 공개 글이다(#10208: 원격에서 안 보였음). hub.cjs isPublicUnitMsg와 같은 기준.
+const isPublicMessage=m=>Boolean(m&&(!m.recipient||String(m.request||'').startsWith('answer-question:')));
 function buildRelayBatch(messages,body){
   const events=[];
   const batch=[];
   let bytes=Buffer.byteLength(JSON.stringify({...body,events}));
   if(bytes>=MAX_RELAY_BYTES)throw Error('The remote agent state is too large to sync.');
   for(const message of messages.slice(0,35)){
-    if(!message.recipient){
+    if(isPublicMessage(message)){
       const event={room:message.room,seq:message.seq,name:message.name,...(message.author==='human:'+message.room?{own:true}:{}),text:message.body.slice(0,30000),created:message.created};
       if(message.request?.startsWith("remote:"))event.commandId=message.request.slice(7);
       const kind=classifyEventKind(message);
@@ -134,7 +136,7 @@ async function main(){
         tasks:(state.tasks||[]).filter(t=>allowed.has(t.room)&&(t.status!=='done'||Date.now()-Date.parse(t.updated||0)<86400000)).slice(-60)
           .map(({id,room,title,status,owner,owner_name,next,done_when,files,summary,verifier,verifier_name,parent_task,updated,execution_state,execution_reason,job_seq})=>({id,room,title,status,owner,owner_name,next:String(next||'').slice(0,600),done_when,files,summary:String(summary||'').slice(0,600),verifier,verifier_name,parent_task,updated,execution_state,execution_reason,job_seq})),
         deliveries,
-        deliveryHistory:(state.deliveryHistory||[]).filter(h=>state.messages.some(m=>m.seq===h.seq&&allowed.has(m.room)&&!m.recipient&&!m.retracted&&m.seq>selection.find(x=>x.room===m.room).since)),
+        deliveryHistory:(state.deliveryHistory||[]).filter(h=>state.messages.some(m=>m.seq===h.seq&&allowed.has(m.room)&&isPublicMessage(m)&&!m.retracted&&m.seq>selection.find(x=>x.room===m.room).since)),
         desktops:state.mesh?.enabled&&allowed.has(state.mesh.room)?{room:state.mesh.room,host:state.mesh.hostNodeId,tasks:(state.tasks||[]).filter(t=>t.room===state.mesh.room&&t.status!=='done').slice(0,40).map(({id,title,next,owner_node,status,revision})=>({id,title,next,owner_node,status,revision})),nodes:state.mesh.nodes.map(({node_id,label,last_seen,report})=>({node_id,label,last_seen,report}))}:null,
         userLabel:state.appSettings?.userLabel||'사용자',
         limits:state.limits||{},
