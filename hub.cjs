@@ -1582,6 +1582,8 @@ async function planReplies(plan){
         let result;
         try{
           if((judgeCooldown.get(coolKey)||0)>Date.now())throw Object.assign(Error('Ranking judge is cooling down.'),{cliCode:'cooldown'});
+          const primaryQuota=agentQuotaSummary(primaryProvider,judge?.judge_model||null,limits);
+          if(primaryQuota?.minRemainingPct===0&&primaryQuota.confidence==='measured')throw Object.assign(Error('Primary judge quota is 0%.'),{cliCode:'usage_limit'});
           result=await runJudge(primaryProvider,judge?.judge_model||null,judge?.judge_effort||'low');
         }catch(error){
           if(error.cliCode==='usage_limit')judgeCooldown.set(coolKey,Date.now()+usageCooldownMs);

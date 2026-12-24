@@ -1305,8 +1305,10 @@ async function runWarmJudge(room,project,prompt,provider='codex',model=null,effo
         entry.idleTimer.unref?.();
       }
       return {...result,mode:canDelta?'delta':'full'};
-    }catch{
+    }catch(err){
       dropJudgeHost(room);
+      const diagnosed=err?.cliCode?err:diagnoseCliFailure(provider,{},String(err?.message||err||''));
+      if(diagnosed.cliCode==='usage_limit')throw diagnosed;
     }
   }
   return {...(await module.exports.runCodex(project,prompt,null,provider,model,effort,{rank:true})),mode:'exec'};

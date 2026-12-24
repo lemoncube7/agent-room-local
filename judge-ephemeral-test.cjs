@@ -61,4 +61,23 @@ assert.equal(parseRanks(fencedReply,roster).ranks.get('hel'),1);
 // 알 수 없는 양수 순위 이름은 여전히 거절하고, hub.cjs는 bad_json을 judge-errors.log에 남긴다.
 assert.throws(()=>parseRanks(JSON.stringify({ranks:[{name:'미등록',rank:1}]}),roster),/Invalid participant rank/);
 assert.match(hubSrc,/logBadJson\(error\)/,'hub logs bad_json parse failure details');
-console.log('Passed: codex judge flags exclude removed CLI keys, and parseRanks resolves unambiguous short names & fenced JSON.');
+assert.match(hubSrc,/primaryQuota\?\.minRemainingPct===0&&primaryQuota\.confidence==='measured'/, 'hub skips primary judge immediately when measured quota is 0%');
+
+// #10488: warm judge가 usage_limit으로 실패하면 exec 폴백 재시도 없이 즉시 usage_limit을 던져 대체 판정으로 넘어간다.
+(async()=>{
+  managed._setJudgeHostFactory(()=>({
+    alive:true,busy:false,threadId:null,turnsCompleted:0,
+    async runTurn(){throw Error("You've hit your usage limit. Try again later.");},
+    close(){}
+  }));
+  try{
+    await assert.rejects(
+      ()=>managed.runWarmJudge('r-limit',__dirname,'judge prompt','codex','gpt-6-luna','low'),
+      err=>err&&err.cliCode==='usage_limit'
+    );
+  }finally{
+    managed._setJudgeHostFactory(null);
+    managed.closeAllWarm();
+  }
+  console.log('Passed: codex judge flags exclude removed CLI keys, usage_limit skips exec retry, and parseRanks resolves unambiguous short names & fenced JSON.');
+})().catch(e=>{console.error(e);process.exit(1);});
