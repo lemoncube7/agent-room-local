@@ -1185,7 +1185,7 @@ function closeAllWarm(){
 const codexJudgeFeaturesOff=['plugins','apps','shell_tool','memories','multi_agent','sleep_tool','goals','unified_exec','code_mode_host','skill_search','hooks','image_generation','guardian_approval','browser_use','computer_use','in_app_browser','tool_suggest','view_image','shell_snapshot'];
 function codexJudgeConfig(){
   const file=path.join(__dirname,'local','judge-instructions.md');
-  try{if(!fs.existsSync(file))fs.writeFileSync(file,'You are a routing judge for a multi-agent chat room. Do not use tools. Output only the JSON the request asks for.\n');}catch{return [];}
+  try{if(!fs.existsSync(file)){fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,'You are a routing judge for a multi-agent chat room. Do not use tools. Output only the JSON the request asks for.\n');}}catch{return [];}
   const out=['-c','mcp_servers={}','-c','tools.web_search=false','-c','memories.use_memories=false','-c','model_instructions_file='+JSON.stringify(file.split(path.sep).join('/'))];
   for(const f of codexJudgeFeaturesOff)out.push('-c','features.'+f+'=false');
   return out;
