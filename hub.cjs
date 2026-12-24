@@ -706,12 +706,17 @@ function uniqueMemberName(room,name,excludeId=null){
   for(let n=2;;n++){const candidate=base+' '+n;if(!taken.has(candidate.toLowerCase()))return candidate;}
 }
 function parseRanks(raw,people){
-  const match=String(raw||'').match(/\{[\s\S]*\}/);
-  const data=JSON.parse(match?match[0]:raw);
+  const text=String(raw||'').trim();
+  let data;
+  try{data=JSON.parse(text);}catch{
+    const fenced=text.match(/```(?:json)?\s*(\{[\s\S]*?\})\s*```/i);
+    if(fenced){try{data=JSON.parse(fenced[1]);}catch{}}
+    if(!data){const match=text.match(/\{[\s\S]*\}/);data=JSON.parse(match?match[0]:text);}
+  }
   if(!Array.isArray(data.ranks)||!data.ranks.length)throw Error('Missing participant ranks.');
-  // The judge refers to agents by display name (names are unique per room); ids are still accepted.
-  const ids=new Set(people.map(person=>person.id)), ranks=new Map(), instructions=new Map();
-  const toId=ref=>{const v=String(ref??'').trim();if(ids.has(v))return v;const hit=people.find(p=>p.name===v)||people.find(p=>p.name.toLowerCase()===v.toLowerCase());return hit?.id;};
+  // The judge refers to agents by display name (names are unique per room); ids and unambiguous short names ("헬륨"→"헬륨 4") are accepted.
+  const ranks=new Map(), instructions=new Map();
+  const toId=ref=>addressing.resolveParticipantId(ref,people);
   for(const entry of data.ranks){
     const id=toId(entry?.name??entry?.id), rank=entry?.rank;
     // On warm delta judge threads (especially agent replies where the author leaves the roster), ignore rank-0 mentions of non-candidates.
@@ -1594,14 +1599,16 @@ async function planReplies(plan){
         run('UPDATE reply_plans SET judge_ms=? WHERE seq=?',Date.now()-judgeStarted,plan.seq);
         // 판정 비용·캐시 적중 측정용(1MB 넘으면 비움). cachedInputTokens가 inputTokens에 가까울수록 앞부분 캐시가 잘 먹는 것.
         try{const lf=path.join(local,'judge-usage.jsonl');if(fs.existsSync(lf)&&fs.statSync(lf).size>1e6)fs.writeFileSync(lf,'');fs.appendFileSync(lf,JSON.stringify({at:new Date().toISOString(),seq:plan.seq,provider:judgeNote?altJudge[0]:primaryProvider,ms:Date.now()-judgeStarted,promptChars:prompt.length,input:result.usage?.inputTokens??null,cached:result.usage?.cachedInputTokens??null,output:result.usage?.outputTokens??null,mode:result.mode||null,agent:isAgent})+String.fromCharCode(10));}catch{}
+        const activeJudgeProvider=judgeNote?altJudge[0]:primaryProvider;
+        const logBadJson=err=>logJudgeFailure(plan,activeJudgeProvider,Object.assign(Error(String(err?.message||err)+' · reply='+String(result?.reply||'').replace(/\s+/g,' ').slice(0,140)),{cliCode:'bad_json'}));
         try{({ranks,instructions,coordinate,coordinateMode,opinionsFirst,wrapUp,direct,workItems}=parseRanks(result.reply,people));}
         catch(error){
           // 이어 쓴 스레드의 답이 깨졌으면 새 스레드에 전체 입력으로 한 번 다시 판정한다.
-          if(result.mode!=='delta'){error.cliCode='bad_json';throw error;}
+          if(result.mode!=='delta'){logBadJson(error);error.cliCode='bad_json';throw error;}
           try{
-            result=await runJudge(judgeNote?altJudge[0]:primaryProvider,judgeNote?altJudge[1]:judge?.judge_model||null,judgeNote?altJudge[2]:judge?.judge_effort||'low',true);
+            result=await runJudge(activeJudgeProvider,judgeNote?altJudge[1]:judge?.judge_model||null,judgeNote?altJudge[2]:judge?.judge_effort||'low',true);
             ({ranks,instructions,coordinate,coordinateMode,opinionsFirst,wrapUp,direct,workItems}=parseRanks(result.reply,people));
-          }catch(retryError){retryError.cliCode='bad_json';throw retryError;}
+          }catch(retryError){logBadJson(retryError);retryError.cliCode='bad_json';throw retryError;}
         }
         if(result.mode==='delta'||result.mode==='full')judgeLastSeq.set(plan.room,plan.seq);else judgeLastSeq.delete(plan.room);
       }

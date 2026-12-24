@@ -1181,11 +1181,12 @@ function closeAllWarm(){
 }
 // 순위 판정은 도구가 필요 없다. Codex CLI가 기본으로 붙이는 도구·플러그인·메모리·스킬·기본 지침(약 15k 토큰)을 꺼서
 // 판정 입력을 줄인다(측정: 약 25k → 10k). 지침 파일 내용은 고정이라 판정마다 앞부분이 같아 서비스 캐시에도 유리하다.
-const codexJudgeFeaturesOff=['plugins','apps','skills','shell_tool','memories','multi_agent','sleep_tool','goals','unified_exec','code_mode_host','skill_search','hooks','image_generation','guardian_approval','browser_use','computer_use','in_app_browser','tool_suggest','view_image','shell_snapshot'];
+// Codex CLI 26.1218+에서 제거된 -c 키(include_apply_patch_tool, tools.view_image, features.skills)는 CLI가 즉시 종료 코드 1로 거절하므로 넣지 않는다.
+const codexJudgeFeaturesOff=['plugins','apps','shell_tool','memories','multi_agent','sleep_tool','goals','unified_exec','code_mode_host','skill_search','hooks','image_generation','guardian_approval','browser_use','computer_use','in_app_browser','tool_suggest','view_image','shell_snapshot'];
 function codexJudgeConfig(){
   const file=path.join(__dirname,'local','judge-instructions.md');
   try{if(!fs.existsSync(file))fs.writeFileSync(file,'You are a routing judge for a multi-agent chat room. Do not use tools. Output only the JSON the request asks for.\n');}catch{return [];}
-  const out=['-c','mcp_servers={}','-c','tools.web_search=false','-c','include_apply_patch_tool=false','-c','tools.view_image=false','-c','memories.use_memories=false','-c','model_instructions_file='+JSON.stringify(file.split(path.sep).join('/'))];
+  const out=['-c','mcp_servers={}','-c','tools.web_search=false','-c','memories.use_memories=false','-c','model_instructions_file='+JSON.stringify(file.split(path.sep).join('/'))];
   for(const f of codexJudgeFeaturesOff)out.push('-c','features.'+f+'=false');
   return out;
 }
@@ -1600,4 +1601,4 @@ function discoverModels(project,provider){
   });
 }
 
-module.exports={_skipSleepGap:skipSleepGap,_buildStreamArgs:(...a)=>buildStreamArgs(...a),_createStreamHost:(...a)=>createStreamHost(...a),_createAcpHost:(...a)=>createAcpHost(...a),_setJudgeHostFactory:fn=>{judgeHostFactory=fn;},_setAgyJudgeCleaner:fn=>{agyJudgeCleaner=fn;},_setAgyJudgeCleanupReporter:fn=>{agyJudgeCleanupReporter=fn;},_judgeTuning:o=>{if(o.gapMs!==undefined)JUDGE_MAX_GAP_MS=o.gapMs;if(o.claudeReuse!==undefined)JUDGE_CLAUDE_REUSE=o.claudeReuse;},runCodex,runWarmTurn,prewarmJudge,runWarmJudge,invalidateWarm,invalidateWarmJudge,closeAllWarm,refreshCodexLimits,refreshAgyLimits,discoverModels,diagnoseCliFailure,cliCommand,sumUsage,parseCodex,recordToolStat,applyAgyCumulativeDelta,stripFlushedAgyInterims};
+module.exports={_skipSleepGap:skipSleepGap,_codexJudgeConfig:codexJudgeConfig,_buildStreamArgs:(...a)=>buildStreamArgs(...a),_createStreamHost:(...a)=>createStreamHost(...a),_createAcpHost:(...a)=>createAcpHost(...a),_setJudgeHostFactory:fn=>{judgeHostFactory=fn;},_setAgyJudgeCleaner:fn=>{agyJudgeCleaner=fn;},_setAgyJudgeCleanupReporter:fn=>{agyJudgeCleanupReporter=fn;},_judgeTuning:o=>{if(o.gapMs!==undefined)JUDGE_MAX_GAP_MS=o.gapMs;if(o.claudeReuse!==undefined)JUDGE_CLAUDE_REUSE=o.claudeReuse;},runCodex,runWarmTurn,prewarmJudge,runWarmJudge,invalidateWarm,invalidateWarmJudge,closeAllWarm,refreshCodexLimits,refreshAgyLimits,discoverModels,diagnoseCliFailure,cliCommand,sumUsage,parseCodex,recordToolStat,applyAgyCumulativeDelta,stripFlushedAgyInterims};
